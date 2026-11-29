@@ -1,0 +1,23 @@
+# Rundown
+
+Rundown profiles finished coding agent sessions so developers and coding agents can investigate how time and tokens were spent.
+
+## Language
+
+**Recorded**:
+A value explicitly supplied by the source session log.
+
+**Derived**:
+A value calculated from recorded evidence, such as elapsed time between two timestamps.
+
+**Hypothesis**:
+An explanation or proposed improvement suggested by the evidence that still needs testing.
+
+**Unavailable**:
+A measurement whose required evidence is missing from the source log.
+
+**Source-reported cost estimate**:
+An approximate dollar amount for session usage supplied by the coding agent in its session log.
+
+**Session**:
+A conversation as identified by the coding agent. Resuming that conversation continues the same session.
