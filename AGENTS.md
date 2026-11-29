@@ -11,3 +11,7 @@ Read `docs/agents/triage-labels.md` when applying a triage role.
 ### Domain docs
 
 Read `docs/agents/domain.md` before exploring or changing the domain model.
+
+## Go engineering
+
+Read `docs/engineering.md` before changing Go code, CLI behavior, or tests.

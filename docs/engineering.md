@@ -1,0 +1,33 @@
+# Go engineering guide
+
+## Toolchain and checks
+
+Use **Go 1.27.4** for development and verification. When the first slice initializes the module, record `go 1.27.4` in `go.mod`. Use the same toolchain for CI when it is introduced. Check the active version with `go version`.
+
+Run these checks from the repository root with the pinned toolchain:
+
+- `gofmt -l .` must print no file names. Format changed Go files with `gofmt -w`.
+- `go vet ./...` must pass.
+- `go test ./...` must pass.
+
+## Structure and code
+
+- Use one Go module. Put the executable in `cmd/rundown` and add supporting packages under `internal/` as working slices need them.
+- Prefer idiomatic Go, the standard library, concrete types, and simple composition. Introduce an interface when a real caller needs interchangeable behavior. Add a dependency when its benefit justifies maintaining it.
+- Keep command parsing and output formatting in the CLI. Keep provider-specific log details in their readers and shared report semantics in the analysis. Render human-readable output and JSON from the same findings.
+- Document public command inputs, JSON fields and their meanings, error outcomes, and how to request evidence for a finding. Treat that documented behavior as the contract for both developers and agents.
+
+## CLI streams and exit codes
+
+- **stdout** carries the requested result. Human output is readable text. JSON mode emits a single JSON object for a result or an actionable outcome, such as plausible matches for an ambiguous reference.
+- **stderr** carries diagnostics and usage errors. Progress text, warnings, and debug output go here so JSON consumers can parse stdout directly. If a command fails before it can form a result, leave stdout empty.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | The command completed. A valid report can include unavailable measurements. |
+| `1` | The request could not be completed, such as an ambiguous session reference, an unavailable report, or an operational failure. |
+| `2` | The invocation was invalid, such as an unknown flag or missing required argument. |
+
+## Behavioral tests
+
+Exercise user-visible behavior through the public interface. Check the result, stdout and stderr separation, and exit codes where they matter. Use small, sanitized session log fixtures that preserve the source format and the evidence needed for the case. Cover missing and ambiguous evidence alongside successful reports. Keep fixtures independent of personal session histories.
