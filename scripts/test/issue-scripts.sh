@@ -10,6 +10,9 @@ failures=0
 
 mkdir "$tmp/bin"
 ln -s "$scripts/test/fake-gh" "$tmp/bin/gh"
+# A git hook exports GIT_DIR, GIT_INDEX_FILE and similar; inherited, they would point the
+# throwaway repositories below at the real one, and ship tests would push to its origin.
+unset $(git rev-parse --local-env-vars)
 export PATH="$tmp/bin:$PATH" FAKE_GH_DIR="$tmp/gh"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com
 export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
