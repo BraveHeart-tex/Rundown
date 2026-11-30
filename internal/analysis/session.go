@@ -50,6 +50,16 @@ type ToolOutcome struct {
 	Ref
 	Kind   string
 	Failed bool
+	// Detail describes a failure in the source's own terms. When empty,
+	// the evidence reads "<Kind> recorded status failed".
+	Detail string
+}
+
+// CostRecord is a dollar estimate the source recorded for usage at one point
+// in a log.
+type CostRecord struct {
+	Ref
+	USD float64
 }
 
 // Session is everything a provider reader extracted from a session's logs.
@@ -69,10 +79,15 @@ type Session struct {
 	Responses []UsageRecord
 	// Cumulative is the highest session-wide running total, when recorded.
 	Cumulative *UsageRecord
+	// ReasoningUnavailableReason explains why reasoning output token counts
+	// are missing even though other usage is recorded.
+	ReasoningUnavailableReason string
 
 	ToolCalls    []ToolCall
 	ToolOutcomes []ToolOutcome
 
+	// Costs holds source-reported cost estimates, one per distinct response.
+	Costs []CostRecord
 	// CostUnavailableReason explains why the source records no cost estimate.
 	CostUnavailableReason string
 }

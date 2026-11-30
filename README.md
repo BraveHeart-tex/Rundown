@@ -9,10 +9,21 @@ rundown overview [--json] <session>
 rundown evidence [--json] <session> <finding-id>
 ```
 
-`<session>` is a Codex session id or a path to a Codex rollout log. An id is
-looked up by rollout file name under `$CODEX_HOME/sessions`, or under
-`~/.codex/sessions` when `CODEX_HOME` is unset. If an id matches more than one
-log, Rundown lists the matching logs and exits `1`; pass one log path instead.
+`<session>` is a session id or a path to a session log. Rundown reads Codex
+rollout logs and Claude Code session logs. For a path, the first record either
+agent recognizes decides how the log is read; a log neither recognizes fails
+with exit `1`.
+
+An id is looked up in both places:
+
+- Codex: by rollout file name under `$CODEX_HOME/sessions`, or under
+  `~/.codex/sessions` when `CODEX_HOME` is unset.
+- Claude Code: as `<id>.jsonl` in a project directory under
+  `$CLAUDE_CONFIG_DIR/projects`, or under `~/.claude/projects` when
+  `CLAUDE_CONFIG_DIR` is unset.
+
+If an id matches more than one log, Rundown lists the matching logs and exits
+`1`; pass one log path instead.
 With `--json`, stdout carries that outcome:
 
 ```json
@@ -26,7 +37,7 @@ on a finding to see the source records that support it.
 
 | Field | Meaning |
 | --- | --- |
-| `session.id`, `session.agent`, `session.agent_version`, `session.cwd` | Session identity as recorded by the coding agent. |
+| `session.id`, `session.agent`, `session.agent_version`, `session.cwd` | Session identity as recorded by the coding agent. `agent` is `codex` or `claude-code`. |
 | `session.logs` | Log files the report covers. |
 | `coverage.first_event_at`, `coverage.last_event_at` | Earliest and latest recorded timestamps (RFC 3339, UTC). |
 | `coverage.turns_started`, `turns_completed`, `turns_interrupted`, `turns_without_outcome` | Turn counts by recorded outcome. |
@@ -49,8 +60,8 @@ on a finding to see the source records that support it.
 | `elapsed-span` | `elapsed_ms`: first to last recorded event, including gaps between turns. |
 | `turn-timing` | `timed_turns`, `total_turn_duration_ms`, `longest_turn_duration_ms`, `longest_turn_id`, from durations recorded on completed turns. |
 | `token-usage` | `input_tokens`, `cached_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`. |
-| `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log. Codex logs record none, so it is unavailable. |
-| `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items whose recorded status is `failed`). |
+| `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log, summed per distinct response (`derived`). Codex logs and current Claude Code logs record none, so it is unavailable. |
+| `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed). |
 
 Token totals come from the highest cumulative count in the log, which is
 `recorded`. Codex can repeat cumulative events, so Rundown never sums them.
@@ -58,11 +69,33 @@ Without a cumulative count, totals are `derived` by summing distinct
 per-response records. `per_response_total_tokens` lets you check the two
 against each other.
 
+### Claude Code records
+
+- Turns start at a prompt the developer sends on the main thread. A
+  `system` record with subtype `turn_duration` completes the turn and records
+  its duration. A `[Request interrupted by user` message marks it
+  interrupted. Many Claude Code logs record no turn durations, so those turns
+  count as `turns_without_outcome`.
+- Claude Code writes one record per content block and repeats the message's
+  usage on each, so usage is counted once per message id, from its last
+  record. Token totals are always `derived` from those messages, including
+  subagent messages written to the same log. `input_tokens` includes cache writes
+  and cache reads, `cached_input_tokens` is the cache reads,
+  `reasoning_output_tokens` is `output_tokens_details.thinking_tokens`, and
+  `total_tokens` is input plus output. When some messages lack a thinking
+  token count, `reasoning_output_tokens` is unavailable.
+- Older Claude Code versions record `costUSD` on assistant records; those
+  become the source-reported cost estimate. When only some messages record
+  it, the estimate is unavailable rather than understated.
+- `tool_calls` counts `tool_use` blocks. `failed_tool_items` counts
+  `tool_result` blocks with `is_error: true`.
+
 ### Evidence JSON
 
 `rundown evidence --json <session> <finding-id>` returns `session_id`, the full
 `finding`, and `evidence[]`. Each evidence item has a `log`, `line` (1-based),
-`timestamp`, `record` (record type such as `event_msg:task_complete`), and a
+`timestamp`, `record` (record type such as `event_msg:task_complete` or
+`system:turn_duration`), and a
 short `detail`.
 
 ### Streams and exit codes

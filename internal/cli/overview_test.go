@@ -275,7 +275,7 @@ func TestOverviewFailsForUnknownSession(t *testing.T) {
 	if r.code != 1 || r.stdout != "" {
 		t.Fatalf("exit %d, stdout %q", r.code, r.stdout)
 	}
-	if !strings.Contains(r.stderr, "no Codex session") {
+	if !strings.Contains(r.stderr, "no session") {
 		t.Errorf("stderr = %q", r.stderr)
 	}
 }

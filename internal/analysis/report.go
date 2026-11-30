@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -263,11 +264,15 @@ func tokenUsage(s *Session) Finding {
 		}
 		return Measurement{Name: name, Value: v, Unit: "tokens", Basis: basis}
 	}
+	reasoning := tokenCount("reasoning_output_tokens", totals.ReasoningOutput)
+	if basis != Unavailable && s.ReasoningUnavailableReason != "" {
+		reasoning = unavailable("reasoning_output_tokens", "tokens", s.ReasoningUnavailableReason)
+	}
 	f.Measurements = []Measurement{
 		tokenCount("input_tokens", totals.Input),
 		tokenCount("cached_input_tokens", totals.CachedInput),
 		tokenCount("output_tokens", totals.Output),
-		tokenCount("reasoning_output_tokens", totals.ReasoningOutput),
+		reasoning,
 		tokenCount("total_tokens", totals.Total),
 	}
 	if len(s.Responses) > 0 {
@@ -310,7 +315,11 @@ func toolActivity(s *Session) Finding {
 	for _, o := range s.ToolOutcomes {
 		if o.Failed {
 			failed++
-			f.evidence = append(f.evidence, evidence(o.Ref, o.Kind+" recorded status failed"))
+			detail := o.Detail
+			if detail == "" {
+				detail = o.Kind + " recorded status failed"
+			}
+			f.evidence = append(f.evidence, evidence(o.Ref, detail))
 		}
 	}
 	sort.SliceStable(f.evidence, func(i, j int) bool { return f.evidence[i].Line < f.evidence[j].Line })
@@ -342,14 +351,24 @@ func toolActivity(s *Session) Finding {
 }
 
 func costEstimate(s *Session) Finding {
-	reason := s.CostUnavailableReason
-	if reason == "" {
-		reason = "no cost estimate recorded"
+	f := Finding{ID: "cost-estimate", Title: "Source-reported cost estimate"}
+	if len(s.Costs) == 0 {
+		reason := s.CostUnavailableReason
+		if reason == "" {
+			reason = "no cost estimate recorded"
+		}
+		f.Summary = "Unavailable: " + reason + "."
+		f.Measurements = []Measurement{unavailable("source_reported_cost_usd", "usd", reason)}
+		return f
 	}
-	return Finding{
-		ID:           "cost-estimate",
-		Title:        "Source-reported cost estimate",
-		Summary:      "Unavailable: " + reason + ".",
-		Measurements: []Measurement{unavailable("source_reported_cost_usd", "usd", reason)},
+	var total float64
+	for _, c := range s.Costs {
+		total += c.USD
+		f.evidence = append(f.evidence, evidence(c.Ref, fmt.Sprintf("source-reported cost estimate $%g", c.USD)))
 	}
+	// Round away float noise from summing; sources report far coarser values.
+	total = math.Round(total*1e9) / 1e9
+	f.Summary = fmt.Sprintf("About $%.4f, summed from %d source-reported cost estimates.", total, len(s.Costs))
+	f.Measurements = []Measurement{{Name: "source_reported_cost_usd", Value: total, Unit: "usd", Basis: Derived}}
+	return f
 }

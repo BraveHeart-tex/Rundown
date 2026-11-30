@@ -69,6 +69,13 @@ type item struct {
 	Status string `json:"status"`
 }
 
+// Recognizes reports whether line is a Codex rollout record: a JSON object
+// with a type and a payload.
+func Recognizes(line []byte) bool {
+	var env envelope
+	return json.Unmarshal(line, &env) == nil && env.Type != "" && env.Payload != nil
+}
+
 // toolCallTypes are response items that record a tool invocation.
 var toolCallTypes = map[string]bool{
 	"function_call":    true,

@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/BraveHeart-tex/Rundown/internal/analysis"
-	"github.com/BraveHeart-tex/Rundown/internal/codex"
+	"github.com/BraveHeart-tex/Rundown/internal/source"
 )
 
 const (
@@ -24,7 +24,7 @@ const usage = `Usage:
   rundown overview [--json] <session>
   rundown evidence [--json] <session> <finding-id>
 
-<session> is a Codex session id or a path to a Codex rollout log.
+<session> is a Codex or Claude Code session id, or a path to a session log.
 `
 
 // errUsage marks an invalid invocation.
@@ -94,11 +94,7 @@ func parseArgs(fs *flag.FlagSet, args []string, names ...string) ([]string, erro
 }
 
 func loadReport(ref string, getenv func(string) string) (*analysis.Report, error) {
-	path, err := codex.Locate(ref, getenv)
-	if err != nil {
-		return nil, err
-	}
-	s, err := codex.Read(path)
+	s, err := source.Load(ref, getenv)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +161,7 @@ type sessionMatch struct {
 // outcome turns a load failure into an actionable JSON result where one
 // exists. The command still fails.
 func outcome(err error, asJSON bool, stdout io.Writer) error {
-	var amb *codex.AmbiguousError
+	var amb *source.AmbiguousError
 	if !asJSON || !errors.As(err, &amb) {
 		return err
 	}
