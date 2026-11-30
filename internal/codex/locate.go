@@ -27,6 +27,16 @@ func Root(getenv func(string) string) string {
 // session id. A missing root has no matches.
 func Find(root, id string) ([]string, error) {
 	suffix := "-" + id + ".jsonl"
+	return walk(root, func(name string) bool { return strings.HasSuffix(name, suffix) })
+}
+
+// List returns every rollout log under root. A missing root has none.
+func List(root string) ([]string, error) {
+	return walk(root, func(name string) bool { return strings.HasSuffix(name, ".jsonl") })
+}
+
+// walk returns the rollout logs under root whose file name keep accepts.
+func walk(root string, keep func(name string) bool) ([]string, error) {
 	var matches []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -35,7 +45,7 @@ func Find(root, id string) ([]string, error) {
 			}
 			return err
 		}
-		if !d.IsDir() && strings.HasPrefix(d.Name(), "rollout-") && strings.HasSuffix(d.Name(), suffix) {
+		if !d.IsDir() && strings.HasPrefix(d.Name(), "rollout-") && keep(d.Name()) {
 			matches = append(matches, path)
 		}
 		return nil

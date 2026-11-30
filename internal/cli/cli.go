@@ -8,7 +8,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/BraveHeart-tex/Rundown/internal/analysis"
 	"github.com/BraveHeart-tex/Rundown/internal/source"
@@ -23,6 +27,7 @@ const (
 const usage = `Usage:
   rundown overview [--json] <session>
   rundown evidence [--json] <session> <finding-id>
+  rundown sessions [--json] [--agent codex|claude-code] [--project <dir>]
 
 <session> is a Codex or Claude Code session id, or a path to a session log.
 `
@@ -35,7 +40,7 @@ func (e errUsage) Error() string { return e.msg }
 // Run executes rundown with args (excluding the program name) and returns the
 // process exit code. getenv supplies environment variables.
 func Run(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
-	err := run(args, stdout, getenv)
+	err := run(args, stdout, stderr, getenv)
 	var u errUsage
 	switch {
 	case err == nil:
@@ -49,7 +54,7 @@ func Run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 	}
 }
 
-func run(args []string, stdout io.Writer, getenv func(string) string) error {
+func run(args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	if len(args) == 0 {
 		return errUsage{"missing command"}
 	}
@@ -58,6 +63,8 @@ func run(args []string, stdout io.Writer, getenv func(string) string) error {
 		return overview(args[1:], stdout, getenv)
 	case "evidence":
 		return evidence(args[1:], stdout, getenv)
+	case "sessions":
+		return sessions(args[1:], stdout, stderr, getenv)
 	default:
 		return errUsage{fmt.Sprintf("unknown command %q", args[0])}
 	}
@@ -145,6 +152,62 @@ func evidence(args []string, stdout io.Writer, getenv func(string) string) error
 		return writeJSON(stdout, evidenceResult{SessionID: r.Session.ID, Finding: f, Evidence: items})
 	}
 	return writeEvidenceText(stdout, r, f, items)
+}
+
+// sessionsResult is the JSON result of the sessions command.
+type sessionsResult struct {
+	Sessions []sessionEntry `json:"sessions"`
+}
+
+type sessionEntry struct {
+	ID          string `json:"id"`
+	Agent       string `json:"agent"`
+	CWD         string `json:"cwd"`
+	LastEventAt string `json:"last_event_at"`
+	Log         string `json:"log"`
+}
+
+func sessions(args []string, stdout, stderr io.Writer, getenv func(string) string) error {
+	fs := flag.NewFlagSet("sessions", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "emit JSON")
+	agent := fs.String("agent", "", "list only this agent's sessions")
+	project := fs.String("project", "", "list sessions recorded in this directory")
+	if _, err := parseArgs(fs, args); err != nil {
+		return err
+	}
+	if agents := source.Agents(); *agent != "" && !slices.Contains(agents, *agent) {
+		return errUsage{fmt.Sprintf("unknown agent %q; use %s", *agent, strings.Join(agents, " or "))}
+	}
+	dir := *project
+	if dir == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		dir = wd
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	entries, skipped, err := source.List(getenv, *agent, dir)
+	if err != nil {
+		return err
+	}
+	for _, sk := range skipped {
+		fmt.Fprintf(stderr, "rundown: skipped %s: %s\n", sk.Log, sk.Err)
+	}
+	res := sessionsResult{Sessions: []sessionEntry{}}
+	for _, e := range entries {
+		res.Sessions = append(res.Sessions, sessionEntry{
+			ID: e.ID, Agent: e.Agent, CWD: e.CWD, Log: e.Log,
+			LastEventAt: e.LastEvent.UTC().Format(time.RFC3339Nano),
+		})
+	}
+	if *asJSON {
+		return writeJSON(stdout, res)
+	}
+	return writeSessionsText(stdout, res)
 }
 
 // ambiguousOutcome is the JSON result for a session id matching several logs.

@@ -7,6 +7,7 @@ go install github.com/BraveHeart-tex/Rundown/cmd/rundown@latest
 
 rundown overview [--json] <session>
 rundown evidence [--json] <session> <finding-id>
+rundown sessions [--json] [--agent codex|claude-code] [--project <dir>]
 ```
 
 `<session>` is a session id or a path to a session log. Rundown reads Codex
@@ -32,6 +33,32 @@ With `--json`, stdout carries that outcome:
 
 Text output and `--json` render the same findings. Use the `evidence_command`
 on a finding to see the source records that support it.
+
+### Listing sessions
+
+`rundown sessions` lists prior sessions without an id, newest last recorded
+event first. By default it lists sessions whose recorded cwd equals the current
+working directory; `--project <dir>` lists another directory instead. The match
+is exact: the directory is made absolute and cleaned, and subdirectories do not
+match. `--agent codex` or `--agent claude-code` narrows the listing to one
+agent; any other agent is an invalid invocation (exit `2`). Only Codex
+sessions are listed so far.
+
+A log that cannot be read is skipped with a warning on stderr. No matching
+sessions is still a result: exit `0` with an empty `sessions` array, or
+`No sessions.` in text output.
+
+`rundown sessions --json` returns one object with a `sessions` array:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Session id as recorded by the coding agent. Pass it to `overview` or `evidence`. |
+| `agent` | `codex` or `claude-code`. |
+| `cwd` | Working directory the session recorded. |
+| `last_event_at` | Timestamp of the latest record in the log (RFC 3339, UTC). |
+| `log` | Path to the session log. |
+
+Text output prints one session per line: id, agent, last event time, cwd, log.
 
 ### Overview JSON
 

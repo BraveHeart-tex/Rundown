@@ -55,3 +55,15 @@ func writeEvidenceText(w io.Writer, r *analysis.Report, f *analysis.Finding, ite
 	_, err := io.WriteString(w, b.String())
 	return err
 }
+
+func writeSessionsText(w io.Writer, res sessionsResult) error {
+	var b strings.Builder
+	if len(res.Sessions) == 0 {
+		b.WriteString("No sessions.\n")
+	}
+	for _, e := range res.Sessions {
+		fmt.Fprintf(&b, "%s  %s  %s  %s  %s\n", e.ID, e.Agent, e.LastEventAt, e.CWD, e.Log)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
