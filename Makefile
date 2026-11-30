@@ -11,3 +11,4 @@ check:
 	go test ./...
 	@scripts/test/issue-scripts.sh
 	@scripts/test/ticket-lint.sh
+	@scripts/test/publish-tickets.sh

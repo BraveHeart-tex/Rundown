@@ -24,12 +24,13 @@ approval of the exact write plan.
 
 ## Steps
 
-1. **Inspect.** Read the issue, comments, blockers, parent and siblings
-   (`gh issue view <n> --json title,body,labels,comments,parent,subIssues,blockedBy`), the
-   spec sections, ADRs and engineering rules it touches, relevant
+1. **Inspect.** Read the issue, comments, blockers, parent and siblings with the
+   [read an issue](../../../docs/agents/issue-tracker.md) projection. Read the spec
+   sections it cites with `scripts/spec.sh "<heading>"`, never the whole spec, plus the
+   ADRs and engineering rules it touches, relevant
    [glossary](../../../GLOSSARY.md) entries and nearby code. Identify shipped, stale,
    duplicated, conflicting or externally owned work; find related issues with
-   `gh issue list --state all --search "<keywords>"`. Distinguish missing product
+   [find](../../../docs/agents/issue-tracker.md). Distinguish missing product
    decisions from questions research can answer.
    _Done when_ each material claim has a current source or an explicit unknown.
 
@@ -73,13 +74,12 @@ approval of the exact write plan.
    _Done when_ the exact writes are visible and the user approves them. On requested
    changes, revise and ask again.
 
-6. **Apply approved writes only.** Create blockers first per
-   [creating](../../../docs/tickets.md#creating); edit bodies with
-   `gh issue edit <n> --body-file <file>`. Rerun `scripts/ticket-lint.sh` on each exact body
-   file just before its write; a failure stops that write. A scope change follows
+6. **Apply approved writes only.** Create issues, and replace a parent body, with
+   [publishing a breakdown](../../../docs/tickets.md#publishing-a-breakdown); edit other
+   bodies per [edit a body](../../../docs/agents/issue-tracker.md). A scope change follows
    [changing scope](../../../docs/tickets.md#changing-scope). Commit approved glossary/ADR
    edits per [commits](../../../docs/commits.md) and push. Read every write back
-   (`gh issue view`, `git show --stat`).
+   (the [read an issue](../../../docs/agents/issue-tracker.md) projection, `git show --stat`).
    _Done when_ every write matches its read-back, or failures are reported.
 
 Report succinctly: route, ready or blocked, issues changed or proposed, blockers, docs

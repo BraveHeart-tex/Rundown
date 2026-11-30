@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Behavioral tests for scripts/{start,ship,finish}-issue.sh against a fake gh and a
+# Behavioral tests for scripts/{start,ship,finish}-issue.sh and scripts/spec.sh against a fake gh and a
 # throwaway git repository with a bare origin. Run through `make check`.
 set -uo pipefail
 
@@ -10,6 +10,7 @@ failures=0
 
 mkdir "$tmp/bin"
 ln -s "$scripts/test/fake-gh" "$tmp/bin/gh"
+unset GH_REPO
 # A git hook exports GIT_DIR, GIT_INDEX_FILE and similar; inherited, they would point the
 # throwaway repositories below at the real one, and ship tests would push to its origin.
 unset $(git rev-parse --local-env-vars)
@@ -34,6 +35,11 @@ expect_code() {
 
 expect_err() {
 	grep -qF -- "$1" "$tmp/err" || fail "$2: stderr lacks '$1': $(cat "$tmp/err")"
+}
+
+# pinned <name>: every gh call so far targeted BraveHeart-tex/Rundown.
+pinned() {
+	! grep -vxF BraveHeart-tex/Rundown "$FAKE_GH_DIR/repo.log" >/dev/null || fail "$1: gh call not pinned to the repo"
 }
 
 no_writes() {
@@ -86,6 +92,7 @@ jq -e --arg base "$(git rev-parse HEAD)" '.base == $base and .issue.number == 7
 	and .blockedBy == [{number: 2, state: "CLOSED"}]' "$tmp/out" >/dev/null ||
 	fail "start prints issue JSON: $(cat "$tmp/out")"
 no_writes 'start'
+pinned 'start'
 
 # ship-issue.sh
 fresh_repo
@@ -147,9 +154,38 @@ jq -e --arg want "$want" --rawfile e "$tmp/evidence.md" \
 	'.state == "CLOSED" and .body == $want and .comments[-1].body == $e' \
 	"$FAKE_GH_DIR/issue.json" >/dev/null ||
 	fail "finish ticks only criteria, comments and closes: $(cat "$FAKE_GH_DIR/issue.json")"
+pinned 'finish'
 
 run "$scripts/finish-issue.sh" 7
 expect_code 2 'finish requires --evidence'
+
+# spec.sh
+fresh_repo
+spec=$'# Spec\n\nIntro.\n\n## Sessions\n\nFind them.\n\n```sh\n# not a heading\n```\n\n### Lookup\n\nBy id.\n\n## Session costs\n\nCosts.\n\n## Output\n\nJSON.'
+issue OPEN "$spec"
+run "$scripts/spec.sh"
+expect_code 0 'spec lists headings'
+[ "$(cat "$tmp/out")" = $'# Spec\n## Sessions\n### Lookup\n## Session costs\n## Output' ] ||
+	fail "spec lists headings outside code fences: $(cat "$tmp/out")"
+
+run "$scripts/spec.sh" output
+expect_code 0 'spec prints the last section'
+[ "$(cat "$tmp/out")" = $'## Output\n\nJSON.' ] || fail "spec prints the last section: $(cat "$tmp/out")"
+
+run "$scripts/spec.sh" lookup
+[ "$(cat "$tmp/out")" = $'### Lookup\n\nBy id.' ] || fail "spec stops at a shallower heading: $(cat "$tmp/out")"
+
+run "$scripts/spec.sh" '## Sessions'
+[ "$(cat "$tmp/out")" = $'## Sessions\n\nFind them.\n\n```sh\n# not a heading\n```\n\n### Lookup\n\nBy id.' ] ||
+	fail "spec prints a section with its subsections: $(cat "$tmp/out")"
+run "$scripts/spec.sh" session
+expect_code 1 'spec refuses an ambiguous section'
+expect_err '## Session costs' 'spec lists the ambiguous candidates'
+
+run "$scripts/spec.sh" nowhere
+expect_code 1 'spec refuses an unknown section'
+no_writes 'spec'
+pinned 'spec'
 
 if [ "$failures" -gt 0 ]; then
 	echo "$failures issue script test(s) failed" >&2

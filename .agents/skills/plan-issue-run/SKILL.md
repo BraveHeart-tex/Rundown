@@ -6,17 +6,13 @@ disable-model-invocation: true
 
 Plan a run for the issues the user passed with the invocation (`#n` or URLs). No issues
 given: ask for them, or offer the open `ready-for-agent` issues
-(`gh issue list --label ready-for-agent --json number,title`). Implement nothing: read,
+([find](../../../docs/agents/issue-tracker.md)). Implement nothing: read,
 decide, and return the prompts the user pastes into implementation sessions.
 
 ## Steps
 
-1. **Load each issue**, narrowed with `jq`:
-
-   ```sh
-   gh issue view <n> --json number,title,body,labels,state,blockedBy \
-     --jq '{number,title,state,labels:[.labels[].name],blockedBy:[.blockedBy.nodes[]|{number,state}],body}'
-   ```
+1. **Load each issue** with the [read an issue](../../../docs/agents/issue-tracker.md)
+   projection, keeping `number,title,state,labels,blockedBy,body`.
 
 2. **Sort.**
    - Closed: drop.

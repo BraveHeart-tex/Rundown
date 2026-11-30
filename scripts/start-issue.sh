@@ -3,6 +3,7 @@
 # with an open blocker, writing nothing. Otherwise prints JSON: the issue with its body,
 # labels and comments, its parent, sub-issues and blockers, and the review baseline `base`.
 set -euo pipefail
+export GH_REPO=${GH_REPO:-BraveHeart-tex/Rundown}
 
 if [ $# -ne 1 ]; then
 	echo 'Usage: scripts/start-issue.sh <issue number or URL>' >&2

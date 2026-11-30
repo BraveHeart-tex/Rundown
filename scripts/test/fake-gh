@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Fake gh for the issue script tests. Serves and mutates $FAKE_GH_DIR/issue.json, the
-# full `gh issue view --json` object, and appends each invocation to calls.log.
+# full `gh issue view --json` object, and appends each invocation to calls.log and its
+# GH_REPO to repo.log.
 set -euo pipefail
 dir=${FAKE_GH_DIR:?}
 state=$dir/issue.json
 echo "$*" >>"$dir/calls.log"
+echo "${GH_REPO:-unset}" >>"$dir/repo.log"
 
 update() {
 	jq "$@" "$state" >"$state.tmp"

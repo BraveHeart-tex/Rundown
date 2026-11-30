@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Fake gh for the publish-tickets tests. Keeps one JSON file per issue in
+# $FAKE_GH_DIR/issues/<n>.json, numbering new issues after $FAKE_GH_DIR/last, and appends
+# each invocation to calls.log and its GH_REPO to repo.log. FAKE_GH_FAIL makes a call
+# fail when its arguments match that extended regex.
+set -euo pipefail
+dir=${FAKE_GH_DIR:?}
+echo "$*" >>"$dir/calls.log"
+echo "${GH_REPO:-unset}" >>"$dir/repo.log"
+mkdir -p "$dir/issues"
+if [ -n "${FAKE_GH_FAIL:-}" ] && grep -qE -- "$FAKE_GH_FAIL" <<<"$*"; then
+	echo "fake gh: failing: $*" >&2
+	exit 1
+fi
+
+update() {
+	local f=$dir/issues/$1.json
+	shift
+	jq "$@" "$f" >"$f.tmp"
+	mv "$f.tmp" "$f"
+}
+
+case "$1 $2" in
+'issue create')
+	shift 2
+	n=$(($(cat "$dir/last" 2>/dev/null || echo 0) + 1))
+	echo "$n" >"$dir/last"
+	jq -n --argjson n "$n" '{number: $n, title: "", body: "", labels: [], parent: null, blockedBy: {nodes: []}}' \
+		>"$dir/issues/$n.json"
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--title) update "$n" --arg v "$2" '.title = $v' ;;
+		--body-file) update "$n" --rawfile v "$2" '.body = ($v | rtrimstr("\n"))' ;;
+		--label) update "$n" --arg v "$2" '.labels += [{name: $v}]' ;;
+		*) echo "fake gh: unsupported create flag $1" >&2; exit 64 ;;
+		esac
+		shift 2
+	done
+	echo "https://github.com/example/repo/issues/$n"
+	;;
+'issue edit')
+	n=$3
+	shift 3
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--body-file) update "$n" --rawfile v "$2" '.body = ($v | rtrimstr("\n"))' ;;
+		--parent) update "$n" --argjson v "$2" '.parent = {number: $v}' ;;
+		--add-blocked-by) update "$n" --argjson v "$2" '.blockedBy.nodes += [{number: $v}]' ;;
+		*) echo "fake gh: unsupported edit flag $1" >&2; exit 64 ;;
+		esac
+		shift 2
+	done
+	;;
+'issue view') cat "$dir/issues/$3.json" ;;
+*) echo "fake gh: unsupported: $*" >&2; exit 64 ;;
+esac

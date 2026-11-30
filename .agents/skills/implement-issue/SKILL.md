@@ -24,8 +24,8 @@ Work **lean** throughout:
 
 1. **Load the issue.** Run `git status`: the tree must be clean. Then run
    `scripts/start-issue.sh <n|url>` ([tickets](../../../docs/tickets.md#selecting-work)) and
-   record `base=<its base>`. State the issue title. Read the parent spec sections the issue
-   relies on (`gh issue view <parent> --json body --jq .body`, then only those sections).
+   record `base=<its base>`. State the issue title. Read the spec sections the issue
+   relies on with `scripts/spec.sh "<heading>"`, never the whole spec.
    _Done when_ the script exits 0, the title is stated and `base` is recorded. A refusal
    (closed issue or open blocker) stops the run: report it and ask. A `ready-for-human`
    label stops here: report what needs the human.

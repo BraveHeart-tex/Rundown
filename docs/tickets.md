@@ -4,7 +4,8 @@ How to write and work GitHub issues so an agent can finish them without guessing
 `/triage-issue`, `/implement-issue` and `/plan-issue-run` skills follow these rules.
 Labels are defined in [triage labels](agents/triage-labels.md), `gh` usage in
 [issue tracker](agents/issue-tracker.md), proof rules in [verification](verification.md).
-Durable behavior lives in the [MVP spec](https://github.com/BraveHeart-tex/Rundown/issues/1),
+Durable behavior lives in the [MVP spec](https://github.com/BraveHeart-tex/Rundown/issues/1)
+(read it a section at a time with `scripts/spec.sh`),
 [ADRs](adr/), [engineering](engineering.md) and the [README](../README.md) contract; a
 ticket cites and narrows them, never restates or changes them. A behavior change lands as a
 doc edit in the same change. Name domain concepts with [glossary](../GLOSSARY.md) terms.
@@ -69,7 +70,7 @@ Commands 1 · Sources 0 · Proofs 3
   removes a command, flag, JSON field or finding id also lists every test that uses it.
   Omit when nothing relevant is missing.
 - The parent is a native sub-issue link and blockers are native blocked-by relationships
-  (`gh issue create --parent <n> --blocked-by <n>`), not body sections.
+  set by [publishing](#publishing-a-breakdown), not body sections.
 
 ## Criteria
 
@@ -125,21 +126,47 @@ breakdown, and its only criterion is that the sub-issues are closed. It has no S
 
 ## Creating
 
-Write the body to a file with a quoted heredoc, then:
+Create every new issue, even a single one, through
+[publishing a breakdown](#publishing-a-breakdown).
 
-```sh
-gh issue create --title "..." --body-file "$body_file" --label needs-triage \
-  [--parent <n>] [--blocked-by <n>,<n>]
-```
-
-- Lint the body first: `scripts/ticket-lint.sh [--parent] "$body_file"` must exit 0. The
-  same applies to a body for `gh issue edit --body-file`.
-- Search for a duplicate first: `gh issue list --state open --search "<keywords>"`.
-- Create blockers first so their numbers exist.
+- Search for a duplicate first ([find](agents/issue-tracker.md)).
 - New tickets get `needs-triage`. Use `ready-for-agent` only for a breakdown the user
   approved.
 - Work that needs a human gets `ready-for-human`; it blocks the issues that wait on it.
-- Read every write back with `gh issue view`.
+- A body edited in place passes `scripts/ticket-lint.sh [--parent]` first and is read back
+  ([edit a body](agents/issue-tracker.md)).
+
+## Publishing a breakdown
+
+Write each body to a file in one directory, then a manifest beside them:
+
+```json
+{
+  "label": "ready-for-agent",
+  "parent": {"key": "parent", "title": "...", "body": "parent.md", "parent": 1},
+  "tickets": [
+    {"key": "reader", "title": "...", "body": "reader.md"},
+    {"key": "report", "title": "...", "body": "report.md", "blockedBy": ["reader", 3]}
+  ]
+}
+```
+
+```sh
+scripts/publish-tickets.sh "$dir/breakdown.json"
+```
+
+- A body names a sibling as `{{key}}`; never predict issue numbers.
+- An existing parent is `{"key": "parent", "number": 4, "body": "parent.md"}`; `body` is
+  optional and replaces its body. A new parent's own `parent` is optional.
+- `blockedBy` holds earlier ticket keys or existing issue numbers.
+- Before any write, the script validates the manifest and lints every body with its
+  placeholders filled; a problem refuses the run with nothing written.
+- Phase 1 creates each missing issue with placeholders drafted as `#0`, then links its
+  parent and blockers. Phase 2 writes the real numbers into each body. Every write is read
+  back.
+- `breakdown.state.json` beside the manifest records each key's progress. Success prints
+  `{key: number}`. On failure, fix the cause and rerun the same command: it resumes and
+  never creates a key twice. Keep the state file until the run succeeds.
 
 ## Changing scope
 

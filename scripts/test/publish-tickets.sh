@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Behavioral tests for scripts/publish-tickets.sh against a fake gh that stores issues as
+# files. Run through `make check`.
+set -uo pipefail
+
+scripts=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+failures=0
+
+mkdir "$tmp/bin"
+ln -s "$scripts/test/fake-gh-issues" "$tmp/bin/gh"
+unset GH_REPO
+export PATH="$tmp/bin:$PATH" FAKE_GH_DIR="$tmp/gh"
+
+fail() {
+	echo "FAIL: $1" >&2
+	failures=$((failures + 1))
+}
+
+run() {
+	"$scripts/publish-tickets.sh" "$@" >"$tmp/out" 2>"$tmp/err"
+	code=$?
+}
+
+expect_code() {
+	[ "$code" -eq "$1" ] || fail "$2: exit $code, want $1 ($(cat "$tmp/err"))"
+}
+
+expect_err() {
+	grep -qF -- "$1" "$tmp/err" || fail "$2: stderr lacks '$1': $(cat "$tmp/err")"
+}
+
+# pinned <name>: every gh call so far targeted BraveHeart-tex/Rundown.
+pinned() {
+	! grep -vxF BraveHeart-tex/Rundown "$FAKE_GH_DIR/repo.log" >/dev/null || fail "$1: gh call not pinned to the repo"
+}
+
+no_writes() {
+	! grep -qE '^issue (create|edit)' "$FAKE_GH_DIR/calls.log" 2>/dev/null || fail "$1: wrote to GitHub"
+}
+
+# creates prints how many issues the fake created; numbering starts after 3.
+creates() {
+	echo $(($(cat "$FAKE_GH_DIR/last") - 3))
+}
+
+# issue_json <n> <jq filter>: asserts the filter holds for fake issue <n>.
+expect_issue() {
+	jq -e "$2" "$FAKE_GH_DIR/issues/$1.json" >/dev/null || fail "$3: $(cat "$FAKE_GH_DIR/issues/$1.json")"
+}
+
+# ticket <out-of-scope ref>: a lint-clean ticket body.
+ticket() {
+	printf '%s\n' '## What to build' '' 'Report usage.' '' '## Ownership' '' '- Owns: usage' \
+		"- Out of scope: comparisons ($1)" '' '## Size' '' 'Commands 0 · Sources 1 · Proofs 1' '' \
+		'## Acceptance criteria' '' '- [ ] Usage is reported - Evidence: overview test'
+}
+
+parent_body() {
+	printf '%s\n' '## What to build' '' 'Usage.' '' '## Ownership' '' '- Reader: {{reader}}' \
+		'- Report: {{report}}' '' '## Breakdown' '' '- Layers: {{reader}}, {{report}}' '' \
+		'## Acceptance criteria' '' '- [ ] Every sub-issue is closed'
+}
+
+# fresh <parent json>: a breakdown dir with a parent and two tickets, report blocked by
+# reader and by existing issue 3.
+fresh() {
+	rm -rf "$tmp/b" "$FAKE_GH_DIR"
+	mkdir -p "$tmp/b" "$FAKE_GH_DIR/issues"
+	echo 3 >"$FAKE_GH_DIR/last"
+	parent_body >"$tmp/b/parent.md"
+	ticket '{{report}}' >"$tmp/b/reader.md"
+	ticket '{{parent}}' >"$tmp/b/report.md"
+	jq -n --argjson p "$1" '{label: "ready-for-agent", parent: $p, tickets: [
+		{key: "reader", title: "Read usage", body: "reader.md"},
+		{key: "report", title: "Report usage", body: "report.md", blockedBy: ["reader", 3]}
+	]}' >"$tmp/b/breakdown.json"
+}
+
+new_parent='{"key": "parent", "title": "Usage", "body": "parent.md", "parent": 1}'
+
+fresh "$new_parent"
+run "$tmp/b/breakdown.json"
+expect_code 0 'publishes a new parent and tickets'
+[ "$(cat "$tmp/out")" = '{"parent":4,"reader":5,"report":6}' ] || fail "prints key numbers: $(cat "$tmp/out")"
+expect_issue 4 '.parent.number == 1 and (.body | contains("- Reader: #5") and contains("#5, #6"))' \
+	'parent links its own parent and gets real numbers'
+expect_issue 5 '.parent.number == 4 and .blockedBy.nodes == [] and (.body | contains("(#6)"))
+	and .labels == [{name: "ready-for-agent"}]' 'reader is a labelled sub-issue with real numbers'
+expect_issue 6 '.parent.number == 4 and ([.blockedBy.nodes[].number] | sort) == [3, 5]
+	and (.body | contains("(#4)"))' 'report is blocked by its key and number blockers'
+grep -q '^issue create.*Read usage' "$FAKE_GH_DIR/calls.log" && ! grep -q '{{' "$FAKE_GH_DIR"/issues/*.json ||
+	fail 'no placeholder reaches GitHub'
+pinned 'publish'
+
+: >"$FAKE_GH_DIR/calls.log"
+run "$tmp/b/breakdown.json"
+expect_code 0 'a rerun after success succeeds'
+no_writes 'a rerun after success'
+
+fresh '{"key": "parent", "number": 2, "body": "parent.md"}'
+jq -n '{number: 2, title: "Old", body: "old", labels: [], parent: null, blockedBy: {nodes: []}}' \
+	>"$FAKE_GH_DIR/issues/2.json"
+run "$tmp/b/breakdown.json"
+expect_code 0 'publishes under an existing parent'
+[ "$(creates)" -eq 2 ] || fail "an existing parent is not created: $(creates) creates"
+expect_issue 2 '.body | contains("- Reader: #4")' 'an existing parent body gets real numbers'
+expect_issue 4 '.parent.number == 2' 'tickets link to an existing parent'
+
+fresh "$new_parent"
+FAKE_GH_FAIL='^issue create.*Report usage' run "$tmp/b/breakdown.json"
+expect_code 1 'a failed create stops the run'
+expect_err 'rerun: scripts/publish-tickets.sh' 'a failed create names the rerun'
+run "$tmp/b/breakdown.json"
+expect_code 0 'a rerun resumes after a failed create'
+[ "$(creates)" -eq 3 ] || fail "a rerun creates no key twice: $(creates) creates"
+expect_issue 5 '.body | contains("(#6)")' 'a resumed run fills numbers created later'
+
+fresh "$new_parent"
+ticket 'none' | sed '/^## Size/,/^$/d' >"$tmp/b/reader.md"
+run "$tmp/b/breakdown.json"
+expect_code 1 'a body failing ticket-lint refuses'
+expect_err 'Missing section: ## Size' 'a body failing ticket-lint refuses'
+no_writes 'a body failing ticket-lint'
+
+fresh "$new_parent"
+echo '{{nobody}}' >>"$tmp/b/reader.md"
+run "$tmp/b/breakdown.json"
+expect_code 1 'an unknown placeholder refuses'
+expect_err 'unknown key {{nobody}}' 'an unknown placeholder refuses'
+no_writes 'an unknown placeholder'
+
+fresh "$new_parent"
+jq '.tickets |= reverse' "$tmp/b/breakdown.json" >"$tmp/b/m" && mv "$tmp/b/m" "$tmp/b/breakdown.json"
+run "$tmp/b/breakdown.json"
+expect_code 1 'a forward blocker refuses'
+expect_err 'blocked by reader, which must be an earlier ticket' 'a forward blocker refuses'
+no_writes 'a forward blocker'
+
+run
+expect_code 2 'the manifest is required'
+
+if [ "$failures" -gt 0 ]; then
+	echo "$failures publish-tickets test(s) failed" >&2
+	exit 1
+fi
+echo 'ok  scripts/test/publish-tickets.sh'

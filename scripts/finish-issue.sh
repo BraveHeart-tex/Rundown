@@ -4,6 +4,7 @@
 # file citing no commit on origin/main. Then ticks every box under "## Acceptance criteria",
 # posts the evidence comment and closes the issue as completed, reading each write back.
 set -euo pipefail
+export GH_REPO=${GH_REPO:-BraveHeart-tex/Rundown}
 
 usage='Usage: scripts/finish-issue.sh <issue number or URL> --evidence <file>'
 [ $# -eq 3 ] && [ "$2" = --evidence ] || { echo "$usage" >&2; exit 2; }
