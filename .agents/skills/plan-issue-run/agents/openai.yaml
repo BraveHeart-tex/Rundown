@@ -1,0 +1,5 @@
+interface:
+  display_name: 'Plan issue run'
+  short_description: 'Plan session prompts for a batch of issues'
+policy:
+  allow_implicit_invocation: false

@@ -11,6 +11,7 @@ Run `make check` from the repository root with the pinned toolchain. It runs the
 - `gofmt -l .` must print no file names. Format changed Go files with `gofmt -w`.
 - `go vet ./...` must pass.
 - `go test ./...` must pass.
+- `scripts/test/issue-scripts.sh` and `scripts/test/ticket-lint.sh` must pass. They test the issue scripts and the ticket lint.
 
 ## Structure and code
 

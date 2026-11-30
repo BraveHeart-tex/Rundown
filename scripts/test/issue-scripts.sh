@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# Behavioral tests for scripts/{start,ship,finish}-issue.sh against a fake gh and a
+# throwaway git repository with a bare origin. Run through `make check`.
+set -uo pipefail
+
+scripts=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+failures=0
+
+mkdir "$tmp/bin"
+ln -s "$scripts/test/fake-gh" "$tmp/bin/gh"
+export PATH="$tmp/bin:$PATH" FAKE_GH_DIR="$tmp/gh"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com
+export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+
+fail() {
+	echo "FAIL: $1" >&2
+	failures=$((failures + 1))
+}
+
+# Runs a script, capturing stdout, stderr and the exit code.
+run() {
+	"$@" >"$tmp/out" 2>"$tmp/err"
+	code=$?
+}
+
+expect_code() {
+	[ "$code" -eq "$1" ] || fail "$2: exit $code, want $1 ($(cat "$tmp/err"))"
+}
+
+expect_err() {
+	grep -qF -- "$1" "$tmp/err" || fail "$2: stderr lacks '$1': $(cat "$tmp/err")"
+}
+
+no_writes() {
+	! grep -qE '^issue (edit|comment|close)' "$FAKE_GH_DIR/calls.log" 2>/dev/null ||
+		fail "$1: wrote to GitHub"
+}
+
+# A fresh origin with one commit on main and a clone in $tmp/work; `make check` passes
+# unless CHECK_FAILS is set when it runs.
+fresh_repo() {
+	rm -rf "$tmp/origin.git" "$tmp/work" "$FAKE_GH_DIR"
+	mkdir -p "$FAKE_GH_DIR"
+	git init -q --bare -b main "$tmp/origin.git"
+	git clone -q "$tmp/origin.git" "$tmp/work" 2>/dev/null
+	cd "$tmp/work" || exit 1
+	printf 'check:\n\t@test -z "$$CHECK_FAILS"\n' >Makefile
+	git add Makefile && git commit -qm 'chore: init' && git push -q origin HEAD:main
+}
+
+# Writes the fake issue: issue <state> <body> [blocker-state].
+issue() {
+	jq -n --arg s "$1" --arg b "$2" --arg blocker "${3:-}" '{
+		number: 7, title: "Do it", url: "https://example.com/7", state: $s, body: $b,
+		labels: [{name: "ready-for-agent"}], comments: [],
+		parent: {number: 1, state: "OPEN", title: "Spec"},
+		subIssues: {nodes: []},
+		blockedBy: {nodes: (if $blocker == "" then [] else [{number: 2, state: $blocker}] end)}
+	}' >"$FAKE_GH_DIR/issue.json"
+}
+
+body=$'## What to build\n\n- [ ] not a criterion\n\n## Acceptance criteria\n\n- [ ] One - Evidence: a test\n- [x] Two - Evidence: a test\n\n## Notes\n\n- [ ] keep'
+
+# start-issue.sh
+fresh_repo
+issue CLOSED "$body"
+run "$scripts/start-issue.sh" 7
+expect_code 1 'start refuses a closed issue'
+expect_err '#7 is closed.' 'start refuses a closed issue'
+
+issue OPEN "$body" OPEN
+run "$scripts/start-issue.sh" 7
+expect_code 1 'start refuses an open blocker'
+expect_err '#7 has open blockers: #2.' 'start refuses an open blocker'
+
+issue OPEN "$body" CLOSED
+run "$scripts/start-issue.sh" 7
+expect_code 0 'start prints an open issue'
+jq -e --arg base "$(git rev-parse HEAD)" '.base == $base and .issue.number == 7
+	and .issue.labels == ["ready-for-agent"] and .parent.number == 1
+	and .blockedBy == [{number: 2, state: "CLOSED"}]' "$tmp/out" >/dev/null ||
+	fail "start prints issue JSON: $(cat "$tmp/out")"
+no_writes 'start'
+
+# ship-issue.sh
+fresh_repo
+echo change >file && git add file && git commit -qm 'feat(#7): change'
+echo dirty >file
+run "$scripts/ship-issue.sh"
+expect_code 1 'ship refuses a dirty tree'
+expect_err 'commit or stash' 'ship refuses a dirty tree'
+git checkout -q file
+
+CHECK_FAILS=1 run "$scripts/ship-issue.sh"
+expect_code 2 'ship stops when make check fails'
+[ "$(git rev-parse origin/main)" != "$(git rev-parse HEAD)" ] ||
+	fail 'ship pushed despite a failing make check'
+
+run "$scripts/ship-issue.sh"
+expect_code 0 'ship pushes a descendant of origin/main'
+[ "$(git -C "$tmp/origin.git" rev-parse main)" = "$(git rev-parse HEAD)" ] ||
+	fail 'ship did not move origin main to HEAD'
+
+run "$scripts/ship-issue.sh"
+expect_code 1 'ship refuses nothing to ship'
+
+git clone -q "$tmp/origin.git" "$tmp/other" 2>/dev/null
+(cd "$tmp/other" && echo up >up && git add up && git commit -qm 'feat(#8): up' && git push -q origin HEAD:main)
+rm -rf "$tmp/other"
+echo more >>file && git commit -qam 'feat(#7): more'
+run "$scripts/ship-issue.sh"
+expect_code 1 'ship refuses a commit behind origin/main'
+expect_err 'rebase onto origin/main' 'ship refuses a commit behind origin/main'
+
+# finish-issue.sh
+fresh_repo
+shipped=$(git rev-parse --short HEAD)
+printf 'Commit %s\n\n- One: test\n' "$shipped" >"$tmp/evidence.md"
+
+issue CLOSED "$body"
+run "$scripts/finish-issue.sh" 7 --evidence "$tmp/evidence.md"
+expect_code 1 'finish refuses a closed issue'
+no_writes 'finish refuses a closed issue'
+
+issue OPEN $'## What to build\n\nNo boxes.'
+run "$scripts/finish-issue.sh" 7 --evidence "$tmp/evidence.md"
+expect_code 1 'finish refuses a body without criteria'
+expect_err 'no acceptance-criteria boxes' 'finish refuses a body without criteria'
+
+issue OPEN "$body"
+echo local >local && git add local && git commit -qm 'feat(#7): local'
+printf 'Commit %s\n' "$(git rev-parse --short HEAD)" >"$tmp/unpushed.md"
+run "$scripts/finish-issue.sh" 7 --evidence "$tmp/unpushed.md"
+expect_code 1 'finish refuses evidence citing an unpushed commit'
+expect_err 'cites no commit on origin/main' 'finish refuses evidence citing an unpushed commit'
+no_writes 'finish refuses evidence citing an unpushed commit'
+
+run "$scripts/finish-issue.sh" 7 --evidence "$tmp/evidence.md"
+expect_code 0 'finish closes an issue'
+want=$'## What to build\n\n- [ ] not a criterion\n\n## Acceptance criteria\n\n- [x] One - Evidence: a test\n- [x] Two - Evidence: a test\n\n## Notes\n\n- [ ] keep'
+jq -e --arg want "$want" --rawfile e "$tmp/evidence.md" \
+	'.state == "CLOSED" and .body == $want and .comments[-1].body == $e' \
+	"$FAKE_GH_DIR/issue.json" >/dev/null ||
+	fail "finish ticks only criteria, comments and closes: $(cat "$FAKE_GH_DIR/issue.json")"
+
+run "$scripts/finish-issue.sh" 7
+expect_code 2 'finish requires --evidence'
+
+if [ "$failures" -gt 0 ]; then
+	echo "$failures issue script test(s) failed" >&2
+	exit 1
+fi
+echo 'ok  scripts/test/issue-scripts.sh'

@@ -1,0 +1,5 @@
+interface:
+  display_name: 'Triage issue'
+  short_description: 'Triage one GitHub issue before implementation'
+policy:
+  allow_implicit_invocation: false

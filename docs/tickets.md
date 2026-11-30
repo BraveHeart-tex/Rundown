@@ -1,0 +1,176 @@
+# Tickets
+
+How to write and work GitHub issues so an agent can finish them without guessing. The
+`/triage-issue`, `/implement-issue` and `/plan-issue-run` skills follow these rules.
+Labels are defined in [triage labels](agents/triage-labels.md), `gh` usage in
+[issue tracker](agents/issue-tracker.md), proof rules in [verification](verification.md).
+Durable behavior lives in the [MVP spec](https://github.com/BraveHeart-tex/Rundown/issues/1),
+[ADRs](adr/), [engineering](engineering.md) and the [README](../README.md) contract; a
+ticket cites and narrows them, never restates or changes them. A behavior change lands as a
+doc edit in the same change. Name domain concepts with [glossary](../GLOSSARY.md) terms.
+
+## Selecting work
+
+When asked for the next task, take the open `ready-for-agent` issue with no open blocker
+and the lowest number. Start it with:
+
+```sh
+scripts/start-issue.sh <n|url>
+```
+
+It refuses a closed issue or one with an open blocker, naming the reason and writing
+nothing. Otherwise it prints JSON: the issue with its body, labels and comments, `parent`,
+`subIssues`, `blockedBy` and the review baseline commit `base`. A `ready-for-human` issue
+is for the maintainer: report what it needs and stop.
+
+## Shape
+
+Each ticket is a **tracer bullet**: one narrow, complete path through the layers it
+touches (log reader, analysis, CLI rendering), proven through the public interface. Each
+ticket fits one fresh context window: the [size limits](#size) decide, not the length of
+the description.
+
+## Template
+
+```markdown
+## What to build
+
+The behavior from the user's side in at most 150 words, linking the spec section, ADR
+or doc it implements.
+
+## Rules
+
+- [Streams and exit codes](docs/engineering.md#cli-streams-and-exit-codes) - only what this ticket narrows
+
+## Ownership
+
+- Owns: the commands, flags, JSON fields, findings and sources this ticket delivers
+- Uses: each existing item it builds on, with its owner (#2)
+- Out of scope: each nearby item, with the issue that owns it (#4)
+
+## Current state
+
+- What the ticket depends on that does not exist yet
+
+## Size
+
+Commands 1 · Sources 0 · Proofs 3
+
+## Acceptance criteria
+
+- [ ] One outcome - Evidence: one proof
+```
+
+- **What to build** describes behavior, not file paths.
+- **Rules** link docs and add only the narrowing. Omit when nothing narrows.
+- **Ownership**: every item has exactly one owner ticket, named everywhere the item is
+  mentioned. Out of scope names an issue for each item, or reads "none".
+- **Current state** lists missing pieces verified in the code. A ticket that renames or
+  removes a command, flag, JSON field or finding id also lists every test that uses it.
+  Omit when nothing relevant is missing.
+- The parent is a native sub-issue link and blockers are native blocked-by relationships
+  (`gh issue create --parent <n> --blocked-by <n>`), not body sections.
+
+## Criteria
+
+- One outcome per line, with its one proof after `- Evidence:`. An outcome joined to
+  another with a semicolon, or listing several proofs, is two criteria.
+- Criteria state product or technical outcomes. `make check`, shipping, evidence and
+  closing are the [done definition](../AGENTS.md#done), never criteria.
+- More than eight criteria means the ticket holds two slices.
+- Evidence is an assertion, not a task: "the overview test asserts repeated usage records
+  are not summed", not "check token totals".
+
+## Size
+
+The Size line counts what the ticket adds. Split it when a count passes its limit:
+
+| Count    | Counts                                                      | Limit |
+| -------- | ----------------------------------------------------------- | ----- |
+| Commands | New commands or flags                                       | 3     |
+| Sources  | Session log sources (Codex, Claude Code) added or changed   | 1     |
+| Proofs   | Tests added or extended                                     | 6     |
+
+Split by layer before feature: a source's reader and its fixtures first, shared analysis
+next, CLI rendering and docs last. A source slice proven through the public interface is
+complete on its own.
+
+`scripts/ticket-lint.sh <body-file>` checks a body against the template, criteria and
+size rules; `--parent` checks a [parent](#parents) body. It prints each problem and exits
+1, or prints nothing and exits 0. Text above the first `##` heading, such as the AI-triage
+note, is ignored.
+
+## Parents
+
+A ticket with sub-issues is a parent. It holds the ownership list, shared rules and a
+breakdown, and its only criterion is that the sub-issues are closed. It has no Size line.
+
+```markdown
+## What to build
+
+<The outcome the sub-issues deliver together.>
+
+## Ownership
+
+- <Item>: #<owner>
+
+## Breakdown
+
+- <Layer>: #<n>, #<n>
+
+## Acceptance criteria
+
+- [ ] Every sub-issue is closed
+```
+
+## Creating
+
+Write the body to a file with a quoted heredoc, then:
+
+```sh
+gh issue create --title "..." --body-file "$body_file" --label needs-triage \
+  [--parent <n>] [--blocked-by <n>,<n>]
+```
+
+- Lint the body first: `scripts/ticket-lint.sh [--parent] "$body_file"` must exit 0. The
+  same applies to a body for `gh issue edit --body-file`.
+- Search for a duplicate first: `gh issue list --state open --search "<keywords>"`.
+- Create blockers first so their numbers exist.
+- New tickets get `needs-triage`. Use `ready-for-agent` only for a breakdown the user
+  approved.
+- Work that needs a human gets `ready-for-human`; it blocks the issues that wait on it.
+- Read every write back with `gh issue view`.
+
+## Changing scope
+
+Rewrite the description so it states the current scope as a whole, then add a comment
+saying what changed and why. A handoff moves the item into the receiving ticket's
+description in the same change, then comments on both tickets.
+
+## Shipping
+
+Commit per [commits](commits.md), then:
+
+```sh
+scripts/ship-issue.sh
+```
+
+It refuses a dirty tree or a commit that does not descend from `origin/main`, runs
+`make check`, and pushes `HEAD` straight to `main` with a lease pinned to the fetched
+`origin/main`. If `main` moved, `git rebase origin/main` and run it again. It works from
+any branch or worktree.
+
+## Closing
+
+Close a ticket once it is [done](../AGENTS.md#done):
+
+```sh
+scripts/finish-issue.sh <n> --evidence <file>
+```
+
+`<file>` holds the [evidence](verification.md#evidence). The script refuses a closed issue,
+a body without acceptance-criteria boxes, or evidence citing no commit on `origin/main`,
+writing nothing. It then ticks every box under "Acceptance criteria", posts the evidence
+comment, closes the issue as completed and reads each write back; a failed read-back exits
+non-zero. For a criterion that will not be finished, create a follow-up ticket with a
+single owner, link it, and remove the item here before running the script.

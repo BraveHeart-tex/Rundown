@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Fake gh for the issue script tests. Serves and mutates $FAKE_GH_DIR/issue.json, the
+# full `gh issue view --json` object, and appends each invocation to calls.log.
+set -euo pipefail
+dir=${FAKE_GH_DIR:?}
+state=$dir/issue.json
+echo "$*" >>"$dir/calls.log"
+
+update() {
+	jq "$@" "$state" >"$state.tmp"
+	mv "$state.tmp" "$state"
+}
+
+case "$1 $2" in
+'issue view') cat "$state" ;;
+'issue edit') update --rawfile b "$5" '.body = ($b | rtrimstr("\n"))' ;;
+'issue comment') update --rawfile b "$5" '.comments += [{author: {login: "agent"}, createdAt: "2026-01-01T00:00:00Z", body: $b}]' ;;
+'issue close') update '.state = "CLOSED"' ;;
+*) echo "fake gh: unsupported: $*" >&2; exit 64 ;;
+esac
