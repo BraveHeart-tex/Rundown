@@ -68,3 +68,10 @@ func TestCodexOverviewReportsFailedAttemptsUnavailableForAmbiguousItem(t *testin
 	assertUnavailable(t, f, "failed_calls")
 	assertUnavailable(t, f, "subsequent_attempts")
 }
+
+func TestCodexOverviewShowsDenialsAndRetryOverheadUnavailable(t *testing.T) {
+	f := findFinding(t, overviewJSON(t, nil, codexFailuresLog), "failed-attempts")
+	for _, name := range []string{"permission_denials", "permission_retries", "retry_overhead_tokens"} {
+		assertUnavailable(t, f, name)
+	}
+}

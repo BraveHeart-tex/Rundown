@@ -40,12 +40,24 @@ type message struct {
 
 // contentBlock is one element of a message's content array.
 type contentBlock struct {
-	Type      string `json:"type"`
-	Text      string `json:"text"`
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	ToolUseID string `json:"tool_use_id"`
-	IsError   *bool  `json:"is_error"`
+	Type      string          `json:"type"`
+	Text      string          `json:"text"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	ToolUseID string          `json:"tool_use_id"`
+	IsError   *bool           `json:"is_error"`
+	Content   json.RawMessage `json:"content"`
+}
+
+// deniedPrefix opens the tool_result Claude Code records when the developer
+// rejects a tool use.
+const deniedPrefix = "The user doesn't want to proceed with this tool use."
+
+// denied reports whether a tool_result's content, a string or an array of
+// text blocks, records a permission denial.
+func (b contentBlock) denied() bool {
+	text, _ := message{Content: b.Content}.parts()
+	return strings.HasPrefix(strings.TrimSpace(text), deniedPrefix)
 }
 
 // parts returns the message's content as plain text and its content blocks.
@@ -223,7 +235,7 @@ func Read(path string) (*analysis.Session, error) {
 				if name == "" {
 					name = b.Type
 				}
-				s.ToolCalls = append(s.ToolCalls, analysis.ToolCall{Ref: ref, Name: name, ID: b.ID, Turn: current})
+				s.ToolCalls = append(s.ToolCalls, analysis.ToolCall{Ref: ref, Name: name, ID: b.ID, Turn: current, ResponseID: id})
 			}
 		case "user":
 			hasToolResult := false
@@ -235,6 +247,10 @@ func Read(path string) (*analysis.Session, error) {
 				o := analysis.ToolOutcome{Ref: ref, Kind: "tool_result", Failed: b.IsError != nil && *b.IsError, CallID: b.ToolUseID}
 				if o.Failed {
 					o.Detail = "tool_result " + b.ToolUseID + " recorded is_error"
+					if b.denied() {
+						o.Denied = true
+						o.Detail += "; the user denied the tool use"
+					}
 				}
 				s.ToolOutcomes = append(s.ToolOutcomes, o)
 			}

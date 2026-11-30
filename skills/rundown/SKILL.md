@@ -45,11 +45,14 @@ here: say so and offer the `sessions` listing.
 
 - Lead with each finding's `summary`, then the measurements the user asked about.
 - `basis` grades each measurement: `recorded` is from the log, `derived` is calculated
-  from recorded values, `unavailable` is absent from the log. Report an unavailable
+  from recorded values, `hypothesis` rests on an assumption the log does not record,
+  `unavailable` is absent from the log. Report an unavailable
   measurement as unavailable, with its `reason`.
 - `cost-estimate` is only what the log itself reported; unavailable is the normal case.
 - `failed-attempts` pairs each failed call with the next call of the same tool in its
   turn. Call that a subsequent attempt; that it retries the failure is a hypothesis.
+- `retry_overhead_tokens` has basis `hypothesis`: it counts the responses that issued
+  subsequent attempts, assuming they were spent on retries. Report it as an estimate.
 
 ## Ambiguity
 

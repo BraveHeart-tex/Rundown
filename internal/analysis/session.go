@@ -47,6 +47,9 @@ type ToolCall struct {
 	ID string
 	// Turn is the turn the call was made in, or nil before any turn.
 	Turn *Turn
+	// ResponseID is the UsageRecord.ResponseID of the response that issued
+	// the call, when the source links them.
+	ResponseID string
 }
 
 // ToolOutcome is a recorded completion status for tool work.
@@ -62,6 +65,8 @@ type ToolOutcome struct {
 	// FromOutput marks a failure read from the tool's output text rather
 	// than a recorded status. It counts as a failed call, not a failed item.
 	FromOutput bool
+	// Denied marks a failure the source records as a permission denial.
+	Denied bool
 }
 
 // CostRecord is a dollar estimate the source recorded for usage at one point
@@ -97,6 +102,12 @@ type Session struct {
 	// ToolResultsLinked reports that the reader links every tool outcome it
 	// can to its call through CallID.
 	ToolResultsLinked bool
+	// DenialsUnavailableReason explains why the source records no
+	// permission denial signal.
+	DenialsUnavailableReason string
+	// CallResponsesUnavailableReason explains why tool calls carry no
+	// ResponseID.
+	CallResponsesUnavailableReason string
 
 	// Costs holds source-reported cost estimates, one per distinct response.
 	Costs []CostRecord

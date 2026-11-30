@@ -120,6 +120,8 @@ Text output prints one session per line: id, agent, last event time, cwd, log.
 
 - `recorded`: supplied directly by the session log.
 - `derived`: calculated from recorded values.
+- `hypothesis`: calculated from recorded values under an assumption the log
+  does not record, such as that a subsequent attempt retries its failure.
 - `unavailable`: the log lacks the evidence. `value` is `null` and `reason` says why.
 
 ### Findings
@@ -131,7 +133,7 @@ Text output prints one session per line: id, agent, last event time, cwd, log.
 | `token-usage` | `input_tokens`, `cached_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`. |
 | `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log, summed per distinct response (`derived`). Codex logs and current Claude Code logs record none, so it is unavailable. |
 | `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed). |
-| `failed-attempts` | `failed_calls`, `failed_calls:<tool>` per tool, `repeated_failure_tools` (tools that failed at least twice in one turn), `subsequent_attempts`, `total_failure_to_subsequent_attempt_ms`, `longest_failure_to_subsequent_attempt_ms`. All `derived`. |
+| `failed-attempts` | `failed_calls`, `failed_calls:<tool>` per tool, `repeated_failure_tools` (tools that failed at least twice in one turn), `subsequent_attempts`, `total_failure_to_subsequent_attempt_ms`, `longest_failure_to_subsequent_attempt_ms`, all `derived`; `permission_denials` (`recorded`), `permission_retries` (subsequent attempts after a denial, `derived`), `retry_overhead_tokens` (total tokens of the responses that issued subsequent attempts, `hypothesis`; `derived` 0 when no failure has a subsequent attempt). |
 
 Token totals come from the highest cumulative count in the log, which is
 `recorded`. Codex can repeat cumulative events, so Rundown never sums them.
@@ -168,6 +170,14 @@ against each other.
   failed-attempts` lists each failure and its subsequent attempt with their
   log lines. If any failed result links to no recorded `tool_use`, the
   finding is unavailable.
+- A permission denial is a failed `tool_result` whose content starts with
+  `The user doesn't want to proceed with this tool use.` A subsequent attempt
+  after a denial is a permission-related retry; `permission_retries` counts
+  distinct calls.
+- `retry_overhead_tokens` sums `total_tokens` once per distinct message that
+  issued a subsequent attempt, even when it issued several. It assumes those
+  messages were spent on retries, so it is a `hypothesis`. When any of those
+  messages records no usage, it is unavailable rather than understated.
 
 ### Codex failure records
 
@@ -184,6 +194,9 @@ against each other.
   above, with turns bounded by `task_started` and `task_complete` or
   `turn_aborted`. Outputs that report an exit code another way are not read
   as failures.
+- Codex records no permission denial signal and does not link a call to the
+  response that issued it, so `permission_denials`, `permission_retries` and
+  `retry_overhead_tokens` are unavailable.
 
 ### Evidence JSON
 

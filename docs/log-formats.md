@@ -47,9 +47,10 @@ Gotchas:
 | `user`, main thread, text content | `promptId`, or `uuid` | Turn start |
 | `user`, text starting `[Request interrupted by user` | none | Interrupted turn |
 | `user`, `tool_result` block | `is_error`, `tool_use_id` | Tool outcome, linked to its call |
+| `user`, `tool_result` block with `is_error: true` | `content` starting `The user doesn't want to proceed with this tool use.` (a string in local logs) | Permission denial |
 | `assistant` | `message.id`, or `requestId`, plus `message.usage` | Usage for one response |
 | `assistant` | `costUSD` (older versions) | Source-reported cost estimate |
-| `assistant`, `tool_use` block | `id`, `name` | Tool call, in the current turn |
+| `assistant`, `tool_use` block | `id`, `name`, plus the record's response id | Tool call, in the current turn, issued by that response |
 | `system:turn_duration` | `durationMs` | Turn completion and recorded duration |
 
 A `user` record is not a turn start when any of these hold:

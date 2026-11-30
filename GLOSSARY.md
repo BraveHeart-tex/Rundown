@@ -27,3 +27,9 @@ The next call of the same tool in the same turn after that tool failed. Whether 
 
 **Permission denial**:
 A tool call the developer or the agent's approval policy refused, as recorded by the source log.
+
+**Permission-related retry**:
+A subsequent attempt after a permission denial.
+
+**Retry overhead**:
+The tokens of the responses that issued subsequent attempts. It is a hypothesis, because the log does not record that a response was spent on a retry.

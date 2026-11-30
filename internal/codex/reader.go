@@ -136,10 +136,12 @@ func Read(path string) (*analysis.Session, error) {
 	defer f.Close()
 
 	s := &analysis.Session{
-		Agent:                 "codex",
-		Logs:                  []string{path},
-		CostUnavailableReason: costUnavailable,
-		ToolResultsLinked:     true,
+		Agent:                          "codex",
+		Logs:                           []string{path},
+		CostUnavailableReason:          costUnavailable,
+		ToolResultsLinked:              true,
+		DenialsUnavailableReason:       "Codex logs record no permission denial signal",
+		CallResponsesUnavailableReason: "Codex logs do not link tool calls to the response that issued them",
 	}
 	// current is the turn in progress; open holds its calls that have no
 	// output yet.

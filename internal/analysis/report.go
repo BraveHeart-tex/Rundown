@@ -14,6 +14,7 @@ type Basis string
 const (
 	Recorded    Basis = "recorded"
 	Derived     Basis = "derived"
+	Hypothesis  Basis = "hypothesis"
 	Unavailable Basis = "unavailable"
 )
 

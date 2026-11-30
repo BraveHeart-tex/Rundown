@@ -336,3 +336,49 @@ func TestClaudeEvidenceReturnsFailuresWithSubsequentAttempts(t *testing.T) {
 		}
 	}
 }
+
+const claudeDenialsLog = "testdata/claude/denials.jsonl"
+
+func TestClaudeOverviewSeparatesPermissionDenials(t *testing.T) {
+	// msg_1 issues Edit toolu_1 and Bash toolu_2. The developer denies
+	// toolu_1 (line 4); toolu_2 fails without the denial text (line 5).
+	// msg_2 then issues Edit toolu_3 and Bash toolu_4.
+	f := findFinding(t, overviewJSON(t, nil, claudeDenialsLog), "failed-attempts")
+	assertMeasurement(t, f, "failed_calls", 2, "derived")
+	assertMeasurement(t, f, "subsequent_attempts", 2, "derived")
+	assertMeasurement(t, f, "permission_denials", 1, "recorded")
+	// Only toolu_3 follows a denial.
+	assertMeasurement(t, f, "permission_retries", 1, "derived")
+}
+
+func TestClaudeOverviewEstimatesRetryOverheadOncePerResponse(t *testing.T) {
+	// msg_2 issues both subsequent attempts; its 127 tokens count once.
+	f := findFinding(t, overviewJSON(t, nil, claudeDenialsLog), "failed-attempts")
+	assertMeasurement(t, f, "retry_overhead_tokens", 127, "hypothesis")
+}
+
+func TestClaudeOverviewClaimsNoRetryOverheadWithoutSubsequentAttempt(t *testing.T) {
+	// The one failed Bash call has no subsequent attempt.
+	f := findFinding(t, overviewJSON(t, nil, claudeFinishedLog), "failed-attempts")
+	assertMeasurement(t, f, "subsequent_attempts", 0, "derived")
+	assertMeasurement(t, f, "retry_overhead_tokens", 0, "derived")
+	assertMeasurement(t, f, "permission_denials", 0, "recorded")
+}
+
+func TestClaudeOverviewShowsRetryOverheadUnavailableWithoutUsage(t *testing.T) {
+	data, err := os.ReadFile(claudeDenialsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Drop usage from both records of msg_2.
+	usage := `,"usage":{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":20,"output_tokens":7,"output_tokens_details":{"thinking_tokens":0}}`
+	path := filepath.Join(t.TempDir(), "no-usage.jsonl")
+	if err := os.WriteFile(path, []byte(strings.ReplaceAll(string(data), usage, "")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := findFinding(t, overviewJSON(t, nil, path), "failed-attempts")
+	assertUnavailable(t, f, "retry_overhead_tokens")
+	if m := findMeasurement(t, f, "retry_overhead_tokens"); m.Reason != "1 of 1 responses that issued subsequent attempts record no usage" {
+		t.Errorf("reason = %q", m.Reason)
+	}
+}

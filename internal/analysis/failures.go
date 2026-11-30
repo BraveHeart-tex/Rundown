@@ -28,6 +28,9 @@ func failedAttempts(s *Session) Finding {
 			unavailable("subsequent_attempts", "calls", reason),
 			unavailable("total_failure_to_subsequent_attempt_ms", "ms", reason),
 			unavailable("longest_failure_to_subsequent_attempt_ms", "ms", reason),
+			unavailable("permission_denials", "calls", reason),
+			unavailable("permission_retries", "calls", reason),
+			unavailable("retry_overhead_tokens", "tokens", reason),
 		}
 		return f
 	}
@@ -77,6 +80,8 @@ func failedAttempts(s *Session) Finding {
 	perTool := map[string]int{}
 	perTurn := map[*Turn]map[string]int{}
 	attempts := map[*ToolCall]bool{}
+	denials := 0
+	permissionRetries := map[*ToolCall]bool{}
 	var total, longest time.Duration
 	timed, untimed := 0, 0
 	for _, fl := range failures {
@@ -87,12 +92,20 @@ func failedAttempts(s *Session) Finding {
 			}
 			perTurn[t][fl.call.Name]++
 		}
+		failedAs := "failed"
+		if fl.outcome.Denied {
+			denials++
+			failedAs = "was denied"
+		}
 		if fl.attempt == nil {
-			f.evidence = append(f.evidence, evidence(fl.outcome.Ref, fmt.Sprintf("%s call %s failed; no subsequent attempt in its turn",
-				fl.call.Name, fl.call.ID)))
+			f.evidence = append(f.evidence, evidence(fl.outcome.Ref, fmt.Sprintf("%s call %s %s; no subsequent attempt in its turn",
+				fl.call.Name, fl.call.ID, failedAs)))
 			continue
 		}
 		attempts[fl.attempt] = true
+		if fl.outcome.Denied {
+			permissionRetries[fl.attempt] = true
+		}
 		after := "time unavailable"
 		if fl.outcome.Timestamp.IsZero() || fl.attempt.Timestamp.IsZero() {
 			untimed++
@@ -104,8 +117,8 @@ func failedAttempts(s *Session) Finding {
 			after = d.String()
 		}
 		f.evidence = append(f.evidence,
-			evidence(fl.outcome.Ref, fmt.Sprintf("%s call %s failed; subsequent attempt %s at line %d after %s",
-				fl.call.Name, fl.call.ID, fl.attempt.ID, fl.attempt.Line, after)),
+			evidence(fl.outcome.Ref, fmt.Sprintf("%s call %s %s; subsequent attempt %s at line %d after %s",
+				fl.call.Name, fl.call.ID, failedAs, fl.attempt.ID, fl.attempt.Line, after)),
 			evidence(fl.attempt.Ref, fmt.Sprintf("subsequent attempt %s to %s, %s after the failure at line %d",
 				fl.attempt.ID, fl.attempt.Name, after, fl.outcome.Line)))
 	}
@@ -150,6 +163,18 @@ func failedAttempts(s *Session) Finding {
 			Measurement{Name: "longest_failure_to_subsequent_attempt_ms", Value: longest.Milliseconds(), Unit: "ms", Basis: Derived})
 	}
 
+	if s.DenialsUnavailableReason != "" {
+		f.Measurements = append(f.Measurements,
+			unavailable("permission_denials", "calls", s.DenialsUnavailableReason),
+			unavailable("permission_retries", "calls", s.DenialsUnavailableReason))
+	} else {
+		f.Measurements = append(f.Measurements,
+			Measurement{Name: "permission_denials", Value: denials, Unit: "calls", Basis: Recorded},
+			Measurement{Name: "permission_retries", Value: len(permissionRetries), Unit: "calls", Basis: Derived})
+	}
+	overhead := retryOverhead(s, attempts)
+	f.Measurements = append(f.Measurements, overhead)
+
 	if failed == 0 {
 		f.Summary = "No failed tool calls recorded."
 		return f
@@ -159,10 +184,52 @@ func failedAttempts(s *Session) Finding {
 	if len(repeatedNames) > 0 {
 		f.Summary += " Failed at least twice in one turn: " + strings.Join(repeatedNames, ", ") + "."
 	}
+	if s.DenialsUnavailableReason == "" && denials > 0 {
+		f.Summary += fmt.Sprintf(" Permission denials: %d, with %d subsequent attempts after them.", denials, len(permissionRetries))
+	}
 	if len(attempts) > 0 {
 		f.Summary += " Whether an attempt retries its failure is a hypothesis."
+		if overhead.Basis == Hypothesis {
+			f.Summary += fmt.Sprintf(" If so, the responses that issued them cost %d tokens.", overhead.Value)
+		}
 	}
 	return f
+}
+
+// retryOverhead sums the total tokens of the distinct responses that issued
+// subsequent attempts. It is a hypothesis: the log does not record that a
+// response was spent because of the failure.
+func retryOverhead(s *Session, attempts map[*ToolCall]bool) Measurement {
+	const name, unit = "retry_overhead_tokens", "tokens"
+	if s.CallResponsesUnavailableReason != "" {
+		return unavailable(name, unit, s.CallResponsesUnavailableReason)
+	}
+	if len(attempts) == 0 {
+		return Measurement{Name: name, Value: int64(0), Unit: unit, Basis: Derived}
+	}
+	usage := map[string]int64{}
+	for _, r := range s.Responses {
+		usage[r.ResponseID] = r.Usage.Total
+	}
+	issuers := map[string]bool{}
+	for c := range attempts {
+		issuers[c.ResponseID] = true
+	}
+	var sum int64
+	missing := 0
+	for id := range issuers {
+		total, ok := usage[id]
+		if id == "" || !ok {
+			missing++
+			continue
+		}
+		sum += total
+	}
+	if missing > 0 {
+		// A sum over the other responses would understate the overhead.
+		return unavailable(name, unit, fmt.Sprintf("%d of %d responses that issued subsequent attempts record no usage", missing, len(issuers)))
+	}
+	return Measurement{Name: name, Value: sum, Unit: unit, Basis: Hypothesis}
 }
 
 // byCount returns the keys of counts, highest count first, then by name.
