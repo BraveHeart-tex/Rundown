@@ -41,10 +41,10 @@ Gotchas:
 | any | `sessionId`, `cwd`, `version` (first seen) | Session identity |
 | `user`, main thread, text content | `promptId`, or `uuid` | Turn start |
 | `user`, text starting `[Request interrupted by user` | none | Interrupted turn |
-| `user`, `tool_result` block | `is_error`, `tool_use_id` | Tool outcome |
+| `user`, `tool_result` block | `is_error`, `tool_use_id` | Tool outcome, linked to its call |
 | `assistant` | `message.id`, or `requestId`, plus `message.usage` | Usage for one response |
 | `assistant` | `costUSD` (older versions) | Source-reported cost estimate |
-| `assistant`, `tool_use` block | `id`, `name` | Tool call |
+| `assistant`, `tool_use` block | `id`, `name` | Tool call, in the current turn |
 | `system:turn_duration` | `durationMs` | Turn completion and recorded duration |
 
 A `user` record is not a turn start when any of these hold:

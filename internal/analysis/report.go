@@ -117,6 +117,7 @@ func Build(s *Session, ref string) *Report {
 		tokenUsage(s),
 		costEstimate(s),
 		toolActivity(s),
+		failedAttempts(s),
 	}
 	for i := range r.Findings {
 		r.Findings[i].EvidenceCommand = "rundown evidence " + shellQuote(ref) + " " + r.Findings[i].ID
@@ -324,16 +325,7 @@ func toolActivity(s *Session) Finding {
 	}
 	sort.SliceStable(f.evidence, func(i, j int) bool { return f.evidence[i].Line < f.evidence[j].Line })
 
-	names := make([]string, 0, len(counts))
-	for n := range counts {
-		names = append(names, n)
-	}
-	sort.Slice(names, func(i, j int) bool {
-		if counts[names[i]] != counts[names[j]] {
-			return counts[names[i]] > counts[names[j]]
-		}
-		return names[i] < names[j]
-	})
+	names := byCount(counts)
 
 	f.Measurements = []Measurement{{Name: "tool_calls", Value: len(s.ToolCalls), Unit: "calls", Basis: Derived}}
 	for _, n := range names {

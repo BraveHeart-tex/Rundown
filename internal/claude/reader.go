@@ -122,7 +122,7 @@ func Read(path string) (*analysis.Session, error) {
 	}
 	defer f.Close()
 
-	s := &analysis.Session{Agent: "claude-code", Logs: []string{path}}
+	s := &analysis.Session{Agent: "claude-code", Logs: []string{path}, ToolResultsLinked: true}
 	var current *analysis.Turn
 	responses := map[string]*response{}
 	var order []*response
@@ -223,7 +223,7 @@ func Read(path string) (*analysis.Session, error) {
 				if name == "" {
 					name = b.Type
 				}
-				s.ToolCalls = append(s.ToolCalls, analysis.ToolCall{Ref: ref, Name: name})
+				s.ToolCalls = append(s.ToolCalls, analysis.ToolCall{Ref: ref, Name: name, ID: b.ID, Turn: current})
 			}
 		case "user":
 			hasToolResult := false
@@ -232,7 +232,7 @@ func Read(path string) (*analysis.Session, error) {
 					continue
 				}
 				hasToolResult = true
-				o := analysis.ToolOutcome{Ref: ref, Kind: "tool_result", Failed: b.IsError != nil && *b.IsError}
+				o := analysis.ToolOutcome{Ref: ref, Kind: "tool_result", Failed: b.IsError != nil && *b.IsError, CallID: b.ToolUseID}
 				if o.Failed {
 					o.Detail = "tool_result " + b.ToolUseID + " recorded is_error"
 				}

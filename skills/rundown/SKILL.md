@@ -48,6 +48,8 @@ here: say so and offer the `sessions` listing.
   from recorded values, `unavailable` is absent from the log. Report an unavailable
   measurement as unavailable, with its `reason`.
 - `cost-estimate` is only what the log itself reported; unavailable is the normal case.
+- `failed-attempts` pairs each failed call with the next call of the same tool in its
+  turn. Call that a subsequent attempt; that it retries the failure is a hypothesis.
 
 ## Ambiguity
 

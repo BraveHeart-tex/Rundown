@@ -190,6 +190,8 @@ func TestOverviewSummarizesRecordedToolActivity(t *testing.T) {
 	assertMeasurement(t, f, "calls:exec", 2, "derived")
 	assertMeasurement(t, f, "calls:spawn_agent", 1, "derived")
 	assertMeasurement(t, f, "failed_tool_items", 1, "derived")
+	// The Codex reader does not link tool results to their calls yet.
+	assertUnavailable(t, findFinding(t, o, "failed-attempts"), "failed_calls")
 }
 
 func assertUnavailable(t *testing.T, f finding, name string) {

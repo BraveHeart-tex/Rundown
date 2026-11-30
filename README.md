@@ -131,6 +131,7 @@ Text output prints one session per line: id, agent, last event time, cwd, log.
 | `token-usage` | `input_tokens`, `cached_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`. |
 | `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log, summed per distinct response (`derived`). Codex logs and current Claude Code logs record none, so it is unavailable. |
 | `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed). |
+| `failed-attempts` | `failed_calls`, `failed_calls:<tool>` per tool, `repeated_failure_tools` (tools that failed at least twice in one turn), `subsequent_attempts`, `total_failure_to_subsequent_attempt_ms`, `longest_failure_to_subsequent_attempt_ms`. All `derived`. Unavailable for Codex logs, whose tool results are not yet linked to their calls. |
 
 Token totals come from the highest cumulative count in the log, which is
 `recorded`. Codex can repeat cumulative events, so Rundown never sums them.
@@ -158,6 +159,15 @@ against each other.
   it, the estimate is unavailable rather than understated.
 - `tool_calls` counts `tool_use` blocks. `failed_tool_items` counts
   `tool_result` blocks with `is_error: true`.
+- A failed call is a `tool_result` with `is_error: true`, linked to its
+  `tool_use` by `tool_use_id`. Its subsequent attempt is the next `tool_use`
+  of the same tool in the same turn after the failed result; calls before the
+  first prompt have none. Each failure is timed from its result to that
+  attempt. `subsequent_attempts` counts distinct calls. Whether an attempt
+  retries the failure is a hypothesis. `rundown evidence <session>
+  failed-attempts` lists each failure and its subsequent attempt with their
+  log lines. If any failed result links to no recorded `tool_use`, the
+  finding is unavailable.
 
 ### Evidence JSON
 

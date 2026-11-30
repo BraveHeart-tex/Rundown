@@ -43,6 +43,10 @@ type UsageRecord struct {
 type ToolCall struct {
 	Ref
 	Name string
+	// ID is the source's call id, when recorded.
+	ID string
+	// Turn is the turn the call was made in, or nil before any turn.
+	Turn *Turn
 }
 
 // ToolOutcome is a recorded completion status for tool work.
@@ -53,6 +57,8 @@ type ToolOutcome struct {
 	// Detail describes a failure in the source's own terms. When empty,
 	// the evidence reads "<Kind> recorded status failed".
 	Detail string
+	// CallID is the ID of the ToolCall this outcome completes, when recorded.
+	CallID string
 }
 
 // CostRecord is a dollar estimate the source recorded for usage at one point
@@ -85,6 +91,9 @@ type Session struct {
 
 	ToolCalls    []ToolCall
 	ToolOutcomes []ToolOutcome
+	// ToolResultsLinked reports that the reader links every tool outcome it
+	// can to its call through CallID.
+	ToolResultsLinked bool
 
 	// Costs holds source-reported cost estimates, one per distinct response.
 	Costs []CostRecord

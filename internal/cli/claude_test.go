@@ -11,6 +11,7 @@ import (
 const (
 	claudeFinishedLog = "testdata/claude/finished.jsonl"
 	claudeUnevenLog   = "testdata/claude/uneven.jsonl"
+	claudeFailuresLog = "testdata/claude/failures.jsonl"
 )
 
 func TestClaudeOverviewIdentifiesSessionCoverage(t *testing.T) {
@@ -282,5 +283,56 @@ func TestOverviewRejectsLogsFromNeitherAgent(t *testing.T) {
 	r = run(t, nil, "overview", "--json", filepath.Join(t.TempDir(), "missing.jsonl"))
 	if r.code != 1 || r.stdout != "" || !strings.Contains(r.stderr, "no session log at") {
 		t.Errorf("missing: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
+	}
+}
+
+func TestClaudeOverviewCountsRepeatedFailuresAndSubsequentAttempts(t *testing.T) {
+	// Turn p1: Bash fails at lines 3 and 5, each followed by another Bash
+	// call; Read fails once at line 9 and is next called only in turn p2.
+	f := findFinding(t, overviewJSON(t, nil, claudeFailuresLog), "failed-attempts")
+	assertMeasurement(t, f, "failed_calls", 3, "derived")
+	assertMeasurement(t, f, "failed_calls:Bash", 2, "derived")
+	assertMeasurement(t, f, "failed_calls:Read", 1, "derived")
+	assertMeasurement(t, f, "repeated_failure_tools", 1, "derived")
+	// The lone Read failure has no subsequent attempt.
+	assertMeasurement(t, f, "subsequent_attempts", 2, "derived")
+}
+
+func TestClaudeOverviewTimesFailureToSubsequentAttempt(t *testing.T) {
+	// 09:00:05 -> 09:00:07 and 09:00:10 -> 09:00:13.
+	f := findFinding(t, overviewJSON(t, nil, claudeFailuresLog), "failed-attempts")
+	assertMeasurement(t, f, "total_failure_to_subsequent_attempt_ms", 5000, "derived")
+	assertMeasurement(t, f, "longest_failure_to_subsequent_attempt_ms", 3000, "derived")
+}
+
+func TestClaudeEvidenceReturnsFailuresWithSubsequentAttempts(t *testing.T) {
+	r := run(t, nil, "evidence", "--json", claudeFailuresLog, "failed-attempts")
+	if r.code != 0 || r.stderr != "" {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	var e evidenceResult
+	if err := json.Unmarshal([]byte(r.stdout), &e); err != nil {
+		t.Fatalf("stdout is not one JSON object: %v\n%s", err, r.stdout)
+	}
+	type item struct {
+		line   int
+		record string
+		detail string
+	}
+	want := []item{
+		{3, "user", "Bash call toolu_1 failed; subsequent attempt toolu_2 at line 4 after 2s"},
+		{4, "assistant", "subsequent attempt toolu_2 to Bash, 2s after the failure at line 3"},
+		{5, "user", "Bash call toolu_2 failed; subsequent attempt toolu_3 at line 6 after 3s"},
+		{6, "assistant", "subsequent attempt toolu_3 to Bash, 3s after the failure at line 5"},
+		{9, "user", "Read call toolu_4 failed; no subsequent attempt in its turn"},
+	}
+	if len(e.Evidence) != len(want) {
+		t.Fatalf("evidence = %+v, want %d items", e.Evidence, len(want))
+	}
+	for i, w := range want {
+		got := e.Evidence[i]
+		if got.Log != claudeFailuresLog || got.Line != w.line || got.Record != w.record || got.Detail != w.detail {
+			t.Errorf("evidence[%d] = %+v, want %+v", i, got, w)
+		}
 	}
 }
