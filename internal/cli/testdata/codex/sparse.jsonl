@@ -1,0 +1,4 @@
+{"timestamp":"2026-11-01T10:00:00.000Z","type":"session_meta","payload":{"id":"01a20000-0000-7000-8000-000000000002","session_id":"01a20000-0000-7000-8000-000000000002","timestamp":"2026-11-01T10:00:00.000Z","cwd":"/work/example","originator":"codex_cli","cli_version":"0.200.0","source":"cli","model_provider":"openai","base_instructions":{"text":"sanitized"}}}
+{"timestamp":"2026-11-01T10:00:00.100Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-1","root_turn_id":"turn-1","started_at":1793527200,"model_context_window":475000}}
+{"timestamp":"2026-11-01T10:00:00.200Z","type":"turn_context","payload":{"turn_id":"turn-1","cwd":"/work/example","model":"gpt-sanitized"}}
+{"timestamp":"2026-11-01T10:00:00.300Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Run the tests."}]}}

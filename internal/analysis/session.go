@@ -1,0 +1,78 @@
+// Package analysis holds the provider-neutral session model and the report
+// semantics built on it. Provider readers produce a Session; Build turns it
+// into findings that the CLI renders as text or JSON.
+package analysis
+
+import "time"
+
+// Ref locates one record in a source session log.
+type Ref struct {
+	Log       string
+	Line      int
+	Timestamp time.Time
+	Record    string
+}
+
+// Turn is one unit of agent work started by a request.
+type Turn struct {
+	ID        string
+	Started   *Ref
+	Completed *Ref
+	Aborted   *Ref
+	// DurationMS is the duration recorded by the source when the turn completed.
+	DurationMS *int64
+}
+
+// TokenUsage is a set of reported token counts.
+type TokenUsage struct {
+	Input           int64
+	CachedInput     int64
+	Output          int64
+	ReasoningOutput int64
+	Total           int64
+}
+
+// UsageRecord is token usage reported at one point in a log.
+type UsageRecord struct {
+	Ref
+	ResponseID string
+	Usage      TokenUsage
+}
+
+// ToolCall is a tool invocation recorded by the source.
+type ToolCall struct {
+	Ref
+	Name string
+}
+
+// ToolOutcome is a recorded completion status for tool work.
+type ToolOutcome struct {
+	Ref
+	Kind   string
+	Failed bool
+}
+
+// Session is everything a provider reader extracted from a session's logs.
+type Session struct {
+	ID           string
+	Agent        string
+	CWD          string
+	AgentVersion string
+	Logs         []string
+
+	RecordsRead    int
+	RecordsSkipped int
+	First, Last    *Ref
+
+	Turns []*Turn
+	// Responses holds per-response usage, one entry per distinct response.
+	Responses []UsageRecord
+	// Cumulative is the highest session-wide running total, when recorded.
+	Cumulative *UsageRecord
+
+	ToolCalls    []ToolCall
+	ToolOutcomes []ToolOutcome
+
+	// CostUnavailableReason explains why the source records no cost estimate.
+	CostUnavailableReason string
+}

@@ -1,0 +1,355 @@
+package analysis
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Basis says how a measurement relates to the source log.
+type Basis string
+
+const (
+	Recorded    Basis = "recorded"
+	Derived     Basis = "derived"
+	Unavailable Basis = "unavailable"
+)
+
+// Measurement is one labeled value in a finding.
+type Measurement struct {
+	Name   string `json:"name"`
+	Value  any    `json:"value"`
+	Unit   string `json:"unit"`
+	Basis  Basis  `json:"basis"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// Finding is one part of the overview with its supporting evidence.
+type Finding struct {
+	ID              string        `json:"id"`
+	Title           string        `json:"title"`
+	Summary         string        `json:"summary"`
+	Measurements    []Measurement `json:"measurements"`
+	EvidenceCommand string        `json:"evidence_command"`
+
+	evidence []EvidenceItem
+}
+
+// EvidenceItem points to one source record that supports a finding.
+type EvidenceItem struct {
+	Log       string `json:"log"`
+	Line      int    `json:"line"`
+	Timestamp string `json:"timestamp"`
+	Record    string `json:"record"`
+	Detail    string `json:"detail"`
+}
+
+// SessionInfo identifies the analyzed session.
+type SessionInfo struct {
+	ID           string   `json:"id"`
+	Agent        string   `json:"agent"`
+	Logs         []string `json:"logs"`
+	CWD          string   `json:"cwd"`
+	AgentVersion string   `json:"agent_version"`
+}
+
+// Coverage says what portion of the session the report covers.
+type Coverage struct {
+	FirstEventAt        string `json:"first_event_at"`
+	LastEventAt         string `json:"last_event_at"`
+	TurnsStarted        int    `json:"turns_started"`
+	TurnsCompleted      int    `json:"turns_completed"`
+	TurnsInterrupted    int    `json:"turns_interrupted"`
+	TurnsWithoutOutcome int    `json:"turns_without_outcome"`
+	RecordsRead         int    `json:"records_read"`
+	RecordsSkipped      int    `json:"records_skipped"`
+}
+
+// Report is the overview of one session.
+type Report struct {
+	Session  SessionInfo `json:"session"`
+	Coverage Coverage    `json:"coverage"`
+	Findings []Finding   `json:"findings"`
+}
+
+// Finding returns the finding with the given id.
+func (r *Report) Finding(id string) (*Finding, bool) {
+	for i := range r.Findings {
+		if r.Findings[i].ID == id {
+			return &r.Findings[i], true
+		}
+	}
+	return nil, false
+}
+
+// FindingIDs lists the report's finding ids in order.
+func (r *Report) FindingIDs() []string {
+	ids := make([]string, len(r.Findings))
+	for i, f := range r.Findings {
+		ids[i] = f.ID
+	}
+	return ids
+}
+
+// Evidence returns the source records that support the finding.
+// The result is never nil.
+func (f *Finding) Evidence() []EvidenceItem {
+	if f.evidence == nil {
+		return []EvidenceItem{}
+	}
+	return f.evidence
+}
+
+// Build analyzes a session. ref is the session reference the caller used; it
+// is embedded in each finding's evidence command.
+func Build(s *Session, ref string) *Report {
+	r := &Report{
+		Session: SessionInfo{
+			ID: s.ID, Agent: s.Agent, Logs: s.Logs, CWD: s.CWD, AgentVersion: s.AgentVersion,
+		},
+		Coverage: coverage(s),
+	}
+	r.Findings = []Finding{
+		elapsedSpan(s),
+		turnTiming(s),
+		tokenUsage(s),
+		costEstimate(s),
+		toolActivity(s),
+	}
+	for i := range r.Findings {
+		r.Findings[i].EvidenceCommand = "rundown evidence " + shellQuote(ref) + " " + r.Findings[i].ID
+	}
+	return r
+}
+
+// shellQuote quotes s for a POSIX shell unless every character is safe
+// unquoted.
+func shellQuote(s string) string {
+	safe := s != ""
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("-_./:@%+=,", c)) {
+			safe = false
+			break
+		}
+	}
+	if safe {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// unavailable is a measurement whose evidence is missing from the log.
+func unavailable(name, unit, reason string) Measurement {
+	return Measurement{Name: name, Unit: unit, Basis: Unavailable, Reason: reason}
+}
+
+func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+
+func evidence(ref Ref, detail string) EvidenceItem {
+	return EvidenceItem{Log: ref.Log, Line: ref.Line, Timestamp: formatTime(ref.Timestamp), Record: ref.Record, Detail: detail}
+}
+
+func coverage(s *Session) Coverage {
+	c := Coverage{RecordsRead: s.RecordsRead, RecordsSkipped: s.RecordsSkipped}
+	if s.First != nil {
+		c.FirstEventAt = formatTime(s.First.Timestamp)
+		c.LastEventAt = formatTime(s.Last.Timestamp)
+	}
+	for _, t := range s.Turns {
+		switch {
+		case t.Completed != nil:
+			c.TurnsCompleted++
+		case t.Aborted != nil:
+			c.TurnsInterrupted++
+		default:
+			c.TurnsWithoutOutcome++
+		}
+		if t.Started != nil {
+			c.TurnsStarted++
+		}
+	}
+	return c
+}
+
+func elapsedSpan(s *Session) Finding {
+	f := Finding{ID: "elapsed-span", Title: "Elapsed span"}
+	if s.First == nil {
+		f.Summary = "No timestamped records."
+		f.Measurements = []Measurement{unavailable("elapsed_ms", "ms", "no timestamped records")}
+		return f
+	}
+	d := s.Last.Timestamp.Sub(s.First.Timestamp)
+	f.Summary = "First to last recorded event, including gaps between turns: " + d.String() + "."
+	f.Measurements = []Measurement{{Name: "elapsed_ms", Value: d.Milliseconds(), Unit: "ms", Basis: Derived}}
+	f.evidence = []EvidenceItem{
+		evidence(*s.First, "first recorded event"),
+		evidence(*s.Last, "last recorded event"),
+	}
+	return f
+}
+
+func turnTiming(s *Session) Finding {
+	f := Finding{ID: "turn-timing", Title: "Turn timing"}
+	var total int64
+	var timed int
+	var longest *Turn
+	for _, t := range s.Turns {
+		if t.Completed == nil || t.DurationMS == nil {
+			continue
+		}
+		timed++
+		total += *t.DurationMS
+		if longest == nil || *t.DurationMS > *longest.DurationMS {
+			longest = t
+		}
+		f.evidence = append(f.evidence, evidence(*t.Completed,
+			fmt.Sprintf("turn %s completed; recorded duration %s", t.ID, formatMS(*t.DurationMS))))
+	}
+	if timed == 0 {
+		const reason = "no completed turn records a duration"
+		f.Summary = "Turn durations are unavailable."
+		f.Measurements = []Measurement{
+			{Name: "timed_turns", Value: 0, Unit: "turns", Basis: Derived},
+			unavailable("total_turn_duration_ms", "ms", reason),
+			unavailable("longest_turn_duration_ms", "ms", reason),
+			unavailable("longest_turn_id", "", reason),
+		}
+		return f
+	}
+	f.Summary = fmt.Sprintf("%d completed turns took %s in total; the longest, %s, took %s.",
+		timed, formatMS(total), longest.ID, formatMS(*longest.DurationMS))
+	f.Measurements = []Measurement{
+		{Name: "timed_turns", Value: timed, Unit: "turns", Basis: Derived},
+		{Name: "total_turn_duration_ms", Value: total, Unit: "ms", Basis: Derived},
+		{Name: "longest_turn_duration_ms", Value: *longest.DurationMS, Unit: "ms", Basis: Recorded},
+		{Name: "longest_turn_id", Value: longest.ID, Unit: "", Basis: Recorded},
+	}
+	return f
+}
+
+func formatMS(v int64) string { return (time.Duration(v) * time.Millisecond).String() }
+
+func tokenUsage(s *Session) Finding {
+	f := Finding{ID: "token-usage", Title: "Token usage"}
+
+	var sum TokenUsage
+	for _, r := range s.Responses {
+		sum.Input += r.Usage.Input
+		sum.CachedInput += r.Usage.CachedInput
+		sum.Output += r.Usage.Output
+		sum.ReasoningOutput += r.Usage.ReasoningOutput
+		sum.Total += r.Usage.Total
+		f.evidence = append(f.evidence, evidence(r.Ref,
+			fmt.Sprintf("response %s reported %d tokens", r.ResponseID, r.Usage.Total)))
+	}
+
+	var totals TokenUsage
+	var basis Basis
+	switch {
+	case s.Cumulative != nil:
+		totals, basis = s.Cumulative.Usage, Recorded
+		f.evidence = append(f.evidence, evidence(s.Cumulative.Ref,
+			fmt.Sprintf("latest cumulative total: %d tokens", totals.Total)))
+	case len(s.Responses) > 0:
+		totals, basis = sum, Derived
+	default:
+		basis = Unavailable
+	}
+
+	tokenCount := func(name string, v int64) Measurement {
+		if basis == Unavailable {
+			return unavailable(name, "tokens", "no token usage recorded")
+		}
+		return Measurement{Name: name, Value: v, Unit: "tokens", Basis: basis}
+	}
+	f.Measurements = []Measurement{
+		tokenCount("input_tokens", totals.Input),
+		tokenCount("cached_input_tokens", totals.CachedInput),
+		tokenCount("output_tokens", totals.Output),
+		tokenCount("reasoning_output_tokens", totals.ReasoningOutput),
+		tokenCount("total_tokens", totals.Total),
+	}
+	if len(s.Responses) > 0 {
+		f.Measurements = append(f.Measurements,
+			Measurement{Name: "responses", Value: len(s.Responses), Unit: "responses", Basis: Derived},
+			Measurement{Name: "per_response_total_tokens", Value: sum.Total, Unit: "tokens", Basis: Derived},
+		)
+	} else {
+		const reason = "no per-response usage records"
+		f.Measurements = append(f.Measurements,
+			unavailable("responses", "responses", reason),
+			unavailable("per_response_total_tokens", "tokens", reason),
+		)
+	}
+
+	switch basis {
+	case Unavailable:
+		f.Summary = "Token usage is unavailable."
+	case Recorded:
+		f.Summary = fmt.Sprintf("%d tokens reported (%d input, %d cached input, %d output).",
+			totals.Total, totals.Input, totals.CachedInput, totals.Output)
+		if len(s.Responses) > 0 && sum.Total != totals.Total {
+			f.Summary += fmt.Sprintf(" Per-response records sum to %d tokens, which differs from the cumulative total.", sum.Total)
+		}
+	case Derived:
+		f.Summary = fmt.Sprintf("%d tokens summed from %d per-response records; no cumulative total was recorded.",
+			totals.Total, len(s.Responses))
+	}
+	return f
+}
+
+func toolActivity(s *Session) Finding {
+	f := Finding{ID: "tool-activity", Title: "Tool activity"}
+	counts := map[string]int{}
+	for _, c := range s.ToolCalls {
+		counts[c.Name]++
+		f.evidence = append(f.evidence, evidence(c.Ref, "call to "+c.Name))
+	}
+	failed := 0
+	for _, o := range s.ToolOutcomes {
+		if o.Failed {
+			failed++
+			f.evidence = append(f.evidence, evidence(o.Ref, o.Kind+" recorded status failed"))
+		}
+	}
+	sort.SliceStable(f.evidence, func(i, j int) bool { return f.evidence[i].Line < f.evidence[j].Line })
+
+	names := make([]string, 0, len(counts))
+	for n := range counts {
+		names = append(names, n)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		if counts[names[i]] != counts[names[j]] {
+			return counts[names[i]] > counts[names[j]]
+		}
+		return names[i] < names[j]
+	})
+
+	f.Measurements = []Measurement{{Name: "tool_calls", Value: len(s.ToolCalls), Unit: "calls", Basis: Derived}}
+	for _, n := range names {
+		f.Measurements = append(f.Measurements, Measurement{Name: "calls:" + n, Value: counts[n], Unit: "calls", Basis: Derived})
+	}
+	f.Measurements = append(f.Measurements, Measurement{Name: "failed_tool_items", Value: failed, Unit: "items", Basis: Derived})
+
+	if len(s.ToolCalls) == 0 {
+		f.Summary = "No tool calls recorded."
+	} else {
+		f.Summary = fmt.Sprintf("%d tool calls across %d tools; %d tool items recorded a failed status.",
+			len(s.ToolCalls), len(names), failed)
+	}
+	return f
+}
+
+func costEstimate(s *Session) Finding {
+	reason := s.CostUnavailableReason
+	if reason == "" {
+		reason = "no cost estimate recorded"
+	}
+	return Finding{
+		ID:           "cost-estimate",
+		Title:        "Source-reported cost estimate",
+		Summary:      "Unavailable: " + reason + ".",
+		Measurements: []Measurement{unavailable("source_reported_cost_usd", "usd", reason)},
+	}
+}

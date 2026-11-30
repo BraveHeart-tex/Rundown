@@ -1,0 +1,57 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/BraveHeart-tex/Rundown/internal/analysis"
+)
+
+func writeOverviewText(w io.Writer, r *analysis.Report) error {
+	var b strings.Builder
+	s, c := r.Session, r.Coverage
+	fmt.Fprintf(&b, "Session %s (%s %s)\n", s.ID, s.Agent, s.AgentVersion)
+	fmt.Fprintf(&b, "  cwd:  %s\n", s.CWD)
+	fmt.Fprintf(&b, "  logs: %s\n", strings.Join(s.Logs, ", "))
+	fmt.Fprintf(&b, "Coverage: %s to %s\n", c.FirstEventAt, c.LastEventAt)
+	fmt.Fprintf(&b, "  turns: %d started, %d completed, %d interrupted, %d without outcome\n",
+		c.TurnsStarted, c.TurnsCompleted, c.TurnsInterrupted, c.TurnsWithoutOutcome)
+	fmt.Fprintf(&b, "  records: %d read, %d skipped\n", c.RecordsRead, c.RecordsSkipped)
+	for _, f := range r.Findings {
+		b.WriteString("\n")
+		writeFinding(&b, &f)
+		fmt.Fprintf(&b, "  evidence: %s\n", f.EvidenceCommand)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func writeFinding(b *strings.Builder, f *analysis.Finding) {
+	fmt.Fprintf(b, "%s [%s]\n  %s\n", f.Title, f.ID, f.Summary)
+	for _, m := range f.Measurements {
+		if m.Basis == analysis.Unavailable {
+			fmt.Fprintf(b, "  - %s: unavailable (%s)\n", m.Name, m.Reason)
+			continue
+		}
+		v := fmt.Sprint(m.Value)
+		if m.Unit != "" {
+			v += " " + m.Unit
+		}
+		fmt.Fprintf(b, "  - %s: %s (%s)\n", m.Name, v, m.Basis)
+	}
+}
+
+func writeEvidenceText(w io.Writer, r *analysis.Report, f *analysis.Finding, items []analysis.EvidenceItem) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Session %s\n", r.Session.ID)
+	writeFinding(&b, f)
+	if len(items) == 0 {
+		b.WriteString("No supporting records.\n")
+	}
+	for _, e := range items {
+		fmt.Fprintf(&b, "%s:%d  %s  %s  %s\n", e.Log, e.Line, e.Timestamp, e.Record, e.Detail)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
