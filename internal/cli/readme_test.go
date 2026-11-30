@@ -1,0 +1,63 @@
+package cli_test
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// readmeFindings returns the README Findings table as id -> row, in order.
+func readmeFindings(t *testing.T) (ids []string, rows map[string]string) {
+	t.Helper()
+	data, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := strings.Cut(string(data), "\n### Findings\n")
+	if !ok {
+		t.Fatal("README has no ### Findings section")
+	}
+	section, _, _ = strings.Cut(section, "\n#")
+	row := regexp.MustCompile("(?m)^\\| `([a-z-]+)` \\|(.*)\\|$")
+	rows = map[string]string{}
+	for _, m := range row.FindAllStringSubmatch(section, -1) {
+		ids = append(ids, m[1])
+		rows[m[1]] = m[2]
+	}
+	return ids, rows
+}
+
+// TestReadmeFindingsMatchOverview keeps the README Findings table, the
+// documented contract, in step with what overview reports.
+func TestReadmeFindingsMatchOverview(t *testing.T) {
+	ids, rows := readmeFindings(t)
+	logs, _ := filepath.Glob("testdata/*/*.jsonl")
+	if len(logs) == 0 {
+		t.Fatal("no fixtures")
+	}
+	for _, log := range logs {
+		o := overviewJSON(t, nil, log)
+		var got []string
+		for _, f := range o.Findings {
+			got = append(got, f.ID)
+			row, ok := rows[f.ID]
+			if !ok {
+				continue
+			}
+			for _, m := range f.Measurements {
+				name := m.Name
+				if prefix, _, ok := strings.Cut(name, ":"); ok {
+					name = prefix + ":<tool>"
+				}
+				if !strings.Contains(row, "`"+name+"`") {
+					t.Errorf("%s: README row for %s does not document measurement %s", log, f.ID, name)
+				}
+			}
+		}
+		if strings.Join(got, ",") != strings.Join(ids, ",") {
+			t.Errorf("%s: overview findings %v, README Findings table %v", log, got, ids)
+		}
+	}
+}
