@@ -22,6 +22,9 @@ findings and exit codes; `rundown` with no arguments prints usage.
 `rundown sessions --json [--agent codex|claude-code] [--project <dir>]` lists prior
 sessions, newest first, when the user wants to choose one.
 
+`rundown compare --json <ref> <ref> [...]` sets 2 to 5 finished sessions side by side
+when the user asks how sessions differ; see [comparisons](#comparisons).
+
 Exit `1` without an ambiguous outcome: relay the stderr message. Exit `2`: correct the
 invocation against the usage and rerun.
 
@@ -63,6 +66,14 @@ session.
   turn. Call that a subsequent attempt; that it retries the failure is a hypothesis.
 - `retry_overhead_tokens` has basis `hypothesis`: it counts the responses that issued
   subsequent attempts, assuming they were spent on retries. Report it as an estimate.
+
+## Comparisons
+
+- Report each row's cells per session; `differs` only says the values are unequal.
+- An `absent` cell means that session reports no such measurement, not zero.
+- Name coverage gaps (interrupted turns, unavailable cells) before stating a difference.
+- Leave judgments about which session was more efficient to the user.
+- `"outcome": "duplicate_session"` (exit `1`): two refs name one session; ask for another.
 
 ## Ambiguity
 

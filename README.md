@@ -8,6 +8,7 @@ go install github.com/BraveHeart-tex/Rundown/cmd/rundown@latest
 rundown overview [--json] <session>
 rundown evidence [--json] <session> <finding-id>
 rundown sessions [--json] [--agent codex|claude-code] [--project <dir>]
+rundown compare [--json] <session> <session> [<session>...]
 ```
 
 `<session>` is a session id, a unique id prefix, `last`, `current`, or a path
@@ -231,11 +232,47 @@ against each other.
 `system:turn_duration`), and a
 short `detail`.
 
+### Comparing sessions
+
+`rundown compare [--json] <session> <session> [...]` sets 2 to 5 finished
+sessions side by side, in the order given. Each ref resolves as for
+`overview`; `current` is not accepted. Fewer than 2 refs, more than 5, or
+`current` is an invalid invocation (exit `2`).
+
+The comparison shows each session's own report values. It computes no deltas,
+percentages or ranking.
+
+| Field | Meaning |
+| --- | --- |
+| `sessions[]` | One entry per ref, in ref order. |
+| `sessions[].session`, `sessions[].coverage` | That session's identity and coverage, as in [overview JSON](#overview-json). |
+| `findings[]` | One entry per finding, in overview order. |
+| `findings[].id`, `title` | As in overview. |
+| `findings[].evidence_commands[]` | One per session, in ref order: that session's overview `evidence_command`. |
+| `findings[].rows[]` | One row per measurement name reported by any session. |
+| `rows[].name`, `unit` | Measurement name and unit. |
+| `rows[].cells[]` | One per session, in ref order: that session's `value`, `basis`, and `reason` when unavailable. |
+| `rows[].cells[].absent` | `true` when that session reports no measurement of that name, such as `failed_calls:<tool>` for a tool it never called. `value` is `null`. Absent is not zero. |
+| `rows[].differs` | `true` only when every cell holds an available value and the values are not all equal. |
+
+Text output renders the same rows: `- <name> (<unit>): <cell> | <cell>`, each
+cell its value, `unavailable` or `absent`, followed by `differs` when the row
+differs.
+
+If two refs resolve to the same session, Rundown exits `1`. With `--json`,
+stdout carries:
+
+```json
+{"outcome": "duplicate_session", "session": "<id>", "refs": ["<ref>", "<ref>"]}
+```
+
+An ambiguous ref gives the `ambiguous_session` outcome for that ref.
+
 ### Streams and exit codes
 
 stdout carries the result. Diagnostics and usage errors go to stderr. On
-failure stdout stays empty, except for the JSON ambiguous-session and
-cutoff-unavailable outcomes.
+failure stdout stays empty, except for the JSON ambiguous-session,
+cutoff-unavailable and duplicate-session outcomes.
 
 | Exit code | Meaning |
 | --- | --- |

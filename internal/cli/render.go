@@ -70,3 +70,55 @@ func writeSessionsText(w io.Writer, res sessionsResult) error {
 	_, err := io.WriteString(w, b.String())
 	return err
 }
+
+func writeCompareText(w io.Writer, c *analysis.Comparison) error {
+	var b strings.Builder
+	b.WriteString("Sessions\n")
+	for i, cs := range c.Sessions {
+		s, cv := cs.Session, cs.Coverage
+		fmt.Fprintf(&b, "  [%d] %s (%s %s)\n", i+1, s.ID, s.Agent, s.AgentVersion)
+		fmt.Fprintf(&b, "      cwd: %s\n", s.CWD)
+		fmt.Fprintf(&b, "      coverage: %s to %s\n", cv.FirstEventAt, cv.LastEventAt)
+		fmt.Fprintf(&b, "      turns: %d started, %d completed, %d interrupted, %d without outcome\n",
+			cv.TurnsStarted, cv.TurnsCompleted, cv.TurnsInterrupted, cv.TurnsWithoutOutcome)
+		fmt.Fprintf(&b, "      records: %d read, %d skipped\n", cv.RecordsRead, cv.RecordsSkipped)
+	}
+	for _, f := range c.Findings {
+		fmt.Fprintf(&b, "\n%s [%s]\n", f.Title, f.ID)
+		for _, row := range f.Rows {
+			b.WriteString(compareRowText(row))
+			b.WriteString("\n")
+		}
+		for i, cmd := range f.EvidenceCommands {
+			fmt.Fprintf(&b, "  evidence [%d]: %s\n", i+1, cmd)
+		}
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// compareRowText renders a row as "  - name (unit): v1 | v2", with " differs"
+// appended when the row differs. Cells show the value, "unavailable" or
+// "absent".
+func compareRowText(row analysis.Row) string {
+	cells := make([]string, len(row.Cells))
+	for i, cell := range row.Cells {
+		switch {
+		case cell.Absent:
+			cells[i] = "absent"
+		case cell.Basis == analysis.Unavailable:
+			cells[i] = "unavailable"
+		default:
+			cells[i] = fmt.Sprint(cell.Value)
+		}
+	}
+	name := row.Name
+	if row.Unit != "" {
+		name += " (" + row.Unit + ")"
+	}
+	line := "  - " + name + ": " + strings.Join(cells, " | ")
+	if row.Differs {
+		line += " differs"
+	}
+	return line
+}

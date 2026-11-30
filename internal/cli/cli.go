@@ -28,11 +28,12 @@ const usage = `Usage:
   rundown overview [--json] <session>
   rundown evidence [--json] <session> <finding-id>
   rundown sessions [--json] [--agent codex|claude-code] [--project <dir>]
+  rundown compare [--json] <session> <session> [<session>...]
 
 <session> is a Codex or Claude Code session id, a unique id prefix, "last"
 for the most recent prior session in this directory, "current" for the
 earlier turns of the conversation running rundown, or a path to a session
-log.
+log. compare takes 2 to 5 sessions and does not accept "current".
 `
 
 // errUsage marks an invalid invocation.
@@ -68,6 +69,8 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) er
 		return evidence(args[1:], stdout, getenv)
 	case "sessions":
 		return sessions(args[1:], stdout, stderr, getenv)
+	case "compare":
+		return compare(args[1:], stdout, getenv)
 	default:
 		return errUsage{fmt.Sprintf("unknown command %q", args[0])}
 	}
@@ -77,6 +80,22 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) er
 // arguments, and requires one positional argument per name. Everything after
 // "--" is positional.
 func parseArgs(fs *flag.FlagSet, args []string, names ...string) ([]string, error) {
+	pos, err := parsePositional(fs, args)
+	if err != nil {
+		return nil, err
+	}
+	if len(pos) < len(names) {
+		return nil, errUsage{"missing " + names[len(pos)]}
+	}
+	if len(pos) > len(names) {
+		return nil, errUsage{fmt.Sprintf("unexpected argument %q", pos[len(names)])}
+	}
+	return pos, nil
+}
+
+// parsePositional parses flags anywhere among args and returns the positional
+// arguments.
+func parsePositional(fs *flag.FlagSet, args []string) ([]string, error) {
 	fs.SetOutput(io.Discard)
 	var pos []string
 	for len(args) > 0 {
@@ -93,12 +112,6 @@ func parseArgs(fs *flag.FlagSet, args []string, names ...string) ([]string, erro
 		}
 		pos = append(pos, rest[0])
 		args = rest[1:]
-	}
-	if len(pos) < len(names) {
-		return nil, errUsage{"missing " + names[len(pos)]}
-	}
-	if len(pos) > len(names) {
-		return nil, errUsage{fmt.Sprintf("unexpected argument %q", pos[len(names)])}
 	}
 	return pos, nil
 }
@@ -155,6 +168,75 @@ func evidence(args []string, stdout io.Writer, getenv func(string) string) error
 		return writeJSON(stdout, evidenceResult{SessionID: r.Session.ID, Finding: f, Evidence: items})
 	}
 	return writeEvidenceText(stdout, r, f, items)
+}
+
+const (
+	minCompared = 2
+	maxCompared = 5
+)
+
+func compare(args []string, stdout io.Writer, getenv func(string) string) error {
+	fs := flag.NewFlagSet("compare", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "emit JSON")
+	refs, err := parsePositional(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(refs) < minCompared || len(refs) > maxCompared {
+		return errUsage{fmt.Sprintf("compare takes %d to %d sessions, got %d", minCompared, maxCompared, len(refs))}
+	}
+	if slices.Contains(refs, source.Current) {
+		return errUsage{`compare does not accept "current"; pass finished sessions`}
+	}
+	reports := make([]*analysis.Report, len(refs))
+	for i, ref := range refs {
+		r, err := loadReport(ref, getenv)
+		if err != nil {
+			return outcome(err, *asJSON, stdout)
+		}
+		for j, prev := range reports[:i] {
+			if sameSession(prev.Session, r.Session) {
+				err := &duplicateError{ID: r.Session.ID, Refs: []string{refs[j], ref}}
+				return outcome(err, *asJSON, stdout)
+			}
+		}
+		reports[i] = r
+	}
+	c := analysis.Compare(reports)
+	if *asJSON {
+		return writeJSON(stdout, c)
+	}
+	return writeCompareText(stdout, c)
+}
+
+// sameSession reports whether two reports cover one session: the same
+// recorded id from the same agent, or the same logs when no id is recorded.
+func sameSession(a, b analysis.SessionInfo) bool {
+	if a.Agent != b.Agent {
+		return false
+	}
+	if a.ID != "" || b.ID != "" {
+		return a.ID == b.ID
+	}
+	return slices.Equal(a.Logs, b.Logs)
+}
+
+// duplicateError reports two compare references that resolve to one session.
+type duplicateError struct {
+	ID   string
+	Refs []string
+}
+
+func (e *duplicateError) Error() string {
+	return fmt.Sprintf("%q and %q both resolve to session %s; compare distinct sessions", e.Refs[0], e.Refs[1], e.ID)
+}
+
+// duplicateOutcome is the JSON result for compare references that resolve to
+// one session.
+type duplicateOutcome struct {
+	Outcome string   `json:"outcome"`
+	Session string   `json:"session"`
+	Refs    []string `json:"refs"`
 }
 
 // sessionsResult is the JSON result of the sessions command.
@@ -243,8 +325,14 @@ type cutoffOutcome struct {
 func outcome(err error, asJSON bool, stdout io.Writer) error {
 	var amb *source.AmbiguousError
 	var cut *source.CutoffUnavailableError
+	var dup *duplicateError
 	switch {
 	case !asJSON:
+		return err
+	case errors.As(err, &dup):
+		if werr := writeJSON(stdout, duplicateOutcome{Outcome: "duplicate_session", Session: dup.ID, Refs: dup.Refs}); werr != nil {
+			return werr
+		}
 		return err
 	case errors.As(err, &cut):
 		if werr := writeJSON(stdout, cutoffOutcome{Outcome: "cutoff_unavailable", Session: source.Current, Reason: cut.Reason}); werr != nil {
