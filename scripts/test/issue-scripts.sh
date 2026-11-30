@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Behavioral tests for scripts/{start,ship,finish}-issue.sh and scripts/spec.sh against a fake gh and a
-# throwaway git repository with a bare origin. Run through `make check`.
+# Behavioral tests for scripts/{start,ship,finish}-issue.sh against a fake gh and a
+# throwaway git repository with a bare origin, and for scripts/spec.sh against a sample
+# spec. Run through `make check`.
 set -uo pipefail
 
 scripts=$(cd "$(dirname "$0")/.." && pwd)
@@ -162,7 +163,8 @@ expect_code 2 'finish requires --evidence'
 # spec.sh
 fresh_repo
 spec=$'# Spec\n\nIntro.\n\n## Sessions\n\nFind them.\n\n```sh\n# not a heading\n```\n\n### Lookup\n\nBy id.\n\n## Session costs\n\nCosts.\n\n## Output\n\nJSON.'
-issue OPEN "$spec"
+printf '%s\n' "$spec" >"$tmp/spec.md"
+export SPEC_FILE=$tmp/spec.md
 run "$scripts/spec.sh"
 expect_code 0 'spec lists headings'
 [ "$(cat "$tmp/out")" = $'# Spec\n## Sessions\n### Lookup\n## Session costs\n## Output' ] ||
@@ -184,8 +186,7 @@ expect_err '## Session costs' 'spec lists the ambiguous candidates'
 
 run "$scripts/spec.sh" nowhere
 expect_code 1 'spec refuses an unknown section'
-no_writes 'spec'
-pinned 'spec'
+unset SPEC_FILE
 
 if [ "$failures" -gt 0 ]; then
 	echo "$failures issue script test(s) failed" >&2

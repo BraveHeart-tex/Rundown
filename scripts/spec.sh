@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Reads the MVP spec (issue #1) one section at a time, so agents never load the whole body.
+# Reads the MVP spec (docs/spec.md) one section at a time, so agents never load the whole file.
 # With no argument it prints the headings. With <section> it prints the one section whose
 # heading contains that text (case-insensitive), with its subsections. Several matches list
-# the candidates and exit 1; none exits 1.
+# the candidates and exit 1; none exits 1. SPEC_FILE overrides the path for tests.
 set -euo pipefail
-export GH_REPO=${GH_REPO:-BraveHeart-tex/Rundown}
 
 usage='Usage: scripts/spec.sh [<section heading text>]'
 [ $# -le 1 ] || { echo "$usage" >&2; exit 2; }
 
-body=$(gh issue view 1 --json body | jq -r .body)
+spec=${SPEC_FILE:-$(cd "$(dirname "$0")/.." && pwd)/docs/spec.md}
+body=$(<"$spec")
 
 # Headings outside fenced code blocks, as "<line>\t<level>\t<heading>".
 headings=$(awk '/^(```|~~~)/ {fence = !fence; next}

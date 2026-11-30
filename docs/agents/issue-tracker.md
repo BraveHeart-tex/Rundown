@@ -12,9 +12,6 @@ fork or other directory cannot retarget it. The scripts set `GH_REPO` to the sam
 - **Close**: `scripts/finish-issue.sh <n> --evidence <file>` per [closing](../tickets.md#closing).
 - **Publish a breakdown**: `scripts/publish-tickets.sh <manifest>` per
   [publishing a breakdown](../tickets.md#publishing-a-breakdown).
-- **Read the spec**: `scripts/spec.sh` lists the headings of the spec (#1);
-  `scripts/spec.sh "<heading text>"` prints one section. Read only the sections an issue
-  cites, never the whole body.
 - **Read an issue** with its relations. `subIssues` and `blockedBy` arrive as `{nodes}` and
   `parent` can be null; this projection handles both:
 
