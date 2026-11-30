@@ -187,3 +187,72 @@ func TestSessionsWarnsAndSkipsUnreadableLog(t *testing.T) {
 		t.Errorf("stderr does not name the skipped log: %q", r.stderr)
 	}
 }
+
+// writeClaudeLog writes a minimal Claude Code log for id, recorded in cwd,
+// whose records start at start and end at last, under the project directory
+// named dir, and returns its path.
+func writeClaudeLog(t *testing.T, configDir, dir, id, cwd, start, last string) string {
+	t.Helper()
+	projectDir := filepath.Join(configDir, "projects", dir)
+	if err := os.MkdirAll(projectDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(projectDir, id+".jsonl")
+	writeClaudeRecords(t, path, id, cwd, start, last)
+	return path
+}
+
+func writeClaudeRecords(t *testing.T, path, id, cwd, start, last string) {
+	t.Helper()
+	body := fmt.Sprintf(`{"parentUuid":null,"isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.300","type":"user","message":{"role":"user","content":"Run the tests."},"uuid":"u1","timestamp":%q,"promptId":"p1"}
+{"parentUuid":"u1","isSidechain":false,"cwd":%q,"sessionId":%q,"version":"2.1.300","type":"assistant","message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"Done."}],"usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":5}},"uuid":"a1","timestamp":%q}
+`, cwd, id, start, cwd, id, last)
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionsListsClaudeCodeAndCodexTogetherNewestFirst(t *testing.T) {
+	codexHome, claudeDir := t.TempDir(), t.TempDir()
+	codexLog := writeCodexLog(t, codexHome, "codex-one", "/work/example", "2026-11-01T09:00:00Z", "2026-11-01T09:30:00Z")
+	claudeLog := writeClaudeLog(t, claudeDir, "-work-example", "claude-one", "/work/example", "2026-11-01T10:00:00Z", "2026-11-01T10:30:00Z")
+	writeCodexLog(t, codexHome, "codex-newest", "/work/example", "2026-11-01T11:00:00Z", "2026-11-01T11:30:00Z")
+
+	l := sessionsJSON(t, map[string]string{"CODEX_HOME": codexHome, "CLAUDE_CONFIG_DIR": claudeDir}, "--project", "/work/example")
+
+	if got := ids(l); fmt.Sprint(got) != "[codex-newest claude-one codex-one]" {
+		t.Fatalf("sessions = %v, want [codex-newest claude-one codex-one]", got)
+	}
+	want := []listedSession{
+		{ID: "claude-one", Agent: "claude-code", CWD: "/work/example", LastEventAt: "2026-11-01T10:30:00Z", Log: claudeLog},
+		{ID: "codex-one", Agent: "codex", CWD: "/work/example", LastEventAt: "2026-11-01T09:30:00Z", Log: codexLog},
+	}
+	if fmt.Sprint(l.Sessions[1:]) != fmt.Sprint(want) {
+		t.Errorf("sessions = %+v, want %+v", l.Sessions[1:], want)
+	}
+	if got := ids(sessionsJSON(t, map[string]string{"CODEX_HOME": codexHome, "CLAUDE_CONFIG_DIR": claudeDir}, "--project", "/work/example", "--agent", "claude-code")); fmt.Sprint(got) != "[claude-one]" {
+		t.Errorf("--agent claude-code sessions = %v, want [claude-one]", got)
+	}
+}
+
+func TestSessionsMatchesClaudeCodeByRecordedCwd(t *testing.T) {
+	claudeDir := t.TempDir()
+	// The encoded directory name points at /work/example, but the log
+	// records /work/other: the recorded cwd decides the project.
+	writeClaudeLog(t, claudeDir, "-work-example", "recorded-other", "/work/other", "2026-11-01T09:00:00Z", "2026-11-01T09:30:00Z")
+	parent := writeClaudeLog(t, claudeDir, "-work-other", "parent", "/work/other", "2026-11-01T10:00:00Z", "2026-11-01T10:30:00Z")
+	// A subagent log of parent is not a listed session.
+	subagents := filepath.Join(filepath.Dir(parent), "parent", "subagents")
+	if err := os.MkdirAll(subagents, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeClaudeRecords(t, filepath.Join(subagents, "agent-1.jsonl"), "parent", "/work/other", "2026-11-01T10:05:00Z", "2026-11-01T10:10:00Z")
+	env := map[string]string{"CLAUDE_CONFIG_DIR": claudeDir, "HOME": t.TempDir()}
+
+	if got := ids(sessionsJSON(t, env, "--project", "/work/other")); fmt.Sprint(got) != "[parent recorded-other]" {
+		t.Errorf("/work/other sessions = %v, want [parent recorded-other]", got)
+	}
+	if got := ids(sessionsJSON(t, env, "--project", "/work/example")); len(got) != 0 {
+		t.Errorf("/work/example sessions = %v, want none", got)
+	}
+}

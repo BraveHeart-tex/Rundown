@@ -34,14 +34,13 @@ type provider struct {
 	find       func(root, id string) ([]string, error)
 	read       func(path string) (*analysis.Session, error)
 	recognizes func(line []byte) bool
-	// list returns every session log under root; nil when the provider
-	// does not support listing yet.
+	// list returns every session log under root.
 	list func(root string) ([]string, error)
 }
 
 var providers = []provider{
 	{"codex", codex.Root, codex.Find, codex.Read, codex.Recognizes, codex.List},
-	{"claude-code", claude.Root, claude.Find, claude.Read, claude.Recognizes, nil},
+	{"claude-code", claude.Root, claude.Find, claude.Read, claude.Recognizes, claude.List},
 }
 
 // Agents returns the agent names a listing can be narrowed to.
@@ -85,9 +84,6 @@ func List(getenv func(string) string, agent, project string) ([]Entry, []Skipped
 			continue
 		}
 		located = true
-		if p.list == nil {
-			continue
-		}
 		logs, err := p.list(root)
 		if err != nil {
 			return nil, nil, err

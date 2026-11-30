@@ -31,7 +31,7 @@ Gotchas:
 ## Claude Code
 
 - **Location**: `$CLAUDE_CONFIG_DIR/projects/<encoded-cwd>/<id>.jsonl`. When `CLAUDE_CONFIG_DIR` is unset, the root is `~/.claude/projects`. `<encoded-cwd>` is the working directory with `/` replaced by `-`, so it starts with `-`.
-- **Subagent logs**: newer versions write subagent logs to `<encoded-cwd>/<id>/subagents/*.jsonl`. The reader does not read them yet. Older versions wrote subagent records into the main log with `isSidechain: true`.
+- **Subagent logs**: newer versions write subagent logs to `<encoded-cwd>/<id>/subagents/*.jsonl`. The reader does not read them yet, and `sessions` does not list them. Older versions wrote subagent records into the main log with `isSidechain: true`.
 - **Shape**: flat records with `type`, `sessionId`, `timestamp`, `uuid`, `parentUuid`, `cwd` and `version`. Rundown recognizes a Claude Code log by a `type` plus a `sessionId`, with no `payload`. Evidence names a record as `type`, or `type:subtype` for `system` records.
 - **Metadata records**: some records carry no `timestamp`, such as `file-history-snapshot`, `last-prompt`, `ai-title` and `session-owner`. The reader counts them as read, but they do not move the coverage span.
 - **Reader**: [internal/claude/reader.go](../internal/claude/reader.go)
