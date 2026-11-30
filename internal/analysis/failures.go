@@ -34,51 +34,13 @@ func failedAttempts(s *Session) Finding {
 		}
 		return f
 	}
-	if !s.ToolResultsLinked {
-		return allUnavailable("this source's tool results are not linked to their calls")
+	failures, reason := linkFailures(s)
+	if reason != "" {
+		return allUnavailable(reason)
 	}
-
-	calls := map[string]int{}
-	for i, c := range s.ToolCalls {
-		if c.ID != "" {
-			calls[c.ID] = i
-		}
-	}
-	var failures []failure
-	failed, unlinked := 0, 0
-	// A call can record more than one failure, such as a failed item and a
-	// non-zero exit code; it counts once, from its first.
-	seen := map[string]bool{}
-	for _, o := range s.ToolOutcomes {
-		if !o.Failed || (o.CallID != "" && seen[o.CallID]) {
-			continue
-		}
-		if o.CallID != "" {
-			seen[o.CallID] = true
-		}
-		failed++
-		i, ok := calls[o.CallID]
-		if o.CallID == "" || !ok {
-			unlinked++
-			continue
-		}
-		fl := failure{outcome: o, call: s.ToolCalls[i]}
-		for j := range s.ToolCalls {
-			c := &s.ToolCalls[j]
-			if fl.call.Turn != nil && c.Turn == fl.call.Turn && c.Name == fl.call.Name &&
-				c.Log == o.Log && c.Line > o.Line {
-				fl.attempt = c
-				break
-			}
-		}
-		failures = append(failures, fl)
-	}
-	if unlinked > 0 {
-		return allUnavailable(fmt.Sprintf("%d of %d failed tool results link to no recorded tool call", unlinked, failed))
-	}
+	failed := len(failures)
 
 	perTool := map[string]int{}
-	perTurn := map[*Turn]map[string]int{}
 	attempts := map[*ToolCall]bool{}
 	denials := 0
 	permissionRetries := map[*ToolCall]bool{}
@@ -86,27 +48,17 @@ func failedAttempts(s *Session) Finding {
 	timed, untimed := 0, 0
 	for _, fl := range failures {
 		perTool[fl.call.Name]++
-		if t := fl.call.Turn; t != nil {
-			if perTurn[t] == nil {
-				perTurn[t] = map[string]int{}
-			}
-			perTurn[t][fl.call.Name]++
-		}
-		failedAs := "failed"
+		f.evidence = append(f.evidence, failureEvidence(fl)...)
 		if fl.outcome.Denied {
 			denials++
-			failedAs = "was denied"
 		}
 		if fl.attempt == nil {
-			f.evidence = append(f.evidence, evidence(fl.outcome.Ref, fmt.Sprintf("%s call %s %s; no subsequent attempt in its turn",
-				fl.call.Name, fl.call.ID, failedAs)))
 			continue
 		}
 		attempts[fl.attempt] = true
 		if fl.outcome.Denied {
 			permissionRetries[fl.attempt] = true
 		}
-		after := "time unavailable"
 		if fl.outcome.Timestamp.IsZero() || fl.attempt.Timestamp.IsZero() {
 			untimed++
 		} else {
@@ -114,24 +66,11 @@ func failedAttempts(s *Session) Finding {
 			timed++
 			total += d
 			longest = max(longest, d)
-			after = d.String()
 		}
-		f.evidence = append(f.evidence,
-			evidence(fl.outcome.Ref, fmt.Sprintf("%s call %s %s; subsequent attempt %s at line %d after %s",
-				fl.call.Name, fl.call.ID, failedAs, fl.attempt.ID, fl.attempt.Line, after)),
-			evidence(fl.attempt.Ref, fmt.Sprintf("subsequent attempt %s to %s, %s after the failure at line %d",
-				fl.attempt.ID, fl.attempt.Name, after, fl.outcome.Line)))
 	}
 	sort.SliceStable(f.evidence, func(i, j int) bool { return f.evidence[i].Line < f.evidence[j].Line })
 
-	repeated := map[string]bool{}
-	for _, tools := range perTurn {
-		for name, n := range tools {
-			if n >= 2 {
-				repeated[name] = true
-			}
-		}
-	}
+	repeated := repeatedTools(failures, false)
 	repeatedNames := make([]string, 0, len(repeated))
 	for n := range repeated {
 		repeatedNames = append(repeatedNames, n)
@@ -172,7 +111,7 @@ func failedAttempts(s *Session) Finding {
 			Measurement{Name: "permission_denials", Value: denials, Unit: "calls", Basis: Recorded},
 			Measurement{Name: "permission_retries", Value: len(permissionRetries), Unit: "calls", Basis: Derived})
 	}
-	overhead := retryOverhead(s, attempts)
+	overhead := retryOverhead(s, "retry_overhead_tokens", attempts)
 	f.Measurements = append(f.Measurements, overhead)
 
 	if failed == 0 {
@@ -196,11 +135,106 @@ func failedAttempts(s *Session) Finding {
 	return f
 }
 
+// linkFailures links each failed call to its call and subsequent attempt:
+// the next call of the same tool in the same turn after the failure was
+// recorded. A non-empty reason says why failures cannot be linked.
+func linkFailures(s *Session) ([]failure, string) {
+	if !s.ToolResultsLinked {
+		return nil, "this source's tool results are not linked to their calls"
+	}
+	calls := map[string]int{}
+	for i, c := range s.ToolCalls {
+		if c.ID != "" {
+			calls[c.ID] = i
+		}
+	}
+	var failures []failure
+	failed, unlinked := 0, 0
+	// A call can record more than one failure, such as a failed item and a
+	// non-zero exit code; it counts once, from its first.
+	seen := map[string]bool{}
+	for _, o := range s.ToolOutcomes {
+		if !o.Failed || (o.CallID != "" && seen[o.CallID]) {
+			continue
+		}
+		if o.CallID != "" {
+			seen[o.CallID] = true
+		}
+		failed++
+		i, ok := calls[o.CallID]
+		if o.CallID == "" || !ok {
+			unlinked++
+			continue
+		}
+		fl := failure{outcome: o, call: s.ToolCalls[i]}
+		for j := range s.ToolCalls {
+			c := &s.ToolCalls[j]
+			if fl.call.Turn != nil && c.Turn == fl.call.Turn && c.Name == fl.call.Name &&
+				c.Log == o.Log && c.Line > o.Line {
+				fl.attempt = c
+				break
+			}
+		}
+		failures = append(failures, fl)
+	}
+	if unlinked > 0 {
+		return nil, fmt.Sprintf("%d of %d failed tool results link to no recorded tool call", unlinked, failed)
+	}
+	return failures, ""
+}
+
+// repeatedTools returns the tools that failed at least twice in one turn,
+// counting only denials when deniedOnly is set.
+func repeatedTools(failures []failure, deniedOnly bool) map[string]bool {
+	perTurn := map[*Turn]map[string]int{}
+	for _, fl := range failures {
+		t := fl.call.Turn
+		if t == nil || (deniedOnly && !fl.outcome.Denied) {
+			continue
+		}
+		if perTurn[t] == nil {
+			perTurn[t] = map[string]int{}
+		}
+		perTurn[t][fl.call.Name]++
+	}
+	repeated := map[string]bool{}
+	for _, tools := range perTurn {
+		for name, n := range tools {
+			if n >= 2 {
+				repeated[name] = true
+			}
+		}
+	}
+	return repeated
+}
+
+// failureEvidence is the evidence for one failure and its subsequent attempt.
+func failureEvidence(fl failure) []EvidenceItem {
+	failedAs := "failed"
+	if fl.outcome.Denied {
+		failedAs = "was denied"
+	}
+	if fl.attempt == nil {
+		return []EvidenceItem{evidence(fl.outcome.Ref, fmt.Sprintf("%s call %s %s; no subsequent attempt in its turn",
+			fl.call.Name, fl.call.ID, failedAs))}
+	}
+	after := "time unavailable"
+	if !fl.outcome.Timestamp.IsZero() && !fl.attempt.Timestamp.IsZero() {
+		after = fl.attempt.Timestamp.Sub(fl.outcome.Timestamp).String()
+	}
+	return []EvidenceItem{
+		evidence(fl.outcome.Ref, fmt.Sprintf("%s call %s %s; subsequent attempt %s at line %d after %s",
+			fl.call.Name, fl.call.ID, failedAs, fl.attempt.ID, fl.attempt.Line, after)),
+		evidence(fl.attempt.Ref, fmt.Sprintf("subsequent attempt %s to %s, %s after the failure at line %d",
+			fl.attempt.ID, fl.attempt.Name, after, fl.outcome.Line)),
+	}
+}
+
 // retryOverhead sums the total tokens of the distinct responses that issued
 // subsequent attempts. It is a hypothesis: the log does not record that a
 // response was spent because of the failure.
-func retryOverhead(s *Session, attempts map[*ToolCall]bool) Measurement {
-	const name, unit = "retry_overhead_tokens", "tokens"
+func retryOverhead(s *Session, name string, attempts map[*ToolCall]bool) Measurement {
+	const unit = "tokens"
 	if s.CallResponsesUnavailableReason != "" {
 		return unavailable(name, unit, s.CallResponsesUnavailableReason)
 	}

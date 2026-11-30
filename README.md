@@ -134,6 +134,7 @@ Text output prints one session per line: id, agent, last event time, cwd, log.
 | `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log, summed per distinct response (`derived`). Codex logs and current Claude Code logs record none, so it is unavailable. |
 | `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed). |
 | `failed-attempts` | `failed_calls`, `failed_calls:<tool>` per tool, `repeated_failure_tools` (tools that failed at least twice in one turn), `subsequent_attempts`, `total_failure_to_subsequent_attempt_ms`, `longest_failure_to_subsequent_attempt_ms`, all `derived`; `permission_denials` (`recorded`), `permission_retries` (subsequent attempts after a denial, `derived`), `retry_overhead_tokens` (total tokens of the responses that issued subsequent attempts, `hypothesis`; `derived` 0 when no failure has a subsequent attempt). |
+| `next-step` | At most one suggestion, from the tools that failed at least twice in one turn. A tool denied at least twice in one turn gets a suggestion to pre-approve it (the most denied, if several); otherwise the tool with the most failed calls gets a suggestion to check why it fails. Ties go to the tool whose first failure came first. `potential_savings_tokens`: `retry_overhead_tokens` scoped to that tool's subsequent attempts (`hypothesis`). With no such tool, or with `failed-attempts` unavailable, the summary makes no suggestion and `potential_savings_tokens` is unavailable. Its evidence is that tool's failures and subsequent attempts. |
 
 Token totals come from the highest cumulative count in the log, which is
 `recorded`. Codex can repeat cumulative events, so Rundown never sums them.
@@ -195,8 +196,8 @@ against each other.
   `turn_aborted`. Outputs that report an exit code another way are not read
   as failures.
 - Codex records no permission denial signal and does not link a call to the
-  response that issued it, so `permission_denials`, `permission_retries` and
-  `retry_overhead_tokens` are unavailable.
+  response that issued it, so `permission_denials`, `permission_retries`,
+  `retry_overhead_tokens` and `potential_savings_tokens` are unavailable.
 
 ### Evidence JSON
 

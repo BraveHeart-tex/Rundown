@@ -119,6 +119,7 @@ func Build(s *Session, ref string) *Report {
 		costEstimate(s),
 		toolActivity(s),
 		failedAttempts(s),
+		nextStep(s),
 	}
 	for i := range r.Findings {
 		r.Findings[i].EvidenceCommand = "rundown evidence " + shellQuote(ref) + " " + r.Findings[i].ID
