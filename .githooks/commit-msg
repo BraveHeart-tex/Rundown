@@ -1,0 +1,14 @@
+#!/bin/sh
+# Reject attribution footers in commit messages.
+# Install with `make hooks`.
+
+msg_file="$1"
+
+# Ignore comment lines git strips from the final message.
+matches=$(grep -v '^#' "$msg_file" | grep -inE '^[[:space:]]*co-authored-by:|generated with')
+
+if [ -n "$matches" ]; then
+	echo "commit-msg: remove attribution footers (Co-Authored-By:, Generated with ...):" >&2
+	echo "$matches" >&2
+	exit 1
+fi

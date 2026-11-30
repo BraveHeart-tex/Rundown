@@ -4,7 +4,9 @@
 
 Use **Go 1.27.4** for development and verification. When the first slice initializes the module, record `go 1.27.4` in `go.mod`. Use the same toolchain for CI when it is introduced. Check the active version with `go version`.
 
-Run these checks from the repository root with the pinned toolchain:
+Run `make hooks` once per clone. It enables the tracked git hooks in `.githooks`, including a commit-msg hook that rejects attribution footers.
+
+Run `make check` from the repository root with the pinned toolchain. It runs these checks and fails on the first one that fails:
 
 - `gofmt -l .` must print no file names. Format changed Go files with `gofmt -w`.
 - `go vet ./...` must pass.
