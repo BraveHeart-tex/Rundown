@@ -33,3 +33,9 @@ A subsequent attempt after a permission denial.
 
 **Retry overhead**:
 The tokens of the responses that issued subsequent attempts. It is a hypothesis, because the log does not record that a response was spent on a retry.
+
+**Next step**:
+At most one suggested improvement, chosen from the tool that failed most repeatedly. It is a hypothesis.
+
+**Potential savings**:
+The retry overhead of the next step's tool: tokens a run might save if the suggestion works. It is a hypothesis.
