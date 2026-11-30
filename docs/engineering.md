@@ -4,7 +4,7 @@
 
 Use **Go 1.27.4** for development and verification. When the first slice initializes the module, record `go 1.27.4` in `go.mod`. Use the same toolchain for CI when it is introduced. Check the active version with `go version`.
 
-Run `make hooks` once per clone. It enables the tracked git hooks in `.githooks`, including a commit-msg hook that rejects attribution footers.
+Run `make hooks` once per clone. It enables the tracked git hooks in `.githooks`: a pre-commit hook that runs `make check`, and a commit-msg hook that rejects attribution footers.
 
 Run `make check` from the repository root with the pinned toolchain. It runs these checks and fails on the first one that fails:
 
@@ -18,6 +18,8 @@ Run `make check` from the repository root with the pinned toolchain. It runs the
 - Use one Go module. Put the executable in `cmd/rundown` and add supporting packages under `internal/` as working slices need them.
 - Prefer idiomatic Go, the standard library, concrete types, and simple composition. Introduce an interface when a real caller needs interchangeable behavior. Add a dependency when its benefit justifies maintaining it.
 - Keep command parsing and output formatting in the CLI. Keep provider-specific log details in their readers and shared report semantics in the analysis. Render human-readable output and JSON from the same findings.
+- Read [log formats](log-formats.md) before changing a reader, and update it in the same change.
+- A value the source log omits is `unavailable`, with a reason, whether it is missing from every record or only from some. Never report a zero, an empty value, or a total over the records that have it. A partial sum looks recorded and understates the truth.
 - Document public command inputs, JSON fields and their meanings, error outcomes, and how to request evidence for a finding. Treat that documented behavior as the contract for both developers and agents.
 
 ## CLI streams and exit codes

@@ -1,0 +1,77 @@
+# Session log formats
+
+How Codex and Claude Code write session logs, and which records and fields each reader uses. The [README](../README.md) owns what the measurements mean. This doc owns where each measurement comes from. Update it in the same change as a reader.
+
+Both formats are JSON Lines: one record per line, appended as the session runs. Readers count a line that is not a JSON object, or has an unparsable timestamp, as skipped rather than failing.
+
+## Codex
+
+- **Location**: `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<timestamp>-<id>.jsonl`. When `CODEX_HOME` is unset, the root is `~/.codex/sessions`.
+- **Shape**: every record is `{"timestamp", "type", "payload"}`. Rundown recognizes a Codex log by the `payload`. Event records carry their own type in `payload.type`. Evidence names a record as `type:payload.type`, such as `event_msg:task_complete`.
+- **Reader**: [internal/codex/reader.go](../internal/codex/reader.go)
+
+| Record | Fields used | Feeds |
+| --- | --- | --- |
+| `session_meta` | `payload.id`, `cwd`, `cli_version` | Session identity |
+| `event_msg:task_started` | `turn_id` | Turn start |
+| `event_msg:task_complete` | `turn_id`, `duration_ms` | Turn completion and recorded duration |
+| `event_msg:turn_aborted` | `turn_id` | Interrupted turn |
+| `token_usage_record` | `response_id`, `usage`, `thread_token_usage` | Usage for one response, plus the running total |
+| `event_msg:token_count` | `info.total_token_usage` | Running total |
+| `response_item` (`function_call`, `custom_tool_call`, `local_shell_call`, `web_search_call`) | `name` | Tool call |
+| `event_msg:item_completed` | `item.type`, `item.status` | Tool outcome (`failed`) |
+
+Gotchas:
+
+- Codex repeats `token_count` events. Running totals only grow, so the reader keeps the highest total and never sums them.
+- `token_usage_record` can repeat a `response_id`. Count each response once.
+- `input_tokens` includes cached tokens. `total_tokens` is input plus output.
+- Codex records no cost estimate.
+
+## Claude Code
+
+- **Location**: `$CLAUDE_CONFIG_DIR/projects/<encoded-cwd>/<id>.jsonl`. When `CLAUDE_CONFIG_DIR` is unset, the root is `~/.claude/projects`. `<encoded-cwd>` is the working directory with `/` replaced by `-`, so it starts with `-`.
+- **Subagent logs**: newer versions write subagent logs to `<encoded-cwd>/<id>/subagents/*.jsonl`. The reader does not read them yet. Older versions wrote subagent records into the main log with `isSidechain: true`.
+- **Shape**: flat records with `type`, `sessionId`, `timestamp`, `uuid`, `parentUuid`, `cwd` and `version`. Rundown recognizes a Claude Code log by a `type` plus a `sessionId`, with no `payload`. Evidence names a record as `type`, or `type:subtype` for `system` records.
+- **Metadata records**: some records carry no `timestamp`, such as `file-history-snapshot`, `last-prompt`, `ai-title` and `session-owner`. The reader counts them as read, but they do not move the coverage span.
+- **Reader**: [internal/claude/reader.go](../internal/claude/reader.go)
+
+| Record | Fields used | Feeds |
+| --- | --- | --- |
+| any | `sessionId`, `cwd`, `version` (first seen) | Session identity |
+| `user`, main thread, text content | `promptId`, or `uuid` | Turn start |
+| `user`, text starting `[Request interrupted by user` | none | Interrupted turn |
+| `user`, `tool_result` block | `is_error`, `tool_use_id` | Tool outcome |
+| `assistant` | `message.id`, or `requestId`, plus `message.usage` | Usage for one response |
+| `assistant` | `costUSD` (older versions) | Source-reported cost estimate |
+| `assistant`, `tool_use` block | `id`, `name` | Tool call |
+| `system:turn_duration` | `durationMs` | Turn completion and recorded duration |
+
+A `user` record is not a turn start when any of these hold:
+
+- `isMeta` is true
+- `isSidechain` is true
+- `isCompactSummary` is true
+- it carries a `tool_result`
+- its text starts with `<local-command-`
+
+Gotchas:
+
+- **One record per content block.** An assistant response with thinking, text and two tool calls is written as four records with the same `message.id`, and each repeats the full `usage` and `costUSD`. Count each response once, keeping its last record.
+- **Usage fields differ from Codex.**
+  - `input_tokens` excludes the cache. Shared input is `input_tokens + cache_creation_input_tokens + cache_read_input_tokens`.
+  - Cached input is `cache_read_input_tokens`.
+  - Thinking tokens are `usage.output_tokens_details.thinking_tokens`. Older versions omit `output_tokens_details`.
+- **`costUSD`** appears on assistant records only in older versions. Current versions (2.1.x) record none.
+- **`system:turn_duration`** has not been seen in local 2.1.332 logs. The reader assumes its shape. Confirm it against a real log before relying on turn timing.
+- **Other `system` subtypes** seen in logs: `stop_hook_summary`, `api_error`, `local_command`. They do not mark turn boundaries. `stop_hook_summary` appears only when a Stop hook is configured.
+- **`api-request` and `api-request-blob`** records are request telemetry. They carry no usage.
+
+## Surveying real logs
+
+Real logs are personal: read their structure, never their content. Build fixtures by hand from the shapes above, with sanitized ids, paths and text ([engineering](engineering.md#behavioral-tests)).
+
+- Project directories start with `-`. Pass paths with a `./` prefix or after `--`, or `ls` and `cat` read them as flags.
+- Iterate with `find . -name '*.jsonl' -print0 | xargs -0 ...`, not a glob in `$(...)`.
+- Project only the keys you need, such as `jq -c '{type, subtype, keys: (keys|join(","))}' | sort | uniq -c`. Printing whole records floods the context and copies personal data.
+- A `jq ... | head` over many files ends with a harmless `xargs: ... signal 13`.
