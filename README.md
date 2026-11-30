@@ -56,6 +56,26 @@ whose log cannot be read carries only `log`.
 Text output and `--json` render the same findings. Use the `evidence_command`
 on a finding to see the source records that support it.
 
+### Agent setup
+
+The repository ships an agent skill at `skills/rundown/SKILL.md`. Once it is
+installed, a request such as "rundown my last session" makes Claude Code or
+Codex run `rundown` instead of searching for and reading raw logs. Install
+`rundown` on `PATH` first, then link the skill directory from a clone (or copy
+it) into each agent's skill directory:
+
+| Agent | Target directory |
+| --- | --- |
+| Claude Code | `~/.claude/skills/rundown`, or `.claude/skills/rundown` in one project |
+| Codex | `~/.codex/skills/rundown`, or `.agents/skills/rundown` in one project |
+
+```sh
+ln -s "$PWD/skills/rundown" ~/.claude/skills/rundown
+ln -s "$PWD/skills/rundown" ~/.codex/skills/rundown
+```
+
+Start a new agent session to pick up the skill.
+
 ### Listing sessions
 
 `rundown sessions` lists prior sessions without an id, newest last recorded
