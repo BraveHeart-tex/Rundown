@@ -21,3 +21,9 @@ An approximate dollar amount for session usage supplied by the coding agent in i
 
 **Session**:
 A conversation as identified by the coding agent. Resuming that conversation continues the same session.
+
+**Subsequent attempt**:
+The next call of the same tool in the same turn after that tool failed. Whether it retries the failure is a hypothesis.
+
+**Permission denial**:
+A tool call the developer or the agent's approval policy refused, as recorded by the source log.
