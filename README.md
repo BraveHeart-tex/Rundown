@@ -254,10 +254,17 @@ percentages or ranking.
 | `rows[].cells[]` | One per session, in ref order: that session's `value`, `basis`, and `reason` when unavailable. |
 | `rows[].cells[].absent` | `true` when that session reports no measurement of that name, such as `failed_calls:<tool>` for a tool it never called. `value` is `null`. Absent is not zero. |
 | `rows[].differs` | `true` only when every cell holds an available value and the values are not all equal. |
+| `recurring.tools[]` | Each tool that failed at least twice in one turn in 2 or more covered sessions, sorted by name. Tool names match as recorded; Codex and Claude Code names are not mapped to each other. |
+| `recurring.tools[].tool` | The recorded tool name. |
+| `recurring.tools[].sessions[]` | Each session where that tool failed at least twice in one turn, in ref order: `id`, `repeated_failures` (that tool's failed calls in the turns where it failed at least twice, `derived`) and `evidence_command` (that session's `failed-attempts` evidence command). |
+| `recurring.not_covered[]` | Each session whose `failed-attempts` finding is unavailable, in ref order: `id` and `reason`. It counts toward no tool. |
 
 Text output renders the same rows: `- <name> (<unit>): <cell> | <cell>`, each
 cell its value, `unavailable` or `absent`, followed by `differs` when the row
-differs.
+differs. A final `Recurring repeated failures` section lists each recurring
+tool as `- <tool>: [<n>] <repeated_failures> | ...`, `[<n>]` being the
+session's position, or states that no tool recurs, then each session that is
+not covered as `not covered [<n>] <id>: <reason>`.
 
 If two refs resolve to the same session, Rundown exits `1`. With `--json`,
 stdout carries:

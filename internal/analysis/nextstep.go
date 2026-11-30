@@ -35,7 +35,7 @@ func nextStep(s *Session) Finding {
 	}
 	// pick returns the candidate with the highest count, ties going to the
 	// earliest first failure.
-	pick := func(candidates map[string]bool, counts map[string]int) string {
+	pick := func(candidates map[string]int, counts map[string]int) string {
 		names := make([]string, 0, len(candidates))
 		for n := range candidates {
 			names = append(names, n)

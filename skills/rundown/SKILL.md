@@ -71,6 +71,8 @@ session.
 
 - Report each row's cells per session; `differs` only says the values are unequal.
 - An `absent` cell means that session reports no such measurement, not zero.
+- `recurring.tools` lists tools that failed at least twice in one turn in 2+ sessions;
+  name any `recurring.not_covered` session, which could not count toward recurrence.
 - Name coverage gaps (interrupted turns, unavailable cells) before stating a difference.
 - Leave judgments about which session was more efficient to the user.
 - `"outcome": "duplicate_session"` (exit `1`): two refs name one session; ask for another.

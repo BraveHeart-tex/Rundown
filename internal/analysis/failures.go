@@ -71,6 +71,7 @@ func failedAttempts(s *Session) Finding {
 	sort.SliceStable(f.evidence, func(i, j int) bool { return f.evidence[i].Line < f.evidence[j].Line })
 
 	repeated := repeatedTools(failures, false)
+	f.repeated = repeated
 	repeatedNames := make([]string, 0, len(repeated))
 	for n := range repeated {
 		repeatedNames = append(repeatedNames, n)
@@ -184,8 +185,10 @@ func linkFailures(s *Session) ([]failure, string) {
 }
 
 // repeatedTools returns the tools that failed at least twice in one turn,
-// counting only denials when deniedOnly is set.
-func repeatedTools(failures []failure, deniedOnly bool) map[string]bool {
+// counting only denials when deniedOnly is set. Each tool maps to its
+// repeated failure count: its failures in the turns where it failed at least
+// twice.
+func repeatedTools(failures []failure, deniedOnly bool) map[string]int {
 	perTurn := map[*Turn]map[string]int{}
 	for _, fl := range failures {
 		t := fl.call.Turn
@@ -197,11 +200,11 @@ func repeatedTools(failures []failure, deniedOnly bool) map[string]bool {
 		}
 		perTurn[t][fl.call.Name]++
 	}
-	repeated := map[string]bool{}
+	repeated := map[string]int{}
 	for _, tools := range perTurn {
 		for name, n := range tools {
 			if n >= 2 {
-				repeated[name] = true
+				repeated[name] += n
 			}
 		}
 	}

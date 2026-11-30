@@ -41,6 +41,22 @@ type comparison struct {
 		EvidenceCommands []string     `json:"evidence_commands"`
 		Rows             []compareRow `json:"rows"`
 	} `json:"findings"`
+	Recurring recurring `json:"recurring"`
+}
+
+type recurring struct {
+	Tools []struct {
+		Tool     string `json:"tool"`
+		Sessions []struct {
+			ID               string      `json:"id"`
+			RepeatedFailures json.Number `json:"repeated_failures"`
+			EvidenceCommand  string      `json:"evidence_command"`
+		} `json:"sessions"`
+	} `json:"tools"`
+	NotCovered []struct {
+		ID     string `json:"id"`
+		Reason string `json:"reason"`
+	} `json:"not_covered"`
 }
 
 func compareJSON(t *testing.T, env map[string]string, refs ...string) comparison {
@@ -362,5 +378,66 @@ func TestCompareTextShowsTheSameRows(t *testing.T) {
 				t.Errorf("stdout missing row line %q", line)
 			}
 		}
+	}
+}
+
+const (
+	claudeFailuresID      = "7c1a0000-0000-4000-8000-000000000002"
+	claudeRepeatedID      = "7c1a0000-0000-4000-8000-000000000004"
+	codexUnlinkedLog      = "testdata/codex/parallel-failure.jsonl"
+	codexUnlinkedID       = "01a20000-0000-7000-8000-0000000000f2"
+	codexUnlinkedReason   = "1 of 1 failed tool results link to no recorded tool call"
+	failedAttemptsCommand = "rundown evidence %s failed-attempts"
+)
+
+// TestCompareListsToolsRepeatedInSeveralSessions checks a tool that failed
+// at least twice in one turn in two sessions is listed with both, while a
+// tool repeated in one session (Read in repeated.jsonl) or failing once per
+// turn (Read in failures.jsonl) is not.
+func TestCompareListsToolsRepeatedInSeveralSessions(t *testing.T) {
+	c := compareJSON(t, nil, claudeFailuresLog, claudeRepeatedLog)
+
+	want := `{"tools":[{"tool":"Bash","sessions":[` +
+		`{"id":"` + claudeFailuresID + `","repeated_failures":2,"evidence_command":"` + fmt.Sprintf(failedAttemptsCommand, claudeFailuresLog) + `"},` +
+		`{"id":"` + claudeRepeatedID + `","repeated_failures":3,"evidence_command":"` + fmt.Sprintf(failedAttemptsCommand, claudeRepeatedLog) + `"}]}],` +
+		`"not_covered":[]}`
+	if got := mustJSON(t, c.Recurring); !jsonEqual(t, got, want) {
+		t.Errorf("recurring = %s\nwant %s", got, want)
+	}
+}
+
+// TestCompareExcludesUncoveredSessionsFromRecurrence checks a session whose
+// failed attempts are unavailable is named as not covered and counts toward
+// no tool, so Bash, repeated in one covered session, is not listed.
+func TestCompareExcludesUncoveredSessionsFromRecurrence(t *testing.T) {
+	c := compareJSON(t, nil, claudeFailuresLog, codexUnlinkedLog)
+
+	want := `{"tools":[],"not_covered":[{"id":"` + codexUnlinkedID + `","reason":"` + codexUnlinkedReason + `"}]}`
+	if got := mustJSON(t, c.Recurring); !jsonEqual(t, got, want) {
+		t.Errorf("recurring = %s\nwant %s", got, want)
+	}
+}
+
+func TestCompareTextShowsRecurringTools(t *testing.T) {
+	r := run(t, nil, "compare", claudeFailuresLog, claudeRepeatedLog, codexUnlinkedLog)
+	if r.code != 0 || r.stderr != "" {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	for _, line := range []string{
+		"\nRecurring repeated failures\n",
+		"  - Bash: [1] 2 | [2] 3\n",
+		"  not covered [3] " + codexUnlinkedID + ": " + codexUnlinkedReason + "\n",
+	} {
+		if !strings.Contains(r.stdout, line) {
+			t.Errorf("stdout missing %q\n%s", line, r.stdout)
+		}
+	}
+
+	r = run(t, nil, "compare", claudeFailuresLog, finishedLog)
+	if r.code != 0 || r.stderr != "" {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	if line := "\nRecurring repeated failures\n  No tool failed at least twice in one turn in 2 or more sessions.\n"; !strings.Contains(r.stdout, line) {
+		t.Errorf("stdout missing %q\n%s", line, r.stdout)
 	}
 }

@@ -93,6 +93,7 @@ func writeCompareText(w io.Writer, c *analysis.Comparison) error {
 			fmt.Fprintf(&b, "  evidence [%d]: %s\n", i+1, cmd)
 		}
 	}
+	writeRecurringText(&b, c)
 	_, err := io.WriteString(w, b.String())
 	return err
 }
@@ -121,4 +122,28 @@ func compareRowText(row analysis.Row) string {
 		line += " differs"
 	}
 	return line
+}
+
+// writeRecurringText renders each recurring tool as "  - tool: [i] n | [j] m",
+// where [i] is the session's position and n its repeated failure count, then
+// each session that is not covered with its reason.
+func writeRecurringText(b *strings.Builder, c *analysis.Comparison) {
+	pos := map[string]int{}
+	for i, cs := range c.Sessions {
+		pos[cs.Session.ID] = i + 1
+	}
+	b.WriteString("\nRecurring repeated failures\n")
+	if len(c.Recurring.Tools) == 0 {
+		b.WriteString("  No tool failed at least twice in one turn in 2 or more sessions.\n")
+	}
+	for _, t := range c.Recurring.Tools {
+		parts := make([]string, len(t.Sessions))
+		for i, s := range t.Sessions {
+			parts[i] = fmt.Sprintf("[%d] %d", pos[s.ID], s.RepeatedFailures)
+		}
+		fmt.Fprintf(b, "  - %s: %s\n", t.Tool, strings.Join(parts, " | "))
+	}
+	for _, nc := range c.Recurring.NotCovered {
+		fmt.Fprintf(b, "  not covered [%d] %s: %s\n", pos[nc.ID], nc.ID, nc.Reason)
+	}
 }

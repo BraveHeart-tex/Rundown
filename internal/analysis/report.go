@@ -36,6 +36,9 @@ type Finding struct {
 	EvidenceCommand string        `json:"evidence_command"`
 
 	evidence []EvidenceItem
+	// repeated maps each tool that failed at least twice in one turn to its
+	// repeated failure count; set by failed-attempts when available.
+	repeated map[string]int
 }
 
 // EvidenceItem points to one source record that supports a finding.
