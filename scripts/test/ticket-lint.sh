@@ -59,6 +59,10 @@ expect 'ownership names owners and What to build stays short' 1 \
 	$'What to build has 155 words; the limit is 150\nOwnership needs "- Owns:"\nOut of scope names the issue that owns each item, or reads "none"' \
 	"$(ticket | sed -e "s/^Report Claude Code usage\.\$/Report Claude Code usage. $(printf 'word %.0s' $(seq 151))/" -e 's/^- Owns: .*/- Owns:/' -e 's/ (#8)$//')"
 expect 'out of scope may read none' 0 '' "$(ticket | sed 's/^- Out of scope: .*/- Out of scope: none/')"
+expect 'uses names its owning file' 0 '' \
+	"$(ticket | sed 's/^- Out of scope:/- Uses: Codex reader (#2, `internal\/codex\/reader.go`)\n&/')"
+expect 'uses without a file' 1 'Uses names the file that implements each item, such as `internal/codex/reader.go`' \
+	"$(ticket | sed 's/^- Out of scope:/- Uses: Codex reader (#2)\n&/')"
 
 parent() {
 	printf '%s\n' '## What to build' '' 'The MVP.' '' '## Ownership' '' '- Claude Code overview: #3' "${2:-}" \

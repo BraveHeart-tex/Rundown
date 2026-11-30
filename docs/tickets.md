@@ -46,7 +46,7 @@ or doc it implements.
 ## Ownership
 
 - Owns: the commands, flags, JSON fields, findings and sources this ticket delivers
-- Uses: each existing item it builds on, with its owner (#2)
+- Uses: each existing item it builds on, with its owner and owning file (#2, `internal/codex/reader.go`)
 - Out of scope: each nearby item, with the issue that owns it (#4)
 
 ## Current state
@@ -65,7 +65,8 @@ Commands 1 · Sources 0 · Proofs 3
 - **What to build** describes behavior, not file paths.
 - **Rules** link docs and add only the narrowing. Omit when nothing narrows.
 - **Ownership**: every item has exactly one owner ticket, named everywhere the item is
-  mentioned. Out of scope names an issue for each item, or reads "none".
+  mentioned. Uses also names the file that implements each shipped item. Out of scope
+  names an issue for each item, or reads "none".
 - **Current state** lists missing pieces verified in the code. A ticket that renames or
   removes a command, flag, JSON field or finding id also lists every test that uses it.
   Omit when nothing relevant is missing.

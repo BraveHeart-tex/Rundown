@@ -2,6 +2,8 @@
 
 How Codex and Claude Code write session logs, and which records and fields each reader uses. The [README](../README.md) owns what the measurements mean. This doc owns where each measurement comes from. Update it in the same change as a reader.
 
+Check a format claim against real logs before relying on it: `scripts/log-survey.sh <codex|claude>` prints each record kind with its field paths and types, never values, and `--grep <ERE>` counts matching records per kind. Record what it shows here, including what a record lacks, such as a link field.
+
 Both formats are JSON Lines: one record per line, appended as the session runs. Readers count a line that is not a JSON object, or has an unparsable timestamp, as skipped rather than failing.
 
 ## Codex

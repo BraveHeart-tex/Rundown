@@ -12,6 +12,7 @@ Run `make check` from the repository root with the pinned toolchain. It runs the
 - `go vet ./...` must pass.
 - `go test ./...` must pass.
 - `scripts/test/issue-scripts.sh`, `scripts/test/ticket-lint.sh` and `scripts/test/publish-tickets.sh` must pass. They test the issue scripts, the ticket lint and the breakdown publisher.
+- `scripts/test/fixture-lint.sh` and `scripts/test/log-survey.sh` must pass. The first also runs `scripts/fixture-lint.sh` on `internal/cli/testdata`, which rejects home paths, email addresses and source-generated ids copied from real logs.
 
 ## Structure and code
 
@@ -35,4 +36,4 @@ Run `make check` from the repository root with the pinned toolchain. It runs the
 
 ## Behavioral tests
 
-Exercise user-visible behavior through the public interface. Check the result, stdout and stderr separation, and exit codes where they matter. Use small, sanitized session log fixtures that preserve the source format and the evidence needed for the case. Cover missing and ambiguous evidence alongside successful reports. Keep fixtures independent of personal session histories.
+Exercise user-visible behavior through the public interface. Check the result, stdout and stderr separation, and exit codes where they matter. Use small, sanitized session log fixtures that preserve the source format and the evidence needed for the case, with short patterned ids such as `call_1` and `01a20000-0000-7000-8000-000000000001`. Cover missing and ambiguous evidence alongside successful reports: a criterion that detects or links a record has a case where the record is absent or the link is ambiguous. Keep fixtures independent of personal session histories.

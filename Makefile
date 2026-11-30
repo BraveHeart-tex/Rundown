@@ -12,3 +12,5 @@ check:
 	@scripts/test/issue-scripts.sh
 	@scripts/test/ticket-lint.sh
 	@scripts/test/publish-tickets.sh
+	@scripts/test/fixture-lint.sh
+	@scripts/test/log-survey.sh

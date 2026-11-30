@@ -29,6 +29,7 @@ section == "" { next }
 section == "What to build" { words += split($0, ignored, /[[:space:]]+/) - ($0 ~ /^[[:space:]]/) - ($0 ~ /[[:space:]]$/) }
 section == "Ownership" && /^- Owns: [^[:space:]]/ { owns = 1 }
 section == "Ownership" && /^- Out of scope:/ { outOfScope = $0 }
+section == "Ownership" && /^- Uses:/ { uses = $0 }
 section == "Size" { size = size " " $0 }
 section == "Acceptance criteria" && /^- \[[ xX]\] / { criteria[++criterionCount] = $0 }
 
@@ -63,6 +64,8 @@ function lintTicket(    names, limits, n, i, value, line, parts, outcome) {
 		if (outOfScope == "") problem("Ownership needs \"- Out of scope:\"")
 		else if (outOfScope !~ /#[0-9]+/ && tolower(trim(outOfScope)) !~ /: none$/)
 			problem("Out of scope names the issue that owns each item, or reads \"none\"")
+		if (uses ~ /#[0-9]+/ && uses !~ /`[^`]*[\/.][^`]*`/)
+			problem("Uses names the file that implements each item, such as `internal/codex/reader.go`")
 	}
 
 	if ("Size" in seen) {

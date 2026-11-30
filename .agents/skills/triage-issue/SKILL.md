@@ -31,8 +31,12 @@ approval of the exact write plan.
    [glossary](../../../GLOSSARY.md) entries and nearby code. Identify shipped, stale,
    duplicated, conflicting or externally owned work; find related issues with
    [find](../../../docs/agents/issue-tracker.md). Distinguish missing product
-   decisions from questions research can answer.
-   _Done when_ each material claim has a current source or an explicit unknown.
+   decisions from questions research can answer. Check each claim about a log record or
+   field against real logs with `scripts/log-survey.sh <codex|claude>` (shapes, never
+   values; `--grep <ERE>` counts a signal per record kind), including the link fields a
+   record lacks.
+   _Done when_ each material claim has a current source or an explicit unknown, and each
+   log-format claim has a survey result.
 
 2. **Choose depth.** Give a short assessment: status, stale findings, proposed labels,
    boundaries and route.
@@ -61,6 +65,8 @@ approval of the exact write plan.
    [parent ticket](../../../docs/tickets.md#parents) and assign each criterion, owner,
    blocker and test to exactly one slice, using the
    [template](../../../docs/tickets.md#template). Every criterion names its evidence.
+   Each criterion that detects or links a record has a sibling criterion for the record
+   absent or the link ambiguous, with its own evidence.
    For a rename or removal, search `internal/` tests for every use and list them.
    Write each body to a temp file and run `scripts/ticket-lint.sh <body-file>`
    (`--parent` for a parent); fix every problem it prints.
