@@ -3,7 +3,10 @@
 // into findings that the CLI renders as text or JSON.
 package analysis
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // Ref locates one record in a source session log.
 type Ref struct {
@@ -113,4 +116,37 @@ type Session struct {
 	Costs []CostRecord
 	// CostUnavailableReason explains why the source records no cost estimate.
 	CostUnavailableReason string
+
+	// Queued holds records that queue developer input for a later turn.
+	Queued []Ref
+	// Cutoff, when set, is the start of the turn that requested this
+	// current-conversation analysis. The session holds only records before it.
+	Cutoff *Cutoff
+}
+
+// Cutoff is the start record of the turn that requested a
+// current-conversation analysis.
+type Cutoff struct {
+	TurnID string
+	Ref
+}
+
+// RequestTurn returns the turn of a live session that requested its
+// current-conversation analysis: the last turn, which must have a recorded
+// start, no recorded outcome, and no input queued after its start. Otherwise
+// it returns why the cutoff cannot be established.
+func RequestTurn(s *Session) (*Turn, string) {
+	if len(s.Turns) == 0 || s.Turns[len(s.Turns)-1].Started == nil {
+		return nil, "the live log records no start for the request turn"
+	}
+	t := s.Turns[len(s.Turns)-1]
+	if t.Completed != nil || t.Aborted != nil {
+		return nil, "the live log's last turn already has a recorded outcome, so it is not the request turn"
+	}
+	for _, q := range s.Queued {
+		if q.Line > t.Started.Line {
+			return nil, fmt.Sprintf("input was queued after the request turn started (%s line %d), so where the request turn starts is unclear", q.Record, q.Line)
+		}
+	}
+	return t, ""
 }

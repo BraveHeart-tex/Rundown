@@ -10,8 +10,8 @@ rundown evidence [--json] <session> <finding-id>
 rundown sessions [--json] [--agent codex|claude-code] [--project <dir>]
 ```
 
-`<session>` is a session id, a unique id prefix, `last`, or a path to a session
-log. Rundown reads Codex rollout logs and Claude Code session logs. For a path,
+`<session>` is a session id, a unique id prefix, `last`, `current`, or a path
+to a session log. Rundown reads Codex rollout logs and Claude Code session logs. For a path,
 the first record either agent recognizes decides how the log is read; a log
 neither recognizes fails with exit `1`.
 
@@ -37,6 +37,29 @@ requester's own live session:
 - With neither, `last` considers both agents and excludes nothing.
 
 Unreadable logs are skipped. No eligible session fails with exit `1`.
+
+`current` is the requester's own live conversation, found from the same
+variables as `last`. The report covers every earlier turn, with its recorded
+outcome, and stops at the cutoff: the start record of the request turn, the
+last turn in the live log. `coverage.cutoff` names it. A Claude Code turn
+without `system:turn_duration` counts as without outcome.
+
+The cutoff is unavailable, and Rundown exits `1` instead of guessing, when:
+
+- no requesting agent is set
+- the live session's log is not found
+- the log records no start for its last turn
+- the last turn already has a recorded completion or interruption
+- (Claude Code) a `queue-operation` record follows the last prompt
+
+With `--json`, stdout carries that outcome:
+
+```json
+{"outcome": "cutoff_unavailable", "session": "current", "reason": "<why>"}
+```
+
+`evidence_command` for `current` names `current`. Running it recomputes the
+cutoff from the live log, so after a later request it covers more turns.
 
 When an id or prefix resolves, `evidence_command` names the full id, so it
 keeps pointing at the same session.
@@ -111,6 +134,7 @@ Text output prints one session per line: id, agent, last event time, cwd, log.
 | `coverage.first_event_at`, `coverage.last_event_at` | Earliest and latest recorded timestamps (RFC 3339, UTC). |
 | `coverage.turns_started`, `turns_completed`, `turns_interrupted`, `turns_without_outcome` | Turn counts by recorded outcome. |
 | `coverage.records_read`, `coverage.records_skipped` | Log records analyzed, and records that could not be parsed. |
+| `coverage.cutoff` | Only for `current`: the request turn's start record, `turn_id`, `at` (RFC 3339, UTC), `log` and `line`. The report covers only records before it. |
 | `findings[]` | One entry per finding, in a fixed order. |
 | `findings[].id`, `title`, `summary` | Stable id, display title, one-line readable summary. |
 | `findings[].measurements[]` | Labeled values: `name`, `value`, `unit`, `basis`, and `reason` when unavailable. |
@@ -210,7 +234,8 @@ short `detail`.
 ### Streams and exit codes
 
 stdout carries the result. Diagnostics and usage errors go to stderr. On
-failure stdout stays empty, except for the JSON ambiguous-session outcome.
+failure stdout stays empty, except for the JSON ambiguous-session and
+cutoff-unavailable outcomes.
 
 | Exit code | Meaning |
 | --- | --- |

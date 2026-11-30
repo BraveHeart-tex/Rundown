@@ -26,6 +26,7 @@ Both formats are JSON Lines: one record per line, appended as the session runs. 
 
 Gotchas:
 
+- For `current`, the request turn is the last `task_started`; it must have no `task_complete` or `turn_aborted` yet.
 - Codex repeats `token_count` events. Running totals only grow, so the reader keeps the highest total and never sums them.
 - `token_usage_record` can repeat a `response_id`. Count each response once.
 - `input_tokens` includes cached tokens. `total_tokens` is input plus output.
@@ -53,6 +54,7 @@ Gotchas:
 | `assistant` | `costUSD` (older versions) | Source-reported cost estimate |
 | `assistant`, `tool_use` block | `id`, `name`, plus the record's response id | Tool call, in the current turn, issued by that response |
 | `system:turn_duration` | `durationMs` | Turn completion and recorded duration |
+| `queue-operation` | `operation` (`enqueue`, `dequeue`, `remove`), not read | Queued input. One after the last prompt makes the `current` cutoff unavailable |
 
 A `user` record is not a turn start when any of these hold:
 

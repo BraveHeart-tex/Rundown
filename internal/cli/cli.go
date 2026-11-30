@@ -30,7 +30,8 @@ const usage = `Usage:
   rundown sessions [--json] [--agent codex|claude-code] [--project <dir>]
 
 <session> is a Codex or Claude Code session id, a unique id prefix, "last"
-for the most recent prior session in this directory, or a path to a session
+for the most recent prior session in this directory, "current" for the
+earlier turns of the conversation running rundown, or a path to a session
 log.
 `
 
@@ -229,11 +230,28 @@ type sessionMatch struct {
 	Log         string `json:"log"`
 }
 
+// cutoffOutcome is the JSON result for a current-conversation analysis whose
+// cutoff the logs cannot establish.
+type cutoffOutcome struct {
+	Outcome string `json:"outcome"`
+	Session string `json:"session"`
+	Reason  string `json:"reason"`
+}
+
 // outcome turns a load failure into an actionable JSON result where one
 // exists. The command still fails.
 func outcome(err error, asJSON bool, stdout io.Writer) error {
 	var amb *source.AmbiguousError
-	if !asJSON || !errors.As(err, &amb) {
+	var cut *source.CutoffUnavailableError
+	switch {
+	case !asJSON:
+		return err
+	case errors.As(err, &cut):
+		if werr := writeJSON(stdout, cutoffOutcome{Outcome: "cutoff_unavailable", Session: source.Current, Reason: cut.Reason}); werr != nil {
+			return werr
+		}
+		return err
+	case !errors.As(err, &amb):
 		return err
 	}
 	o := ambiguousOutcome{Outcome: "ambiguous_session", Session: amb.Ref}

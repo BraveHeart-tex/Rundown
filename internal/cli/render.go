@@ -18,6 +18,9 @@ func writeOverviewText(w io.Writer, r *analysis.Report) error {
 	fmt.Fprintf(&b, "  turns: %d started, %d completed, %d interrupted, %d without outcome\n",
 		c.TurnsStarted, c.TurnsCompleted, c.TurnsInterrupted, c.TurnsWithoutOutcome)
 	fmt.Fprintf(&b, "  records: %d read, %d skipped\n", c.RecordsRead, c.RecordsSkipped)
+	if k := c.Cutoff; k != nil {
+		fmt.Fprintf(&b, "  cutoff: before turn %s at %s (%s:%d)\n", k.TurnID, k.At, k.Log, k.Line)
+	}
 	for _, f := range r.Findings {
 		b.WriteString("\n")
 		writeFinding(&b, &f)

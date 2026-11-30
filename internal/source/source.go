@@ -48,14 +48,15 @@ type provider struct {
 	// logID returns the session id a log's file name carries.
 	logID      func(path string) string
 	read       func(path string) (*analysis.Session, error)
+	readBefore func(path string, line int) (*analysis.Session, error)
 	recognizes func(line []byte) bool
 	// list returns every session log under root.
 	list func(root string) ([]string, error)
 }
 
 var providers = []provider{
-	{"codex", codex.Root, codex.LogID, codex.Read, codex.Recognizes, codex.List},
-	{"claude-code", claude.Root, claude.LogID, claude.Read, claude.Recognizes, claude.List},
+	{"codex", codex.Root, codex.LogID, codex.Read, codex.ReadBefore, codex.Recognizes, codex.List},
+	{"claude-code", claude.Root, claude.LogID, claude.Read, claude.ReadBefore, claude.Recognizes, claude.List},
 }
 
 // Agents returns the agent names a listing can be narrowed to.
@@ -131,9 +132,23 @@ func List(getenv func(string) string, agent, project string) ([]Entry, []Skipped
 // Last is the session reference for the most recent prior session.
 const Last = "last"
 
+// Current is the session reference for the requester's live conversation,
+// up to the turn that made the request.
+const Current = "current"
+
+// CutoffUnavailableError reports that the logs cannot establish where the
+// request turn of the current conversation starts.
+type CutoffUnavailableError struct {
+	Reason string
+}
+
+func (e *CutoffUnavailableError) Error() string {
+	return "current-conversation analysis unavailable: " + e.Reason
+}
+
 // Load reads the session that ref names and returns it with a reference that
 // names it stably, for commands that point back at it. A reference is a path
-// to a session log, Last, or a session id or unique id prefix, looked up
+// to a session log, Last, Current, or a session id or unique id prefix, looked up
 // under each provider's session directory.
 func Load(ref string, getenv func(string) string) (*analysis.Session, string, error) {
 	if info, err := os.Stat(ref); err == nil && !info.IsDir() {
@@ -149,6 +164,8 @@ func Load(ref string, getenv func(string) string) (*analysis.Session, string, er
 		return nil, "", errors.New("empty session reference")
 	case ref == Last:
 		return loadLast(getenv)
+	case ref == Current:
+		return loadCurrent(getenv)
 	case strings.ContainsRune(ref, filepath.Separator) || strings.HasSuffix(ref, ".jsonl"):
 		return nil, "", fmt.Errorf("no session log at %s", ref)
 	}
@@ -263,6 +280,56 @@ func loadLast(getenv func(string) string) (*analysis.Session, string, error) {
 		scope = agent
 	}
 	return nil, "", fmt.Errorf("no prior %s session recorded in %s", scope, wd)
+}
+
+// loadCurrent reads the requester's live session up to its cutoff: the start
+// of the request turn. The cutoff moves with each request, so the reference
+// stays Current.
+func loadCurrent(getenv func(string) string) (*analysis.Session, string, error) {
+	agent, live := requester(getenv)
+	if agent == "" {
+		return nil, "", &CutoffUnavailableError{"no requesting agent: Rundown is not running inside a Codex or Claude Code conversation"}
+	}
+	var p provider
+	for _, c := range providers {
+		if c.agent == agent {
+			p = c
+		}
+	}
+	root := p.root(getenv)
+	if root == "" {
+		return nil, "", &CutoffUnavailableError{"cannot locate " + agent + " sessions: set CODEX_HOME, CLAUDE_CONFIG_DIR, or HOME"}
+	}
+	logs, err := p.list(root)
+	if err != nil {
+		return nil, "", err
+	}
+	log := ""
+	for _, l := range logs {
+		if p.logID(l) == live {
+			log = l
+			break
+		}
+	}
+	if log == "" {
+		return nil, "", &CutoffUnavailableError{fmt.Sprintf("no live %s log for session %s under %s", agent, live, root)}
+	}
+	full, err := p.read(log)
+	if err != nil {
+		return nil, "", err
+	}
+	t, reason := analysis.RequestTurn(full)
+	if t == nil {
+		return nil, "", &CutoffUnavailableError{reason}
+	}
+	s, err := p.readBefore(log, t.Started.Line)
+	if err != nil {
+		return nil, "", err
+	}
+	// Identity can be recorded only on the request turn's records.
+	s.ID, s.CWD, s.AgentVersion = full.ID, full.CWD, full.AgentVersion
+	s.Cutoff = &analysis.Cutoff{TurnID: t.ID, Ref: *t.Started}
+	return s, Current, nil
 }
 
 // stableRef names an entry by its id, or by its log when the id is not

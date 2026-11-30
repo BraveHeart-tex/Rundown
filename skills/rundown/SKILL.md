@@ -29,6 +29,7 @@ invocation against the usage and rerun.
 
 The session reference is:
 
+- `current` when the user asks about this conversation; see [`current`](#current).
 - `last` when the user names no session ("my session", "how did that go").
 - The id or id prefix the user gave, or a log path they gave.
 - For another directory: the chosen `id` from `rundown sessions --json --project <dir>`.
@@ -40,6 +41,15 @@ skipping your own live session. It covers "my last session", "the previous sessi
 "the session before this one". For the other agent's last session, pass the first `id`
 from `rundown sessions --json --agent <agent>`. Exit `1` on `last` means no prior session
 here: say so and offer the `sessions` listing.
+
+## `current`
+
+`current` is your own live conversation, up to the turn that asked for it. Use it only
+when the user asks about this conversation ("how is this session going", "what have we
+spent so far"). It covers earlier turns; `coverage.cutoff` names where it stops. Say so
+when reporting. `"outcome": "cutoff_unavailable"` (exit `1`) means the logs cannot show
+where your request turn starts: report its `reason` and do not fall back to another
+session.
 
 ## Result meanings
 

@@ -128,6 +128,13 @@ type response struct {
 // failing the read. Metadata records without a timestamp are read but do not
 // affect the coverage span.
 func Read(path string) (*analysis.Session, error) {
+	return ReadBefore(path, 0)
+}
+
+// ReadBefore parses the records before line before, or every record when
+// before is 0. A log with no records before that line reads as an empty
+// session.
+func ReadBefore(path string, before int) (*analysis.Session, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -145,6 +152,9 @@ func Read(path string) (*analysis.Session, error) {
 	line := 0
 	for sc.Scan() {
 		line++
+		if before > 0 && line >= before {
+			break
+		}
 		if len(sc.Bytes()) == 0 {
 			continue
 		}
@@ -272,6 +282,8 @@ func Read(path string) (*analysis.Session, error) {
 				current = &analysis.Turn{ID: id, Started: refPtr(ref)}
 				s.Turns = append(s.Turns, current)
 			}
+		case "queue-operation":
+			s.Queued = append(s.Queued, ref)
 		case "system":
 			if r.Subtype != "turn_duration" || r.DurationMS == nil {
 				break
@@ -292,7 +304,7 @@ func Read(path string) (*analysis.Session, error) {
 	if err := sc.Err(); err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	if s.RecordsRead == 0 {
+	if s.RecordsRead == 0 && before == 0 {
 		return nil, fmt.Errorf("%s contains no Claude Code log records", path)
 	}
 

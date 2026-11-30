@@ -66,6 +66,17 @@ type Coverage struct {
 	TurnsWithoutOutcome int    `json:"turns_without_outcome"`
 	RecordsRead         int    `json:"records_read"`
 	RecordsSkipped      int    `json:"records_skipped"`
+	// Cutoff is set for a current-conversation analysis.
+	Cutoff *CoverageCutoff `json:"cutoff,omitempty"`
+}
+
+// CoverageCutoff is the start record of the request turn; the report covers
+// only records before it.
+type CoverageCutoff struct {
+	TurnID string `json:"turn_id"`
+	At     string `json:"at"`
+	Log    string `json:"log"`
+	Line   int    `json:"line"`
 }
 
 // Report is the overview of one session.
@@ -159,6 +170,9 @@ func coverage(s *Session) Coverage {
 	if s.First != nil {
 		c.FirstEventAt = formatTime(s.First.Timestamp)
 		c.LastEventAt = formatTime(s.Last.Timestamp)
+	}
+	if k := s.Cutoff; k != nil {
+		c.Cutoff = &CoverageCutoff{TurnID: k.TurnID, At: formatTime(k.Timestamp), Log: k.Log, Line: k.Line}
 	}
 	for _, t := range s.Turns {
 		switch {
