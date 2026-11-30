@@ -30,6 +30,7 @@ Gotchas:
 - `token_usage_record` can repeat a `response_id`. Count each response once.
 - `input_tokens` includes cached tokens. `total_tokens` is input plus output.
 - Codex records no cost estimate.
+- Resuming a conversation appends to its existing log without a new `session_meta`, so turns before and after the gap share one session. Only forked sessions repeat a `session_meta`, embedding the parent's.
 - `item_completed` carries an item id, not a `call_id`. A failed item is recorded between its call and that call's output.
 - `output` is a string or a list of `{"type":"input_text","text"}` items. Newer `exec` outputs report `exit_code` in JSON instead of the `Process exited with code` header; the reader does not parse that yet.
 
@@ -71,6 +72,7 @@ Gotchas:
 - **`costUSD`** appears on assistant records only in older versions. Current versions (2.1.x) record none.
 - **`system:turn_duration`** has not been seen in local 2.1.332 logs. The reader assumes its shape. Confirm it against a real log before relying on turn timing.
 - **Other `system` subtypes** seen in logs: `stop_hook_summary`, `api_error`, `local_command`. They do not mark turn boundaries. `stop_hook_summary` appears only when a Stop hook is configured.
+- **Resume** appends to the existing log under the same `sessionId`, so turns before and after the gap share one session.
 - **`api-request` and `api-request-blob`** records are request telemetry. They carry no usage.
 
 ## Surveying real logs

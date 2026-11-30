@@ -382,3 +382,35 @@ func TestClaudeOverviewShowsRetryOverheadUnavailableWithoutUsage(t *testing.T) {
 		t.Errorf("reason = %q", m.Reason)
 	}
 }
+
+func TestClaudeOverviewReportsResumedConversationAsOneSession(t *testing.T) {
+	// Resuming appends to the existing log: p2 starts two days after p1.
+	o := overviewJSON(t, nil, "testdata/claude/resumed.jsonl")
+	if o.Session.ID != "7c1a0000-0000-4000-8000-000000000010" {
+		t.Errorf("session = %+v", o.Session)
+	}
+	if c := o.Coverage; c.TurnsStarted != 2 || c.TurnsCompleted != 2 {
+		t.Errorf("coverage turns = %+v", c)
+	}
+	// elapsed-span covers the resume gap; turn-timing does not.
+	elapsed := findMeasurement(t, findFinding(t, o, "elapsed-span"), "elapsed_ms").Value.(float64)
+	assertMeasurement(t, findFinding(t, o, "turn-timing"), "total_turn_duration_ms", 15000, "derived")
+	if elapsed <= 15000 {
+		t.Errorf("elapsed_ms = %v, want more than total_turn_duration_ms", elapsed)
+	}
+}
+
+func TestClaudeOverviewKeepsUsageAndToolsOfInterruptedFinalTurn(t *testing.T) {
+	o := overviewJSON(t, nil, "testdata/claude/interrupted.jsonl")
+	if c := o.Coverage; c.TurnsStarted != 2 || c.TurnsCompleted != 1 || c.TurnsInterrupted != 1 || c.TurnsWithoutOutcome != 0 {
+		t.Errorf("coverage turns = %+v", c)
+	}
+	// msg_2 and msg_3 belong to the interrupted turn.
+	assertMeasurement(t, findFinding(t, o, "token-usage"), "responses", 3, "derived")
+	tools := findFinding(t, o, "tool-activity")
+	assertMeasurement(t, tools, "tool_calls", 2, "derived")
+	assertMeasurement(t, tools, "calls:Edit", 1, "derived")
+	timing := findFinding(t, o, "turn-timing")
+	assertMeasurement(t, timing, "timed_turns", 1, "derived")
+	assertMeasurement(t, timing, "total_turn_duration_ms", 5000, "derived")
+}

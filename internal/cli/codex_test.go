@@ -75,3 +75,32 @@ func TestCodexOverviewShowsDenialsAndRetryOverheadUnavailable(t *testing.T) {
 		assertUnavailable(t, f, name)
 	}
 }
+
+func TestCodexOverviewReportsResumedConversationAsOneSession(t *testing.T) {
+	// Resuming appends to the existing log: turn-2 starts two days after turn-1.
+	o := overviewJSON(t, nil, "testdata/codex/resumed.jsonl")
+	if o.Session.ID != "01a20000-0000-7000-8000-000000000010" {
+		t.Errorf("session = %+v", o.Session)
+	}
+	if c := o.Coverage; c.TurnsStarted != 2 || c.TurnsCompleted != 2 {
+		t.Errorf("coverage turns = %+v", c)
+	}
+	// elapsed-span covers the resume gap; turn-timing does not.
+	elapsed := findMeasurement(t, findFinding(t, o, "elapsed-span"), "elapsed_ms").Value.(float64)
+	assertMeasurement(t, findFinding(t, o, "turn-timing"), "total_turn_duration_ms", 29800, "derived")
+	if elapsed <= 29800 {
+		t.Errorf("elapsed_ms = %v, want more than total_turn_duration_ms", elapsed)
+	}
+}
+
+func TestCodexOverviewKeepsUsageAndToolsOfInterruptedFinalTurn(t *testing.T) {
+	o := overviewJSON(t, nil, "testdata/codex/interrupted.jsonl")
+	if c := o.Coverage; c.TurnsStarted != 2 || c.TurnsCompleted != 1 || c.TurnsInterrupted != 1 || c.TurnsWithoutOutcome != 0 {
+		t.Errorf("coverage turns = %+v", c)
+	}
+	assertMeasurement(t, findFinding(t, o, "token-usage"), "total_tokens", 2000, "recorded")
+	assertMeasurement(t, findFinding(t, o, "tool-activity"), "tool_calls", 2, "derived")
+	timing := findFinding(t, o, "turn-timing")
+	assertMeasurement(t, timing, "timed_turns", 1, "derived")
+	assertMeasurement(t, timing, "total_turn_duration_ms", 19900, "derived")
+}

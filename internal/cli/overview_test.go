@@ -212,7 +212,8 @@ func TestOverviewShowsAbsentCostEstimateAsUnavailable(t *testing.T) {
 
 func TestOverviewShowsMissingMeasurementsAsUnavailable(t *testing.T) {
 	o := overviewJSON(t, nil, "testdata/codex/sparse.jsonl")
-	if o.Coverage.TurnsStarted != 1 || o.Coverage.TurnsWithoutOutcome != 1 {
+	// The final turn has neither a completion nor an interrupt marker.
+	if c := o.Coverage; c.TurnsStarted != 1 || c.TurnsInterrupted != 0 || c.TurnsWithoutOutcome != 1 {
 		t.Errorf("coverage = %+v", o.Coverage)
 	}
 	timing := findFinding(t, o, "turn-timing")
@@ -376,6 +377,10 @@ func TestOverviewListsLogsForAmbiguousSessionID(t *testing.T) {
 	if out.Outcome != "ambiguous_session" || out.Session != id || len(out.Matches) != 2 ||
 		out.Matches[0].Log != paths[0] || out.Matches[1].Log != paths[1] {
 		t.Errorf("outcome = %+v", out)
+	}
+	// Refused, not merged: no overview is printed.
+	if strings.Contains(r.stdout, `"findings"`) || strings.Contains(r.stdout, `"coverage"`) {
+		t.Errorf("printed an overview for an ambiguous id: %s", r.stdout)
 	}
 
 	r = run(t, env, "overview", id)
