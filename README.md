@@ -10,10 +10,10 @@ rundown evidence [--json] <session> <finding-id>
 rundown sessions [--json] [--agent codex|claude-code] [--project <dir>]
 ```
 
-`<session>` is a session id or a path to a session log. Rundown reads Codex
-rollout logs and Claude Code session logs. For a path, the first record either
-agent recognizes decides how the log is read; a log neither recognizes fails
-with exit `1`.
+`<session>` is a session id, a unique id prefix, `last`, or a path to a session
+log. Rundown reads Codex rollout logs and Claude Code session logs. For a path,
+the first record either agent recognizes decides how the log is read; a log
+neither recognizes fails with exit `1`.
 
 An id is looked up in both places:
 
@@ -23,13 +23,35 @@ An id is looked up in both places:
   `$CLAUDE_CONFIG_DIR/projects`, or under `~/.claude/projects` when
   `CLAUDE_CONFIG_DIR` is unset.
 
-If an id matches more than one log, Rundown lists the matching logs and exits
-`1`; pass one log path instead.
-With `--json`, stdout carries that outcome:
+A full id wins over prefix matches. Otherwise an id prefix that matches exactly
+one session resolves to it.
+
+`last` is the most recent session, by last recorded event, whose recorded cwd
+equals the current working directory, from the requesting agent, excluding the
+requester's own live session:
+
+- Claude Code requests when `CLAUDECODE` and `CLAUDE_CODE_SESSION_ID` are set;
+  that session id is excluded.
+- Otherwise Codex requests when `CODEX_THREAD_ID` is set; that thread id is
+  excluded.
+- With neither, `last` considers both agents and excludes nothing.
+
+Unreadable logs are skipped. No eligible session fails with exit `1`.
+
+When an id or prefix resolves, `evidence_command` names the full id, so it
+keeps pointing at the same session.
+
+If an id or prefix matches more than one log, Rundown lists the matches and
+exits `1`; pass one match's id or log path instead.
+With `--json`, stdout carries that outcome, with at most 10 matches, newest
+last recorded event first:
 
 ```json
-{"outcome": "ambiguous_session", "session": "<id>", "matches": [{"log": "<path>"}]}
+{"outcome": "ambiguous_session", "session": "<ref>", "matches": [{"id": "<id>", "agent": "codex", "cwd": "<dir>", "last_event_at": "<time>", "log": "<path>"}]}
 ```
+
+Match fields mean the same as in [listing sessions](#listing-sessions). A match
+whose log cannot be read carries only `log`.
 
 Text output and `--json` render the same findings. Use the `evidence_command`
 on a finding to see the source records that support it.

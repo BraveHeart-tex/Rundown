@@ -23,11 +23,16 @@ func Root(getenv func(string) string) string {
 	return filepath.Join(home, "sessions")
 }
 
-// Find returns the rollout logs under root whose file name carries the
-// session id. A missing root has no matches.
-func Find(root, id string) ([]string, error) {
-	suffix := "-" + id + ".jsonl"
-	return walk(root, func(name string) bool { return strings.HasSuffix(name, suffix) })
+// LogID returns the session id carried in a rollout log's file name,
+// rollout-<timestamp>-<id>.jsonl, or "" when the name has another form.
+func LogID(path string) string {
+	name := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), "rollout-"), ".jsonl")
+	// The timestamp is YYYY-MM-DDTHH-MM-SS.
+	const stamp = len("2006-01-02T15-04-05")
+	if len(name) <= stamp+1 || name[stamp] != '-' {
+		return ""
+	}
+	return name[stamp+1:]
 }
 
 // List returns every rollout log under root. A missing root has none.

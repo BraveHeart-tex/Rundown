@@ -29,7 +29,9 @@ const usage = `Usage:
   rundown evidence [--json] <session> <finding-id>
   rundown sessions [--json] [--agent codex|claude-code] [--project <dir>]
 
-<session> is a Codex or Claude Code session id, or a path to a session log.
+<session> is a Codex or Claude Code session id, a unique id prefix, "last"
+for the most recent prior session in this directory, or a path to a session
+log.
 `
 
 // errUsage marks an invalid invocation.
@@ -101,11 +103,11 @@ func parseArgs(fs *flag.FlagSet, args []string, names ...string) ([]string, erro
 }
 
 func loadReport(ref string, getenv func(string) string) (*analysis.Report, error) {
-	s, err := source.Load(ref, getenv)
+	s, stable, err := source.Load(ref, getenv)
 	if err != nil {
 		return nil, err
 	}
-	return analysis.Build(s, ref), nil
+	return analysis.Build(s, stable), nil
 }
 
 func overview(args []string, stdout io.Writer, getenv func(string) string) error {
@@ -217,8 +219,14 @@ type ambiguousOutcome struct {
 	Matches []sessionMatch `json:"matches"`
 }
 
+// sessionMatch is one session an ambiguous reference matches. Fields other
+// than log are omitted when the log cannot be read.
 type sessionMatch struct {
-	Log string `json:"log"`
+	ID          string `json:"id,omitempty"`
+	Agent       string `json:"agent,omitempty"`
+	CWD         string `json:"cwd,omitempty"`
+	LastEventAt string `json:"last_event_at,omitempty"`
+	Log         string `json:"log"`
 }
 
 // outcome turns a load failure into an actionable JSON result where one
@@ -229,8 +237,12 @@ func outcome(err error, asJSON bool, stdout io.Writer) error {
 		return err
 	}
 	o := ambiguousOutcome{Outcome: "ambiguous_session", Session: amb.Ref}
-	for _, l := range amb.Logs {
-		o.Matches = append(o.Matches, sessionMatch{Log: l})
+	for _, m := range amb.Matches {
+		sm := sessionMatch{ID: m.ID, Agent: m.Agent, CWD: m.CWD, Log: m.Log}
+		if !m.LastEvent.IsZero() {
+			sm.LastEventAt = m.LastEvent.UTC().Format(time.RFC3339Nano)
+		}
+		o.Matches = append(o.Matches, sm)
 	}
 	if werr := writeJSON(stdout, o); werr != nil {
 		return werr

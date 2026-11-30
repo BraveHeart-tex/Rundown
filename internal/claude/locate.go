@@ -24,27 +24,9 @@ func Root(getenv func(string) string) string {
 	return filepath.Join(dir, "projects")
 }
 
-// Find returns the session logs named <id>.jsonl in the project directories
-// under root. A missing root has no matches.
-func Find(root, id string) ([]string, error) {
-	entries, err := os.ReadDir(root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("search %s: %w", root, err)
-	}
-	var matches []string
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		p := filepath.Join(root, e.Name(), id+".jsonl")
-		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
-			matches = append(matches, p)
-		}
-	}
-	return matches, nil
+// LogID returns the session id a session log is named after: <id>.jsonl.
+func LogID(path string) string {
+	return strings.TrimSuffix(filepath.Base(path), ".jsonl")
 }
 
 // List returns every session log directly inside the project directories
