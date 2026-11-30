@@ -39,3 +39,9 @@ At most one suggested improvement, chosen from the tool that failed most repeate
 
 **Potential savings**:
 The retry overhead of the next step's tool: tokens a run might save if the suggestion works. It is a hypothesis.
+
+**Current conversation**:
+The live session of the coding agent running Rundown, analyzed only on explicit request.
+
+**Cutoff**:
+The start record of the turn that requested a current-conversation analysis. The report covers only records before it, and is unavailable when the logs cannot establish it.
