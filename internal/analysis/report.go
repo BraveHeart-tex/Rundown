@@ -314,7 +314,7 @@ func toolActivity(s *Session) Finding {
 	}
 	failed := 0
 	for _, o := range s.ToolOutcomes {
-		if o.Failed {
+		if o.Failed && !o.FromOutput {
 			failed++
 			detail := o.Detail
 			if detail == "" {

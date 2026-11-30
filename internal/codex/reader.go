@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/BraveHeart-tex/Rundown/internal/analysis"
@@ -37,9 +40,11 @@ type payload struct {
 	ThreadTokenUsage *tokenUsage `json:"thread_token_usage"`
 	Info             *tokenInfo  `json:"info"`
 
-	// response_item tool calls and item_completed
-	Name string `json:"name"`
-	Item *item  `json:"item"`
+	// response_item tool calls and their outputs, and item_completed
+	Name   string          `json:"name"`
+	CallID string          `json:"call_id"`
+	Output json.RawMessage `json:"output"`
+	Item   *item           `json:"item"`
 }
 
 type tokenInfo struct {
@@ -84,6 +89,43 @@ var toolCallTypes = map[string]bool{
 	"web_search_call":  true,
 }
 
+// toolOutputTypes are response items that record a tool call's output.
+var toolOutputTypes = map[string]bool{
+	"function_call_output":    true,
+	"custom_tool_call_output": true,
+}
+
+var exitCodePattern = regexp.MustCompile(`(?m)^Process exited with code (-?\d+)\s*$`)
+
+// exitCode returns the code a tool output reports in its header, the text
+// before the "Output:" line, so command output cannot be mistaken for it.
+// The output is a string or a list of text items.
+func exitCode(raw json.RawMessage) (int, bool) {
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		var parts []struct {
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(raw, &parts) != nil {
+			return 0, false
+		}
+		var b strings.Builder
+		for _, p := range parts {
+			b.WriteString(p.Text)
+		}
+		text = b.String()
+	}
+	if i := strings.Index(text, "\nOutput:"); i >= 0 {
+		text = text[:i]
+	}
+	m := exitCodePattern.FindStringSubmatch(text)
+	if m == nil {
+		return 0, false
+	}
+	n, err := strconv.Atoi(m[1])
+	return n, err == nil
+}
+
 // Read parses one Codex rollout log. Records that cannot be parsed are
 // counted as skipped rather than failing the read.
 func Read(path string) (*analysis.Session, error) {
@@ -97,7 +139,12 @@ func Read(path string) (*analysis.Session, error) {
 		Agent:                 "codex",
 		Logs:                  []string{path},
 		CostUnavailableReason: costUnavailable,
+		ToolResultsLinked:     true,
 	}
+	// current is the turn in progress; open holds its calls that have no
+	// output yet.
+	var current *analysis.Turn
+	open := map[string]bool{}
 	turns := map[string]*analysis.Turn{}
 	turn := func(id string) *analysis.Turn {
 		t, ok := turns[id]
@@ -162,20 +209,34 @@ func Read(path string) (*analysis.Session, error) {
 		case "event_msg":
 			switch p.Type {
 			case "task_started":
-				turn(p.TurnID).Started = refPtr(ref)
+				current = turn(p.TurnID)
+				current.Started = refPtr(ref)
+				clear(open)
 			case "task_complete":
 				t := turn(p.TurnID)
 				t.Completed = refPtr(ref)
 				t.DurationMS = p.DurationMS
+				current = nil
+				clear(open)
 			case "turn_aborted":
 				turn(p.TurnID).Aborted = refPtr(ref)
+				current = nil
+				clear(open)
 			case "token_count":
 				if p.Info != nil && p.Info.TotalTokenUsage != nil {
 					recordCumulative(s, ref, *p.Info.TotalTokenUsage)
 				}
 			case "item_completed":
 				if p.Item != nil && p.Item.Status != "" {
-					s.ToolOutcomes = append(s.ToolOutcomes, analysis.ToolOutcome{Ref: ref, Kind: p.Item.Type, Failed: p.Item.Status == "failed"})
+					o := analysis.ToolOutcome{Ref: ref, Kind: p.Item.Type, Failed: p.Item.Status == "failed"}
+					// Items carry no call_id. A failed item links to the
+					// call awaiting its output, when exactly one is.
+					if o.Failed && len(open) == 1 {
+						for id := range open {
+							o.CallID = id
+						}
+					}
+					s.ToolOutcomes = append(s.ToolOutcomes, o)
 				}
 			}
 		case "response_item":
@@ -184,7 +245,19 @@ func Read(path string) (*analysis.Session, error) {
 				if name == "" {
 					name = p.Type
 				}
-				s.ToolCalls = append(s.ToolCalls, analysis.ToolCall{Ref: ref, Name: name})
+				s.ToolCalls = append(s.ToolCalls, analysis.ToolCall{Ref: ref, Name: name, ID: p.CallID, Turn: current})
+				if p.CallID != "" {
+					open[p.CallID] = true
+				}
+			}
+			if toolOutputTypes[p.Type] {
+				delete(open, p.CallID)
+				if code, ok := exitCode(p.Output); ok && code != 0 {
+					s.ToolOutcomes = append(s.ToolOutcomes, analysis.ToolOutcome{
+						Ref: ref, Kind: p.Type, Failed: true, CallID: p.CallID, FromOutput: true,
+						Detail: fmt.Sprintf("%s %s reported Process exited with code %d", p.Type, p.CallID, code),
+					})
+				}
 			}
 		}
 	}

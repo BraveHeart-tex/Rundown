@@ -43,9 +43,15 @@ func failedAttempts(s *Session) Finding {
 	}
 	var failures []failure
 	failed, unlinked := 0, 0
+	// A call can record more than one failure, such as a failed item and a
+	// non-zero exit code; it counts once, from its first.
+	seen := map[string]bool{}
 	for _, o := range s.ToolOutcomes {
-		if !o.Failed {
+		if !o.Failed || (o.CallID != "" && seen[o.CallID]) {
 			continue
+		}
+		if o.CallID != "" {
+			seen[o.CallID] = true
 		}
 		failed++
 		i, ok := calls[o.CallID]

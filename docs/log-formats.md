@@ -18,8 +18,9 @@ Both formats are JSON Lines: one record per line, appended as the session runs. 
 | `event_msg:turn_aborted` | `turn_id` | Interrupted turn |
 | `token_usage_record` | `response_id`, `usage`, `thread_token_usage` | Usage for one response, plus the running total |
 | `event_msg:token_count` | `info.total_token_usage` | Running total |
-| `response_item` (`function_call`, `custom_tool_call`, `local_shell_call`, `web_search_call`) | `name` | Tool call |
-| `event_msg:item_completed` | `item.type`, `item.status` | Tool outcome (`failed`) |
+| `response_item` (`function_call`, `custom_tool_call`, `local_shell_call`, `web_search_call`) | `name`, `call_id` | Tool call, in the current turn |
+| `response_item` (`function_call_output`, `custom_tool_call_output`) | `call_id`, `output` header `Process exited with code N` | Failed call when N is not 0, linked to its call |
+| `event_msg:item_completed` | `item.type`, `item.status` | Tool outcome (`failed`), linked to the one call awaiting output |
 
 Gotchas:
 
@@ -27,6 +28,8 @@ Gotchas:
 - `token_usage_record` can repeat a `response_id`. Count each response once.
 - `input_tokens` includes cached tokens. `total_tokens` is input plus output.
 - Codex records no cost estimate.
+- `item_completed` carries an item id, not a `call_id`. A failed item is recorded between its call and that call's output.
+- `output` is a string or a list of `{"type":"input_text","text"}` items. Newer `exec` outputs report `exit_code` in JSON instead of the `Process exited with code` header; the reader does not parse that yet.
 
 ## Claude Code
 

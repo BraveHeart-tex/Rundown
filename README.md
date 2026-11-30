@@ -131,7 +131,7 @@ Text output prints one session per line: id, agent, last event time, cwd, log.
 | `token-usage` | `input_tokens`, `cached_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`. |
 | `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log, summed per distinct response (`derived`). Codex logs and current Claude Code logs record none, so it is unavailable. |
 | `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed). |
-| `failed-attempts` | `failed_calls`, `failed_calls:<tool>` per tool, `repeated_failure_tools` (tools that failed at least twice in one turn), `subsequent_attempts`, `total_failure_to_subsequent_attempt_ms`, `longest_failure_to_subsequent_attempt_ms`. All `derived`. Unavailable for Codex logs, whose tool results are not yet linked to their calls. |
+| `failed-attempts` | `failed_calls`, `failed_calls:<tool>` per tool, `repeated_failure_tools` (tools that failed at least twice in one turn), `subsequent_attempts`, `total_failure_to_subsequent_attempt_ms`, `longest_failure_to_subsequent_attempt_ms`. All `derived`. |
 
 Token totals come from the highest cumulative count in the log, which is
 `recorded`. Codex can repeat cumulative events, so Rundown never sums them.
@@ -168,6 +168,22 @@ against each other.
   failed-attempts` lists each failure and its subsequent attempt with their
   log lines. If any failed result links to no recorded `tool_use`, the
   finding is unavailable.
+
+### Codex failure records
+
+- A failed call is a tool item with `item.status: "failed"`, or a
+  `function_call_output` or `custom_tool_call_output` whose header reports
+  `Process exited with code N` with N not 0. An output links to its call by
+  `call_id`. An item records no `call_id`, so it links to the one call in its
+  turn still awaiting output; with none or several, it links to none and the
+  finding is unavailable. A call with both signals counts once, from the
+  first.
+- Exit codes feed only `failed-attempts`. `failed_tool_items` counts items
+  recorded as failed.
+- Subsequent attempts, timing and evidence follow the Claude Code rules
+  above, with turns bounded by `task_started` and `task_complete` or
+  `turn_aborted`. Outputs that report an exit code another way are not read
+  as failures.
 
 ### Evidence JSON
 

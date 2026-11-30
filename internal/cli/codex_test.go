@@ -1,0 +1,70 @@
+package cli_test
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+const codexFailuresLog = "testdata/codex/failures.jsonl"
+
+func TestCodexOverviewCountsExitCodeFailuresAndSubsequentAttempts(t *testing.T) {
+	// Turn 1: exec_command exits 1 (line 4) and 127 (line 11), each followed
+	// by another exec_command call that exits 0; apply_patch fails as an
+	// item and with exit code 2 (lines 8-9) and is next called only in
+	// turn 2.
+	o := overviewJSON(t, nil, codexFailuresLog)
+	f := findFinding(t, o, "failed-attempts")
+	// Exit code 0 calls call_2, call_5 and call_6 are not failures, and
+	// call_3's two failure signals count once.
+	assertMeasurement(t, f, "failed_calls", 3, "derived")
+	assertMeasurement(t, f, "failed_calls:exec_command", 2, "derived")
+	assertMeasurement(t, f, "failed_calls:apply_patch", 1, "derived")
+	assertMeasurement(t, f, "repeated_failure_tools", 1, "derived")
+	assertMeasurement(t, f, "subsequent_attempts", 2, "derived")
+	// 10:00:02 -> 10:00:04 and 10:00:10 -> 10:00:13.
+	assertMeasurement(t, f, "total_failure_to_subsequent_attempt_ms", 5000, "derived")
+	assertMeasurement(t, f, "longest_failure_to_subsequent_attempt_ms", 3000, "derived")
+	// Exit codes feed failed-attempts only; the one item recorded as
+	// failed stays the only failed tool item.
+	assertMeasurement(t, findFinding(t, o, "tool-activity"), "failed_tool_items", 1, "derived")
+}
+
+func TestCodexEvidenceReturnsFailuresWithSubsequentAttempts(t *testing.T) {
+	r := run(t, nil, "evidence", "--json", codexFailuresLog, "failed-attempts")
+	if r.code != 0 || r.stderr != "" {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	var e evidenceResult
+	if err := json.Unmarshal([]byte(r.stdout), &e); err != nil {
+		t.Fatalf("stdout is not one JSON object: %v\n%s", err, r.stdout)
+	}
+	type item struct {
+		line   int
+		record string
+		detail string
+	}
+	want := []item{
+		{4, "response_item:function_call_output", "exec_command call call_1 failed; subsequent attempt call_2 at line 5 after 2s"},
+		{5, "response_item:function_call", "subsequent attempt call_2 to exec_command, 2s after the failure at line 4"},
+		{8, "event_msg:item_completed", "apply_patch call call_3 failed; no subsequent attempt in its turn"},
+		{11, "response_item:function_call_output", "exec_command call call_4 failed; subsequent attempt call_5 at line 12 after 3s"},
+		{12, "response_item:function_call", "subsequent attempt call_5 to exec_command, 3s after the failure at line 11"},
+	}
+	if len(e.Evidence) != len(want) {
+		t.Fatalf("evidence = %+v, want %d items", e.Evidence, len(want))
+	}
+	for i, w := range want {
+		got := e.Evidence[i]
+		if got.Log != codexFailuresLog || got.Line != w.line || got.Record != w.record || got.Detail != w.detail {
+			t.Errorf("evidence[%d] = %+v, want %+v", i, got, w)
+		}
+	}
+}
+
+func TestCodexOverviewReportsFailedAttemptsUnavailableForAmbiguousItem(t *testing.T) {
+	// A failed item is recorded while call_1 and call_2 both await output,
+	// so it links to neither.
+	f := findFinding(t, overviewJSON(t, nil, "testdata/codex/parallel-failure.jsonl"), "failed-attempts")
+	assertUnavailable(t, f, "failed_calls")
+	assertUnavailable(t, f, "subsequent_attempts")
+}

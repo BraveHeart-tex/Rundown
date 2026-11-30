@@ -59,6 +59,9 @@ type ToolOutcome struct {
 	Detail string
 	// CallID is the ID of the ToolCall this outcome completes, when recorded.
 	CallID string
+	// FromOutput marks a failure read from the tool's output text rather
+	// than a recorded status. It counts as a failed call, not a failed item.
+	FromOutput bool
 }
 
 // CostRecord is a dollar estimate the source recorded for usage at one point
