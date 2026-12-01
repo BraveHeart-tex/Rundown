@@ -90,6 +90,7 @@ render() {
 	local file text name n
 	file=$(field "$1" body | jq -r .)
 	text=$(<"$dir/$file")
+	! grep -qF '#{{' <<<"$text" || { echo "$file writes #{{key}}; {{key}} already becomes #N, so drop the #" >&2; return 1; }
 	for name in $(grep -oE '\{\{[a-z0-9-]+\}\}' <<<"$text" | sort -u | tr -d '{}'); do
 		grep -qxF "$name" <<<"$keys" || { echo "$file names unknown key {{$name}}" >&2; return 1; }
 		n=$(number_of "$name")

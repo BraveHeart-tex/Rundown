@@ -5,7 +5,9 @@ labels, shipping and closing follow [tickets](../tickets.md). This doc holds the
 commands; skills and docs cite it rather than spelling commands out.
 
 Pin every `gh` call to the repository with `-R BraveHeart-tex/Rundown`, so a worktree,
-fork or other directory cannot retarget it. The scripts set `GH_REPO` to the same value.
+fork or other directory cannot retarget it. The scripts set `GH_REPO` to the same value, and
+`.claude/settings.json` sets it for Claude Code sessions. Write `-R` literally in each call;
+zsh does not word-split a variable such as `$R="-R ..."`.
 
 - **Start an issue**: `scripts/start-issue.sh <n>` per [selecting work](../tickets.md#selecting-work).
 - **Ship**: `scripts/ship-issue.sh` per [shipping](../tickets.md#shipping).
@@ -27,10 +29,8 @@ fork or other directory cannot retarget it. The scripts set `GH_REPO` to the sam
   Drop fields you do not need. `--comments` does not combine with `--json`.
 - **Find**: `gh issue list -R BraveHeart-tex/Rundown --state all --search "<keywords>" --json number,title,state,labels`.
   Add `--label ready-for-agent` for open agent work.
-- **Edit a body**: `gh issue edit <n> -R BraveHeart-tex/Rundown --body-file <file>`, after
-  `scripts/ticket-lint.sh` passes on that file. Read it back with
-  `gh issue view <n> -R BraveHeart-tex/Rundown --json body --jq .body`; the output gains one
-  trailing newline, so compare without it.
+- **Edit a body**: `scripts/edit-issue-body.sh <n> <file> [--parent]` lints the file,
+  writes it and compares the read-back exactly; it prints `#<n> body updated` or why not.
 - **Relations**: `gh issue edit <n> -R BraveHeart-tex/Rundown --parent <p>` and
   `--add-blocked-by <b>`. A ticket is unblocked when all its blockers are closed.
 - **Labels**: `gh issue edit <n> -R BraveHeart-tex/Rundown --add-label "..."` /

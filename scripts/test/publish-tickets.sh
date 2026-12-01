@@ -132,6 +132,13 @@ expect_err 'unknown key {{nobody}}' 'an unknown placeholder refuses'
 no_writes 'an unknown placeholder'
 
 fresh "$new_parent"
+echo 'See #{{report}}.' >>"$tmp/b/reader.md"
+run "$tmp/b/breakdown.json"
+expect_code 1 'a hashed placeholder refuses'
+expect_err 'reader.md writes #{{key}}' 'a hashed placeholder refuses'
+no_writes 'a hashed placeholder'
+
+fresh "$new_parent"
 jq '.tickets |= reverse' "$tmp/b/breakdown.json" >"$tmp/b/m" && mv "$tmp/b/m" "$tmp/b/breakdown.json"
 run "$tmp/b/breakdown.json"
 expect_code 1 'a forward blocker refuses'

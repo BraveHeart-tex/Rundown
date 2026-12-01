@@ -156,7 +156,8 @@ Write each body to a file in one directory, then a manifest beside them:
 scripts/publish-tickets.sh "$dir/breakdown.json"
 ```
 
-- A body names a sibling as `{{key}}`; never predict issue numbers.
+- A body names a sibling as `{{key}}`, which becomes `#N`, so write no `#` before it; never
+  predict issue numbers.
 - An existing parent is `{"key": "parent", "number": 4, "body": "parent.md"}`; `body` is
   optional and replaces its body. A new parent's own `parent` is optional.
 - `blockedBy` holds earlier ticket keys or existing issue numbers.

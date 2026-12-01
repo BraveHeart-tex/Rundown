@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: scripts/log-survey.sh <codex|claude> [--grep <ERE>] [dir|file ...]
+# Usage: scripts/log-survey.sh <codex|claude> [--grep <ERE> | --field <path>] [dir|file ...]
 #
 # Surveys session logs by shape, never by content, to check a log-format claim against
 # real logs before writing it into an issue, a reader or docs/log-formats.md.
@@ -10,6 +10,9 @@
 #   claude kind: type[:subtype][:content block types]    e.g. user:tool_result
 # --grep: count, per record kind, the records whose raw line matches the ERE, such as
 #   --grep 'Process exited with code [1-9]'. Prints counts only.
+# --field: for each record kind with the path's parent object, how many of those records
+#   carry the field, as `<with> of <records> <kind>`, such as
+#   --field message.usage.cache_creation_input_tokens. Object keys only, no array steps.
 #
 # Paths default to $CODEX_HOME/sessions (else ~/.codex/sessions) for codex and
 # ~/.claude/projects for claude. Lines that are not JSON objects are ignored. A full
@@ -17,7 +20,7 @@
 set -uo pipefail
 
 usage() {
-	echo "usage: scripts/log-survey.sh <codex|claude> [--grep <ERE>] [dir|file ...]" >&2
+	echo "usage: scripts/log-survey.sh <codex|claude> [--grep <ERE> | --field <path>] [dir|file ...]" >&2
 	exit 2
 }
 
@@ -40,11 +43,20 @@ claude)
 esac
 
 pattern=
-if [ "${1:-}" = --grep ]; then
+field=
+case ${1:-} in
+--grep)
 	[ $# -ge 2 ] || usage
 	pattern=$2
 	shift 2
-fi
+	;;
+--field)
+	[ $# -ge 2 ] || usage
+	field=${2#.}
+	[[ $field =~ ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$ ]] || usage
+	shift 2
+	;;
+esac
 [ $# -eq 0 ] && set -- "$default"
 
 files=$(find "$@" -type f -name '*.jsonl' 2>/dev/null)
@@ -65,6 +77,18 @@ if [ -n "$pattern" ]; then
 	read_lines | jq -Rnr "
 		[inputs | fromjson? | objects | ($kind)]
 		| group_by(.) | sort_by(-length) | .[] | \"\(length) \(.[0])\""
+	exit 0
+fi
+
+if [ -n "$field" ]; then
+	read_lines | jq -Rnr --arg f "$field" "
+		(\$f | split(\".\")) as \$p
+		| [inputs | fromjson? | objects
+			| (try getpath(\$p[:-1]) catch null) as \$o
+			| select((\$o | type) == \"object\")
+			| {k: ($kind), has: (\$o | has(\$p[-1]))}]
+		| group_by(.k) | sort_by(-length) | .[]
+		| \"\([.[] | select(.has)] | length) of \(length) \(.[0].k)\""
 	exit 0
 fi
 

@@ -71,6 +71,18 @@ check "claude shapes" "$(cat <<'WANT'
 WANT
 )" "$("$survey" claude "$tmp/claude.jsonl" 2>&1)"
 
+printf '%s\n' '{"type":"assistant","message":{"usage":{"input_tokens":1,"cache_creation_input_tokens":2},"content":[{"type":"text"}]}}' \
+	'{"type":"assistant","message":{"usage":{"input_tokens":1},"content":[{"type":"text"}]}}' \
+	'{"type":"assistant","message":{"content":[{"type":"text"}]}}' \
+	'{"type":"user","message":{"content":"hi"}}' >"$tmp/usage.jsonl"
+check "claude --field" "1 of 2 assistant:text" \
+	"$("$survey" claude --field message.usage.cache_creation_input_tokens "$tmp/usage.jsonl" 2>&1)"
+check "top-level --field counts every kind" "$(printf '%s\n' '0 of 3 assistant:text' '0 of 1 user')" \
+	"$("$survey" claude --field .isMeta "$tmp/usage.jsonl" 2>&1)"
+
+"$survey" claude --field 'a[0]' "$tmp/usage.jsonl" >/dev/null 2>&1
+check "an array step in --field exits 2" 2 $?
+
 "$survey" codex "$tmp/empty-missing" >/dev/null 2>"$tmp/err"
 code=$?
 check "no logs" "1 log-survey: no .jsonl logs under: $tmp/empty-missing" "$code $(cat "$tmp/err")"
