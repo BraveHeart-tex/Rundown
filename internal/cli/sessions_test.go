@@ -256,3 +256,80 @@ func TestSessionsMatchesClaudeCodeByRecordedCwd(t *testing.T) {
 		t.Errorf("/work/example sessions = %v, want none", got)
 	}
 }
+
+// writeCodexThread writes a Codex rollout log for a thread that Codex started
+// on parent's behalf, recorded in cwd at start, and returns its path. kind is
+// "subagent" for a spawned subagent, "guardian_review" for a review thread,
+// or "fork" for a spawned subagent whose log embeds the parent's main-session
+// session_meta on line 2.
+func writeCodexThread(t *testing.T, codexHome, kind, id, parent, cwd, start string) string {
+	t.Helper()
+	var meta string
+	switch kind {
+	case "guardian_review":
+		meta = fmt.Sprintf(`"source":{"subagent":{"other":"guardian"}},"thread_source":"guardian_review","parent_thread_id":%q`, parent)
+	case "subagent", "fork":
+		meta = fmt.Sprintf(`"source":{"subagent":{"thread_spawn":{"parent_thread_id":%q,"depth":1,"agent_nickname":"Kant","agent_role":null}}},"thread_source":"subagent","parent_thread_id":%q`, parent, parent)
+	default:
+		t.Fatalf("unknown thread kind %q", kind)
+	}
+	body := fmt.Sprintf(`{"timestamp":%q,"type":"session_meta","payload":{"id":%q,"cwd":%q,"cli_version":"0.200.0",%s}}
+`, start, id, cwd, meta)
+	if kind == "fork" {
+		body += fmt.Sprintf(`{"timestamp":%q,"type":"session_meta","payload":{"id":%q,"cwd":%q,"cli_version":"0.200.0","source":"vscode","thread_source":"user"}}
+`, start, parent, cwd)
+	}
+	body += fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"task_started","turn_id":"turn-1"}}
+{"timestamp":%q,"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-1","duration_ms":1000}}
+`, start, start)
+	dir := filepath.Join(codexHome, "sessions", "2026", "11", "01")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "rollout-2026-11-01T10-00-00-"+id+".jsonl")
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// writeCodexMainSession writes a Codex main session that records a string
+// source and thread_source "user", and returns its path.
+func writeCodexMainSession(t *testing.T, codexHome, id, cwd, start string) string {
+	t.Helper()
+	path := writeCodexLog(t, codexHome, id, cwd, start, start)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = []byte(strings.Replace(string(b), `"cli_version":"0.200.0"}`, `"cli_version":"0.200.0","source":"vscode","thread_source":"user"}`, 1))
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestSessionsOmitsCodexThreads(t *testing.T) {
+	home := t.TempDir()
+	wd := workingDir(t)
+	mainLog := writeCodexMainSession(t, home, "01a20000-0000-7000-8000-000000000001", wd, "2026-11-01T09:00:00Z")
+	writeCodexThread(t, home, "subagent", "01a20000-0000-7000-8000-000000000002", "01a20000-0000-7000-8000-000000000001", wd, "2026-11-01T10:00:00Z")
+	writeCodexThread(t, home, "guardian_review", "01a20000-0000-7000-8000-000000000003", "01a20000-0000-7000-8000-000000000001", wd, "2026-11-01T11:00:00Z")
+
+	l := sessionsJSON(t, map[string]string{"CODEX_HOME": home})
+
+	want := []listedSession{{ID: "01a20000-0000-7000-8000-000000000001", Agent: "codex", CWD: wd, LastEventAt: "2026-11-01T09:00:00Z", Log: mainLog}}
+	if fmt.Sprint(l.Sessions) != fmt.Sprint(want) {
+		t.Errorf("sessions = %+v, want %+v", l.Sessions, want)
+	}
+}
+
+func TestSessionsOmitsForkedCodexThreadEmbeddingMainSessionMeta(t *testing.T) {
+	home := t.TempDir()
+	wd := workingDir(t)
+	writeCodexThread(t, home, "fork", "01a20000-0000-7000-8000-000000000002", "01a20000-0000-7000-8000-000000000001", wd, "2026-11-01T10:00:00Z")
+
+	if got := ids(sessionsJSON(t, map[string]string{"CODEX_HOME": home})); len(got) != 0 {
+		t.Errorf("sessions = %v, want none", got)
+	}
+}

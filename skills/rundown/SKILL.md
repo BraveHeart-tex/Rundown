@@ -41,7 +41,9 @@ The session reference is:
 
 `last` is the most recent session in the current directory from the agent you run in,
 skipping your own live session. It covers "my last session", "the previous session",
-"the session before this one". For the other agent's last session, pass the first `id`
+"the session before this one". Codex subagent and review threads, and Claude Code
+subagent logs, are not listed and never resolve as `last`; they resolve only by id,
+id prefix or log path. For the other agent's last session, pass the first `id`
 from `rundown sessions --json --agent <agent>`. Exit `1` on `last` means no prior session
 here: say so and offer the `sessions` listing.
 

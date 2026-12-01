@@ -107,8 +107,10 @@ event first. By default it lists sessions whose recorded cwd equals the current
 working directory; `--project <dir>` lists another directory instead. The match
 is exact: the directory is made absolute and cleaned, and subdirectories do not
 match. `--agent codex` or `--agent claude-code` narrows the listing to one
-agent; any other agent is an invalid invocation (exit `2`). Claude Code
-subagent logs are not listed.
+agent; any other agent is an invalid invocation (exit `2`). Threads started
+for another session are not listed: Claude Code subagent logs, and Codex
+subagent and review threads. `last` skips them too; a thread still resolves by
+its id, a unique id prefix, or its log path.
 
 A log that cannot be read is skipped with a warning on stderr. No matching
 sessions is still a result: exit `0` with an empty `sessions` array, or

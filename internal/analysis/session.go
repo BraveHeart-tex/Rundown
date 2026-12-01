@@ -86,6 +86,10 @@ type Session struct {
 	CWD          string
 	AgentVersion string
 	Logs         []string
+	// Thread reports a session the coding agent started on another
+	// session's behalf, such as a subagent or review thread. Listings and
+	// Last skip it.
+	Thread bool
 
 	RecordsRead    int
 	RecordsSkipped int

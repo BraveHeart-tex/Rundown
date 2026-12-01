@@ -84,9 +84,9 @@ type SkippedLog struct {
 }
 
 // List returns the sessions whose recorded cwd equals project, newest last
-// event first. agent narrows the listing to one agent; "" lists every agent.
-// Logs that cannot be read are returned as skipped rather than failing the
-// listing.
+// event first. Threads are not listed. agent narrows the listing to one
+// agent; "" lists every agent. Logs that cannot be read are returned as
+// skipped rather than failing the listing.
 func List(getenv func(string) string, agent, project string) ([]Entry, []SkippedLog, error) {
 	var entries []Entry
 	var skipped []SkippedLog
@@ -110,7 +110,7 @@ func List(getenv func(string) string, agent, project string) ([]Entry, []Skipped
 				skipped = append(skipped, SkippedLog{Log: l, Err: err})
 				continue
 			}
-			if s.CWD != project {
+			if s.CWD != project || s.Thread {
 				continue
 			}
 			entries = append(entries, Entry{ID: s.ID, Agent: s.Agent, CWD: s.CWD, LastEvent: s.Last.Timestamp, Log: l})

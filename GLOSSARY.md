@@ -22,6 +22,9 @@ An approximate dollar amount for session usage supplied by the coding agent in i
 **Session**:
 A conversation as identified by the coding agent. Resuming that conversation continues the same session.
 
+**Thread**:
+A session the coding agent started on another session's behalf, such as a Codex subagent or review thread. Listings and `last` skip it; it resolves only by id, id prefix or log path.
+
 **Subsequent attempt**:
 The next call of the same tool in the same turn after that tool failed. Whether it retries the failure is a hypothesis.
 

@@ -27,9 +27,10 @@ type payload struct {
 	Type string `json:"type"`
 
 	// session_meta
-	ID         string `json:"id"`
-	CWD        string `json:"cwd"`
-	CLIVersion string `json:"cli_version"`
+	ID         string          `json:"id"`
+	CWD        string          `json:"cwd"`
+	CLIVersion string          `json:"cli_version"`
+	Source     json.RawMessage `json:"source"`
 	// HistoryStart is the ordinal of the first record of the thread's own
 	// work; the records before it replay inherited history.
 	HistoryStart *int64 `json:"subagent_history_start_ordinal"`
@@ -175,6 +176,16 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 		return t
 	}
 	seenResponses := map[string]bool{}
+	// Only the first session_meta describes this log; a fork repeats its
+	// parent's after it.
+	seenMeta := false
+	identify := func(p payload) {
+		if !seenMeta {
+			seenMeta = true
+			s.ID, s.CWD, s.AgentVersion = p.ID, p.CWD, p.CLIVersion
+			s.Thread = isThread(p.Source)
+		}
+	}
 
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 1<<20), 1<<30)
@@ -191,8 +202,8 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 		var p payload
 		parsed := json.Unmarshal(sc.Bytes(), &env) == nil && json.Unmarshal(env.Payload, &p) == nil
 		if line < start {
-			if parsed && env.Type == "session_meta" && s.ID == "" {
-				s.ID, s.CWD, s.AgentVersion = p.ID, p.CWD, p.CLIVersion
+			if parsed && env.Type == "session_meta" {
+				identify(p)
 			}
 			continue
 		}
@@ -220,9 +231,7 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 
 		switch env.Type {
 		case "session_meta":
-			if s.ID == "" {
-				s.ID, s.CWD, s.AgentVersion = p.ID, p.CWD, p.CLIVersion
-			}
+			identify(p)
 		case "token_usage_record":
 			// One record per model response: usage is that response's
 			// counts, thread_token_usage the session's running total.
@@ -335,6 +344,18 @@ func forkPoint(path string) (int, error) {
 		return 0, fmt.Errorf("read %s: %w", path, err)
 	}
 	return 0, nil
+}
+
+// isThread reports a session_meta source naming a thread Codex started on
+// another session's behalf: an object with a subagent key. A string or absent
+// source is a main session.
+func isThread(source json.RawMessage) bool {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(source, &obj) != nil {
+		return false
+	}
+	_, ok := obj["subagent"]
+	return ok
 }
 
 func refPtr(r analysis.Ref) *analysis.Ref { return &r }

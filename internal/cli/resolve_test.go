@@ -118,3 +118,33 @@ func TestOverviewListsEnrichedMatchesForAmbiguousPrefix(t *testing.T) {
 		t.Errorf("second match = %+v, want abc0000k from codex", out.Matches[1])
 	}
 }
+
+func TestOverviewLastFromCodexSkipsNewerThreads(t *testing.T) {
+	for _, kind := range []string{"subagent", "guardian_review", "fork"} {
+		t.Run(kind, func(t *testing.T) {
+			codexHome := t.TempDir()
+			wd := workingDir(t)
+			writeCodexMainSession(t, codexHome, "01a20000-0000-7000-8000-000000000001", wd, "2026-11-01T08:00:00Z")
+			writeCodexMainSession(t, codexHome, "01a20000-0000-7000-8000-000000000009", wd, "2026-11-01T12:00:00Z")
+			writeCodexThread(t, codexHome, kind, "01a20000-0000-7000-8000-000000000002", "01a20000-0000-7000-8000-000000000001", wd, "2026-11-01T09:00:00Z")
+			env := lastEnv(codexHome, t.TempDir(), map[string]string{"CODEX_THREAD_ID": "01a20000-0000-7000-8000-000000000009"})
+
+			if o := overviewJSON(t, env, "last"); o.Session.ID != "01a20000-0000-7000-8000-000000000001" {
+				t.Fatalf("session = %q, want the main session", o.Session.ID)
+			}
+		})
+	}
+}
+
+func TestOverviewResolvesCodexThreadByIDPrefixAndLog(t *testing.T) {
+	codexHome := t.TempDir()
+	const id = "01a20000-0000-7000-8000-000000000002"
+	log := writeCodexThread(t, codexHome, "guardian_review", id, "01a20000-0000-7000-8000-000000000001", workingDir(t), "2026-11-01T09:00:00Z")
+	env := lastEnv(codexHome, t.TempDir(), nil)
+
+	for _, ref := range []string{id, "01a20000-0000-7000-8000-00000000000", log} {
+		if o := overviewJSON(t, env, ref); o.Session.ID != id {
+			t.Errorf("overview %s: session = %q, want %q", ref, o.Session.ID, id)
+		}
+	}
+}
