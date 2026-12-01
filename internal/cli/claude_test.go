@@ -100,6 +100,9 @@ func TestClaudeEvidenceReturnsToolRecords(t *testing.T) {
 		!strings.Contains(got.Detail, "is_error") {
 		t.Errorf("failed tool evidence = %+v", got)
 	}
+	for _, item := range evidenceItemsByLine(t, r.stdout) {
+		assertFailureFields(t, item, nil)
+	}
 }
 
 func TestClaudeOverviewReportsUnevenTimingCoverage(t *testing.T) {

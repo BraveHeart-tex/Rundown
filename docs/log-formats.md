@@ -57,11 +57,18 @@ Gotchas:
 | `user`, text starting `[Request interrupted by user` | none | Interrupted turn |
 | `user`, `tool_result` block | `is_error`, `tool_use_id` | Tool outcome, linked to its call |
 | `user`, `tool_result` block with `is_error: true` | `content` starting `The user doesn't want to proceed with this tool use.` (a string in local logs) | Permission denial |
+| `user`, `tool_result` block with `is_error: true` | `content` text, optionally starting with a line `Exit code N` | Failure error line, exit code, empty-output indicator |
 | `assistant` | `message.id`, or `requestId`, plus `message.usage` | Usage for one response |
 | `assistant` | `costUSD` (older versions) | Source-reported cost estimate |
 | `assistant`, `tool_use` block | `id`, `name`, plus the record's response id | Tool call, in the current turn, issued by that response |
+| `assistant`, `tool_use` block | `input.command` (Bash), `input.file_path` (Read, Edit, Write, MultiEdit), `input.notebook_path` (NotebookEdit) | Failure input summary |
 | `system:turn_duration` | `durationMs` | Turn completion and recorded duration |
 | `queue-operation` | `content`; `operation` (`enqueue`, `dequeue`, `remove`) is not read | Queued input, unless `content` starts `<task-notification>`. One after the last developer prompt makes the `current` cutoff unavailable |
+
+A failed Bash result often records a string such as
+`"Exit code 2\n\nundefined: Foo"`. The first non-empty line after the exit code
+is the error summary. A result can end on the exit-code line itself. Failure text
+can also appear in text blocks inside a content array.
 
 A `user` record is not a turn start when any of these hold:
 

@@ -68,6 +68,7 @@ type contentBlock struct {
 	Text      string          `json:"text"`
 	ID        string          `json:"id"`
 	Name      string          `json:"name"`
+	Input     json.RawMessage `json:"input"`
 	ToolUseID string          `json:"tool_use_id"`
 	IsError   *bool           `json:"is_error"`
 	Content   json.RawMessage `json:"content"`
@@ -82,6 +83,62 @@ const deniedPrefix = "The user doesn't want to proceed with this tool use."
 func (b contentBlock) denied() bool {
 	text, _ := message{Content: b.Content}.parts()
 	return strings.HasPrefix(strings.TrimSpace(text), deniedPrefix)
+}
+
+func (b contentBlock) inputSummary(name string) string {
+	var input struct {
+		Command      string `json:"command"`
+		FilePath     string `json:"file_path"`
+		NotebookPath string `json:"notebook_path"`
+	}
+	if json.Unmarshal(b.Input, &input) != nil {
+		return name
+	}
+	var summary string
+	switch name {
+	case "Bash":
+		summary, _, _ = strings.Cut(input.Command, "\n")
+		summary = strings.TrimSpace(summary)
+	case "Read", "Edit", "Write", "MultiEdit":
+		summary = input.FilePath
+	case "NotebookEdit":
+		summary = input.NotebookPath
+	}
+	if summary == "" {
+		return name
+	}
+	return summary
+}
+
+func (b contentBlock) failureOutput() (errorLine string, exitCode *int, outputEmpty bool) {
+	text, blocks := message{Content: b.Content}.parts()
+	hasNonText := false
+	if len(blocks) > 0 {
+		var parts []string
+		for _, block := range blocks {
+			if block.Type == "text" {
+				parts = append(parts, block.Text)
+			} else {
+				hasNonText = true
+			}
+		}
+		text = strings.Join(parts, "\n")
+	}
+	if len(blocks) == 0 || blocks[0].Type == "text" {
+		line, rest, _ := strings.Cut(text, "\n")
+		if raw, ok := strings.CutPrefix(strings.TrimRight(line, "\r \t"), "Exit code "); ok {
+			if code, err := strconv.Atoi(raw); err == nil {
+				exitCode = &code
+				text = rest
+			}
+		}
+	}
+	for line := range strings.SplitSeq(text, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			return line, exitCode, false
+		}
+	}
+	return "", exitCode, exitCode != nil && !hasNonText
 }
 
 // parts returns the message's content as plain text and its content blocks.
@@ -430,7 +487,7 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 				if name == "" {
 					name = b.Type
 				}
-				s.ToolCalls = append(s.ToolCalls, analysis.ToolCall{Ref: ref, Name: name, ID: b.ID, Turn: current, ResponseID: id})
+				s.ToolCalls = append(s.ToolCalls, analysis.ToolCall{Ref: ref, Name: name, ID: b.ID, Turn: current, ResponseID: id, Input: b.inputSummary(name)})
 			}
 		case "user":
 			hasToolResult := false
@@ -441,6 +498,7 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 				hasToolResult = true
 				o := analysis.ToolOutcome{Ref: ref, Kind: "tool_result", Failed: b.IsError != nil && *b.IsError, CallID: b.ToolUseID}
 				if o.Failed {
+					o.Error, o.ExitCode, o.OutputEmpty = b.failureOutput()
 					o.Detail = "tool_result " + b.ToolUseID + " recorded is_error"
 					if b.denied() {
 						o.Denied = true

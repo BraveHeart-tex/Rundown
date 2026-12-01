@@ -1,0 +1,5 @@
+{"type":"user","sessionId":"session-1","uuid":"u1","message":{"content":"Update the example."},"timestamp":"2026-11-03T09:00:00Z"}
+{"type":"assistant","sessionId":"session-1","message":{"id":"msg_1","content":[{"type":"tool_use","id":"call_1","name":"Edit","input":{"file_path":"/work/example/main.go","new_string":"sanitized"}}]},"timestamp":"2026-11-03T09:00:01Z"}
+{"type":"user","sessionId":"session-1","message":{"content":[{"type":"tool_result","tool_use_id":"call_1","is_error":true,"content":[{"type":"text","text":" "},{"type":"text","text":"File missing: /work/example/main.go"}]}]},"timestamp":"2026-11-03T09:00:02Z"}
+{"type":"assistant","sessionId":"session-1","message":{"id":"msg_2","content":[{"type":"tool_use","id":"call_2","name":"WebFetch","input":{"url":"https://example.com"}}]},"timestamp":"2026-11-03T09:00:03Z"}
+{"type":"user","sessionId":"session-1","message":{"content":[{"type":"tool_result","tool_use_id":"call_2","is_error":true,"content":"Exit code unavailable"}]},"timestamp":"2026-11-03T09:00:04Z"}

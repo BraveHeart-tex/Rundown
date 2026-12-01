@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -221,7 +222,7 @@ func failureEvidence(fl failure) []EvidenceItem {
 		failedAs = "was denied"
 	}
 	if fl.attempt == nil {
-		return []EvidenceItem{evidence(fl.outcome.Ref, fmt.Sprintf("%s call %s %s; no subsequent attempt in its turn",
+		return []EvidenceItem{fl.evidence(fmt.Sprintf("%s call %s %s; no subsequent attempt in its turn",
 			fl.call.Name, fl.call.ID, failedAs))}
 	}
 	after := "time unavailable"
@@ -229,11 +230,32 @@ func failureEvidence(fl failure) []EvidenceItem {
 		after = fl.attempt.Timestamp.Sub(fl.outcome.Timestamp).String()
 	}
 	return []EvidenceItem{
-		evidence(fl.outcome.Ref, fmt.Sprintf("%s call %s %s; subsequent attempt %s at line %d after %s",
+		fl.evidence(fmt.Sprintf("%s call %s %s; subsequent attempt %s at line %d after %s",
 			fl.call.Name, fl.call.ID, failedAs, fl.attempt.ID, fl.attempt.Line, after)),
 		evidence(fl.attempt.Ref, fmt.Sprintf("subsequent attempt %s to %s, %s after the failure at line %d",
 			fl.attempt.ID, fl.attempt.Name, after, fl.outcome.Line)),
 	}
+}
+
+// maxFailureText caps the error and input fields of a failure evidence item.
+const maxFailureText = 160
+
+func (fl failure) evidence(detail string) EvidenceItem {
+	item := evidence(fl.outcome.Ref, detail)
+	home, _ := os.UserHomeDir()
+	home = strings.TrimRight(home, string(os.PathSeparator))
+	item.Error = failureText(fl.outcome.Error, home)
+	item.ExitCode = fl.outcome.ExitCode
+	item.OutputEmpty = fl.outcome.OutputEmpty
+	item.Input = failureText(fl.call.Input, home)
+	return item
+}
+
+func failureText(text, home string) string {
+	if home != "" {
+		text = strings.ReplaceAll(text, home, "~")
+	}
+	return capRunes(text, maxFailureText)
 }
 
 // retryOverhead sums the total tokens of the distinct responses that issued

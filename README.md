@@ -304,6 +304,20 @@ against each other. For Codex, `uncached_input_tokens` and
 `system:turn_duration`), and a
 short `detail` of at most 300 characters; a longer one is cut to end in `…`.
 
+Claude Code failure records in `failed-attempts` and `next-step` can include
+these optional fields:
+
+- `error` is the first non-empty line of the result text after any leading
+  `Exit code N` line.
+- `exit_code` is the number from a leading `Exit code N` line.
+- `output_empty` is true when the exit-code line is followed only by whitespace
+  or the end of the result.
+- `input` is the first line of a Bash command, the path passed to a file tool,
+  or the tool name if neither is available.
+
+In `error` and `input`, the current home directory appears as `~`. Each field
+is limited to 160 runes, including the final `…` when truncated.
+
 Evidence returns at most 20 items by default. `--limit <n>` returns at most `n`;
 `--limit 0` returns every item. A negative or non-numeric limit exits `2`.
 `total` counts every supporting item and `truncated` is true when `evidence[]`

@@ -53,6 +53,11 @@ type EvidenceItem struct {
 	Record    string `json:"record"`
 	Detail    string `json:"detail"`
 
+	Error       string `json:"error,omitempty"`
+	ExitCode    *int   `json:"exit_code,omitempty"`
+	OutputEmpty bool   `json:"output_empty,omitempty"`
+	Input       string `json:"input,omitempty"`
+
 	// weight orders items of a ranked finding for limiting; higher is kept.
 	weight int64
 }
@@ -198,15 +203,15 @@ func unavailable(name, unit, reason string) Measurement {
 func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
 func evidence(ref Ref, detail string) EvidenceItem {
-	return EvidenceItem{Log: ref.Log, Line: ref.Line, Timestamp: formatTime(ref.Timestamp), Record: ref.Record, Detail: capDetail(detail)}
+	return EvidenceItem{Log: ref.Log, Line: ref.Line, Timestamp: formatTime(ref.Timestamp), Record: ref.Record, Detail: capRunes(detail, maxDetail)}
 }
 
-// capDetail cuts detail to maxDetail runes, ending a cut detail in "…".
-func capDetail(detail string) string {
-	if utf8.RuneCountInString(detail) <= maxDetail {
-		return detail
+// capRunes cuts text to limit runes and ends a cut value in "…".
+func capRunes(text string, limit int) string {
+	if utf8.RuneCountInString(text) <= limit {
+		return text
 	}
-	return string([]rune(detail)[:maxDetail-1]) + "…"
+	return string([]rune(text)[:limit-1]) + "…"
 }
 
 func coverage(s *Session) Coverage {

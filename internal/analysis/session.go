@@ -91,6 +91,8 @@ type ToolCall struct {
 	// ResponseID is the UsageRecord.ResponseID of the response that issued
 	// the call, when the source links them.
 	ResponseID string
+	// Input summarizes the recorded tool input when the source provides it.
+	Input string
 }
 
 // ToolOutcome is a recorded completion status for tool work.
@@ -108,6 +110,10 @@ type ToolOutcome struct {
 	FromOutput bool
 	// Denied marks a failure the source records as a permission denial.
 	Denied bool
+	// Error, ExitCode, and OutputEmpty describe recorded failure output.
+	Error       string
+	ExitCode    *int
+	OutputEmpty bool
 }
 
 // CostRecord is a dollar estimate the source recorded for usage at one point
