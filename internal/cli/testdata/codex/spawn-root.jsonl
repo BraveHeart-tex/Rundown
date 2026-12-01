@@ -1,0 +1,10 @@
+{"timestamp":"2026-11-01T10:00:00Z","type":"session_meta","ordinal":0,"payload":{"id":"01a20000-0000-7000-8000-000000000001","cwd":"/work/example"}}
+{"timestamp":"2026-11-01T10:00:01Z","type":"event_msg","ordinal":1,"payload":{"type":"task_started","turn_id":"turn-root"}}
+{"timestamp":"2026-11-01T10:00:02Z","type":"response_item","ordinal":2,"payload":{"type":"function_call","name":"spawn_agent","call_id":"call_early"}}
+{"timestamp":"2026-11-01T10:00:03Z","type":"event_msg","ordinal":3,"payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":90,"output_tokens":10,"total_tokens":100}}}}
+{"timestamp":"2026-11-01T10:00:04Z","type":"event_msg","ordinal":4,"payload":{"type":"task_complete","turn_id":"turn-root","duration_ms":3000}}
+{"timestamp":"2026-11-01T10:00:05Z","type":"event_msg","ordinal":5,"payload":{"type":"task_started","turn_id":"turn-request"}}
+{"timestamp":"2026-11-01T10:00:06Z","type":"response_item","ordinal":6,"payload":{"type":"function_call_output","call_id":"call_early","output":"{\"task_name\": \"/root/early\"}"}}
+{"timestamp":"2026-11-01T10:00:07Z","type":"response_item","ordinal":7,"payload":{"type":"function_call","name":"spawn_agent","call_id":"call_late"}}
+{"timestamp":"2026-11-01T10:00:08Z","type":"response_item","ordinal":8,"payload":{"type":"function_call_output","call_id":"call_late","output":"{\"task_name\": \"/root/late\"}"}}
+{"timestamp":"2026-11-01T10:00:09Z","type":"event_msg","ordinal":9,"payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":890,"output_tokens":10,"total_tokens":900}}}}

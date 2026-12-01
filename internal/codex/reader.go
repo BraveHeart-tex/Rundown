@@ -27,13 +27,14 @@ type payload struct {
 	Type string `json:"type"`
 
 	// session_meta
-	ID           string          `json:"id"`
-	CWD          string          `json:"cwd"`
-	CLIVersion   string          `json:"cli_version"`
-	Source       json.RawMessage `json:"source"`
-	SessionID    string          `json:"session_id"`
-	ForkedFromID string          `json:"forked_from_id"`
-	ThreadSource string          `json:"thread_source"`
+	ID             string          `json:"id"`
+	CWD            string          `json:"cwd"`
+	CLIVersion     string          `json:"cli_version"`
+	Source         json.RawMessage `json:"source"`
+	SessionID      string          `json:"session_id"`
+	ParentThreadID string          `json:"parent_thread_id"`
+	ForkedFromID   string          `json:"forked_from_id"`
+	ThreadSource   string          `json:"thread_source"`
 	// HistoryStart is the ordinal of the first record of the thread's own
 	// work; the records before it replay inherited history.
 	HistoryStart *int64 `json:"subagent_history_start_ordinal"`
@@ -146,10 +147,12 @@ func Read(path string) (*analysis.Session, error) {
 // neither read nor skipped, and only the first session_meta among them
 // supplies identity.
 func ReadBefore(path string, before int) (*analysis.Session, error) {
-	return read(path, before, false)
+	return read(path, before, nil)
 }
 
-func read(path string, before int, tokensOnly bool) (*analysis.Session, error) {
+// A spawn index requests usage and spawn attribution for attachment.
+// Other tool activity stays on the selected log's normal read path.
+func read(path string, before int, spawns spawnIndex) (*analysis.Session, error) {
 	start, unmatched, err := forkPoint(path)
 	if err != nil {
 		return nil, err
@@ -260,9 +263,6 @@ func read(path string, before int, tokensOnly bool) (*analysis.Session, error) {
 				recordCumulative(s, ref, *p.ThreadTokenUsage)
 			}
 		case "event_msg":
-			if tokensOnly && p.Type != "token_count" {
-				continue
-			}
 			switch p.Type {
 			case "task_started":
 				current = turn(p.TurnID)
@@ -283,7 +283,7 @@ func read(path string, before int, tokensOnly bool) (*analysis.Session, error) {
 					recordCumulative(s, ref, *p.Info.TotalTokenUsage)
 				}
 			case "item_completed":
-				if p.Item != nil && p.Item.Status != "" {
+				if spawns == nil && p.Item != nil && p.Item.Status != "" {
 					o := analysis.ToolOutcome{Ref: ref, Kind: p.Item.Type, Failed: p.Item.Status == "failed"}
 					// Items carry no call_id. A failed item links to the
 					// call awaiting its output, when exactly one is.
@@ -296,7 +296,8 @@ func read(path string, before int, tokensOnly bool) (*analysis.Session, error) {
 				}
 			}
 		case "response_item":
-			if tokensOnly {
+			if spawns != nil {
+				spawns.record(p, ref, current)
 				continue
 			}
 			if toolCallTypes[p.Type] {

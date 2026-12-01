@@ -17,6 +17,15 @@ func ReadThreads(s *analysis.Session, logs []string) {
 		return
 	}
 	mainUsageRecorded := s.Cumulative != nil || len(s.Responses) > 0
+	parents := map[string]spawnIndex{}
+	type rollout struct {
+		path    string
+		meta    payload
+		session *analysis.Session
+		err     error
+	}
+	var threads []rollout
+	seen := map[string]bool{s.ID: true}
 	for _, path := range logs {
 		if LogID(path) == s.ID {
 			continue
@@ -31,18 +40,91 @@ func ReadThreads(s *analysis.Session, logs []string) {
 		if meta.SessionID != s.ID || !isThread(meta.Source) {
 			continue
 		}
-		s.Logs = append(s.Logs, path)
-		if s.Cutoff != nil {
-			s.UsageUnavailableReason = "Codex thread usage cannot be placed before the request turn"
+		if seen[meta.ID] {
+			s.Logs = append(s.Logs, path)
+			delete(parents, meta.ID)
+			if s.UsageUnavailableReason == "" {
+				s.UsageUnavailableReason = fmt.Sprintf("multiple rollouts record thread %s", meta.ID)
+			}
 			continue
 		}
-		if err := readRun(s, path, meta); err != nil && s.UsageUnavailableReason == "" {
-			s.UsageUnavailableReason = fmt.Sprintf("Codex thread %s cannot be included: %v", path, err)
+		seen[meta.ID] = true
+		spawns := spawnIndex{}
+		thread, err := read(path, 0, spawns)
+		if err == nil && thread.ID != "" && thread.ID == meta.ID && thread.Thread && thread.OwnWorkUnavailableReason == "" {
+			parents[meta.ID] = spawns
+		}
+		threads = append(threads, rollout{path, meta, thread, err})
+	}
+	if len(threads) == 0 {
+		return
+	}
+	// Read the full root log for attribution. An output written after the
+	// cutoff can still identify a call on an earlier turn.
+	rootSpawns := spawnIndex{}
+	if root, err := read(s.Logs[0], 0, rootSpawns); err == nil && root.ID == s.ID && !root.Thread && root.OwnWorkUnavailableReason == "" {
+		parents[s.ID] = rootSpawns
+	}
+	links := make(map[string]spawnLink, len(threads))
+	for _, thread := range threads {
+		parent := thread.meta.ParentThreadID
+		call, reason := parents[parent].match(thread.meta)
+		links[thread.meta.ID] = spawnLink{parent, call, reason}
+	}
+	for _, thread := range threads {
+		link := links[thread.meta.ID]
+		if s.Cutoff != nil {
+			rootCall, reason := rootSpawn(links, s.ID, thread.meta.ID)
+			if rootCall == nil {
+				s.Logs = append(s.Logs, thread.path)
+				if s.UsageUnavailableReason == "" {
+					s.UsageUnavailableReason = fmt.Sprintf("Codex thread %s cannot be placed before the request turn: %s", thread.meta.ID, reason)
+				}
+				continue
+			}
+			if rootCall.Line >= s.Cutoff.Line {
+				continue
+			}
+		}
+		s.Logs = append(s.Logs, thread.path)
+		err := thread.err
+		if err == nil {
+			err = addRun(s, thread.session, thread.path, thread.meta, link.call, link.reason)
+		}
+		if err != nil && s.UsageUnavailableReason == "" {
+			s.UsageUnavailableReason = fmt.Sprintf("Codex thread %s cannot be included: %v", thread.path, err)
 		}
 	}
 	if len(s.SubagentRuns) > 0 && !mainUsageRecorded && s.UsageUnavailableReason == "" {
 		s.UsageUnavailableReason = "no token usage recorded for the main thread"
 	}
+}
+
+type spawnLink struct {
+	parentID string
+	call     *analysis.ToolCall
+	reason   string
+}
+
+// rootSpawn follows the recorded call in each immediate parent until it
+// reaches a call on the selected root log, the only log with the cutoff.
+func rootSpawn(links map[string]spawnLink, rootID, threadID string) (*analysis.ToolCall, string) {
+	seen := map[string]bool{}
+	for !seen[threadID] {
+		seen[threadID] = true
+		link, ok := links[threadID]
+		if !ok {
+			return nil, fmt.Sprintf("no spawn link recorded for ancestor thread %s", threadID)
+		}
+		if link.call == nil {
+			return nil, fmt.Sprintf("spawn link for thread %s is unknown: %s", threadID, link.reason)
+		}
+		if link.parentID == rootID {
+			return link.call, ""
+		}
+		threadID = link.parentID
+	}
+	return nil, fmt.Sprintf("cycle in spawn links through thread %s", threadID)
 }
 
 func firstMeta(path string) (payload, error) {
@@ -68,16 +150,7 @@ func firstMeta(path string) (payload, error) {
 	return payload{}, errors.New("no readable session_meta record")
 }
 
-func readRun(s *analysis.Session, path string, meta payload) error {
-	for _, run := range s.SubagentRuns {
-		if run.ID == meta.ID {
-			return fmt.Errorf("multiple rollouts record thread %s", meta.ID)
-		}
-	}
-	thread, err := read(path, 0, true)
-	if err != nil {
-		return err
-	}
+func addRun(s, thread *analysis.Session, path string, meta payload, call *analysis.ToolCall, reason string) error {
 	switch {
 	case thread.ID == "" || thread.ID != meta.ID || !thread.Thread:
 		return fmt.Errorf("thread identity could not be verified")
@@ -88,7 +161,13 @@ func readRun(s *analysis.Session, path string, meta payload) error {
 	case thread.Cumulative == nil && len(thread.Responses) == 0:
 		return fmt.Errorf("no token usage recorded")
 	}
-	run := &analysis.SubagentRun{ID: thread.ID, Log: path, Source: meta.ThreadSource, Cumulative: thread.Cumulative}
+	run := &analysis.SubagentRun{
+		ID: thread.ID, Log: path, Source: meta.ThreadSource, Cumulative: thread.Cumulative,
+		SpawnTool: "spawn_agent", UnlinkedReason: reason,
+	}
+	if call != nil {
+		run.CallID, run.Turn = call.ID, call.Turn
+	}
 	s.SubagentRuns = append(s.SubagentRuns, run)
 	for _, response := range thread.Responses {
 		response.Run = run

@@ -71,10 +71,11 @@ type SubagentRun struct {
 	Source string
 	// Cumulative covers only this run's own work.
 	Cumulative *UsageRecord
-	// CallID is the id of the Agent call that spawned the run, and Turn the
-	// turn holding that call. Both are empty for an unlinked run.
+	// CallID names the spawning call and Turn holds its turn, when recorded.
 	CallID string
 	Turn   *Turn
+	// SpawnTool overrides the default Agent tool name for evidence.
+	SpawnTool string
 	// UnlinkedReason explains why the run has no spawning call.
 	UnlinkedReason string
 }

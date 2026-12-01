@@ -263,15 +263,22 @@ against each other. For Codex, `uncached_input_tokens` and
   `responses` and `per_response_total_tokens` describe the distinct
   per-response records available across those logs.
   The combined token totals are derived. `session.logs` lists the thread
-  logs after the main log, and token evidence names each run's `thread_source`.
+  logs after the main log. Token evidence names each run's `thread_source`,
+  spawning call and turn in its immediate parent. When a call or turn is
+  unknown, the evidence says which link is missing and whole-session
+  totals still include the run.
   Coverage, turns, tools and failures describe the selected log. An overview
   of a thread by id or path covers only that thread.
 - The token totals and main-thread split are unavailable when an attached
   thread cannot be read or its fork point is unknown. Unreadable rollout
   metadata also makes totals unavailable when thread membership cannot be
-  established. Totals and the split are also unavailable
-  for `current` when threads exist, since their usage cannot be placed before
-  the request turn.
+  established. For `current`, a run contributes its full usage when its
+  root-session spawn call precedes the cutoff. Logs for runs placed after
+  the cutoff are excluded from `session.logs`. A nested run follows the
+  verified spawn links back to that root call. A spawn output can establish
+  the link after the cutoff. The token totals and split are unavailable with
+  a reason if any run cannot be placed, including a review thread with no
+  recorded spawn link.
 - A failed call is a tool item with `item.status: "failed"`, or a
   `function_call_output` or `custom_tool_call_output` whose header reports
   `Process exited with code N` with N not 0. An output links to its call by

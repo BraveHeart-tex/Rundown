@@ -1,0 +1,7 @@
+{"timestamp":"2026-11-01T10:00:00Z","type":"session_meta","ordinal":0,"payload":{"id":"01a20000-0000-7000-8000-000000000030","session_id":"01a20000-0000-7000-8000-000000000001","parent_thread_id":"01a20000-0000-7000-8000-000000000001","source":{"subagent":{"thread_spawn":{"parent_thread_id":"01a20000-0000-7000-8000-000000000001","agent_path":"/root/early"}}},"thread_source":"subagent","subagent_history_start_ordinal":3,"forked_from_id":"01a20000-0000-7000-8000-000000000001"}}
+{"timestamp":"2026-11-01T10:00:01Z","type":"response_item","ordinal":1,"payload":{"type":"function_call","name":"spawn_agent","call_id":"call_replay"}}
+{"timestamp":"2026-11-01T10:00:02Z","type":"response_item","ordinal":2,"payload":{"type":"function_call_output","call_id":"call_replay","output":"{\"task_name\": \"/root/early/nested\"}"}}
+{"timestamp":"2026-11-01T10:00:03Z","type":"event_msg","ordinal":3,"payload":{"type":"task_started","turn_id":"turn-early"}}
+{"timestamp":"2026-11-01T10:00:04Z","type":"response_item","ordinal":4,"payload":{"type":"function_call","name":"spawn_agent","call_id":"call_nested_early"}}
+{"timestamp":"2026-11-01T10:00:05Z","type":"response_item","ordinal":5,"payload":{"type":"function_call_output","call_id":"call_nested_early","output":"{\"task_name\": \"/root/early/nested\"}"}}
+{"timestamp":"2026-11-01T10:00:06Z","type":"event_msg","ordinal":6,"payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":190,"output_tokens":10,"total_tokens":200}}}}

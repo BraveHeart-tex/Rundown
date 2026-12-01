@@ -118,18 +118,33 @@ func TestCodexOverviewMakesTotalsUnavailableForAnIncompleteThread(t *testing.T) 
 	}
 }
 
-func TestCodexOverviewCurrentMakesTotalsUnavailableWithThreads(t *testing.T) {
-	env, _ := installCodexLive(t, codexLiveLog)
-	installCodexThread(t, env, codexChildID, "subagent")
-	o := overviewJSON(t, env, "current")
-	f := findFinding(t, o, "token-usage")
-	for _, name := range []string{"total_tokens", "subagent_runs", "subagent_total_tokens", "main_thread_total_tokens"} {
-		assertUnavailable(t, f, name)
-		if m := findMeasurement(t, f, name); !strings.Contains(m.Reason, "before the request turn") {
-			t.Errorf("%s reason = %q, want it to mention the request turn", name, m.Reason)
-		}
+func TestCodexCurrentMakesTotalsUnavailableForUnplacedSpawns(t *testing.T) {
+	for _, tc := range []struct {
+		name, fixture, id, reason string
+	}{
+		{"review", "nested-review", codexReviewID, "no recorded agent_path"},
+		{"ambiguous", "spawn-early", codexChildID, "ambiguous spawn_agent match"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, root := installCodexLive(t, codexSpawnLog)
+			installCodexThread(t, env, tc.id, tc.fixture)
+			if tc.name == "review" {
+				// The review's immediate parent has a verified pre-cutoff spawn.
+				installCodexThread(t, env, codexChildID, "spawn-early")
+			} else {
+				rewriteCodexSpawnRoot(t, root, `"type":"function_call_output","call_id":"call_late"`, codexAmbiguousSpawnOutput)
+			}
+			o := overviewJSON(t, env, "current")
+			f := findFinding(t, o, "token-usage")
+			for _, name := range []string{"total_tokens", "subagent_runs", "subagent_total_tokens", "main_thread_total_tokens"} {
+				assertUnavailable(t, f, name)
+				if m := findMeasurement(t, f, name); !strings.Contains(m.Reason, "before the request turn") || !strings.Contains(m.Reason, tc.reason) {
+					t.Errorf("%s reason = %q, want request turn and %q", name, m.Reason, tc.reason)
+				}
+			}
+			assertMeasurement(t, findFinding(t, o, "tool-activity"), "tool_calls", 1, "derived")
+		})
 	}
-	assertMeasurement(t, findFinding(t, o, "tool-activity"), "tool_calls", 3, "derived")
 }
 
 func TestCodexOverviewOfThreadByIDIncludesOnlyItsOwnUsage(t *testing.T) {
@@ -143,4 +158,121 @@ func TestCodexOverviewOfThreadByIDIncludesOnlyItsOwnUsage(t *testing.T) {
 	f := findFinding(t, o, "token-usage")
 	assertMeasurement(t, f, "total_tokens", 1000, "recorded")
 	assertMeasurement(t, f, "subagent_runs", 0, "derived")
+}
+
+const (
+	codexNestedEarlyID = "01a20000-0000-7000-8000-000000000031"
+	codexLateID        = "01a20000-0000-7000-8000-000000000033"
+	codexNestedLateID  = "01a20000-0000-7000-8000-000000000034"
+	codexSpawnLog      = "testdata/codex/spawn-root.jsonl"
+)
+
+func assertCodexRunEvidence(t *testing.T, env map[string]string, log string, parts ...string) {
+	t.Helper()
+	r := run(t, env, "evidence", "--json", "--limit", "0", codexLiveID, "token-usage")
+	if r.code != 0 || r.stderr != "" {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	var out evidenceResult
+	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range out.Evidence {
+		if item.Log != log {
+			continue
+		}
+		for _, part := range parts {
+			if !strings.Contains(item.Detail, part) {
+				t.Errorf("%s detail = %q, want %q", log, item.Detail, part)
+			}
+		}
+		return
+	}
+	t.Errorf("no token evidence for %s", log)
+}
+
+func TestCodexEvidenceLinksDirectAndNestedSpawns(t *testing.T) {
+	env, _ := installCodexLive(t, codexSpawnLog)
+	early := installCodexThread(t, env, codexChildID, "spawn-early")
+	nested := installCodexThread(t, env, codexNestedEarlyID, "spawn-nested-early")
+
+	assertCodexRunEvidence(t, env, early, "(subagent)", "spawn_agent call call_early in turn turn-root")
+	assertCodexRunEvidence(t, env, nested, "(subagent)", "spawn_agent call call_nested_early in turn turn-early")
+}
+
+func rewriteCodexSpawnRoot(t *testing.T, path, record, replacement string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitAfter(string(data), "\n")
+	for i, line := range lines {
+		if strings.Contains(line, record) {
+			lines[i] = replacement
+			if err := os.WriteFile(path, []byte(strings.Join(lines, "")), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+	}
+	t.Fatalf("no record containing %q", record)
+}
+
+func TestCodexEvidenceKeepsUsageWhenSpawnAttributionIsUnresolved(t *testing.T) {
+	for _, tc := range []struct {
+		name, record, replacement string
+		want                      []string
+	}{
+		{"missing output", `"type":"function_call_output","call_id":"call_early"`, "",
+			[]string{"spawning call unknown", "matching output"}},
+		{"ambiguous output match", `"type":"function_call_output","call_id":"call_late"`, codexAmbiguousSpawnOutput,
+			[]string{"spawning call unknown", "ambiguous"}},
+		{"missing turn", `"type":"task_started","turn_id":"turn-root"`, "",
+			[]string{"spawn_agent call call_early", "spawning turn unknown"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, root := installCodexLive(t, codexSpawnLog)
+			early := installCodexThread(t, env, codexChildID, "spawn-early")
+			rewriteCodexSpawnRoot(t, root, tc.record, tc.replacement)
+			f := findFinding(t, overviewJSON(t, env, codexLiveID), "token-usage")
+			assertMeasurement(t, f, "subagent_runs", 1, "derived")
+			assertMeasurement(t, f, "total_tokens", 1100, "derived")
+			assertCodexRunEvidence(t, env, early, tc.want...)
+		})
+	}
+}
+
+const codexAmbiguousSpawnOutput = `{"timestamp":"2026-11-01T10:00:08Z","type":"response_item","ordinal":8,"payload":{"type":"function_call_output","call_id":"call_late","output":"{\"task_name\":\"/root/early\"}"}}
+`
+
+func TestCodexCurrentUsesTheDirectSpawnCallLine(t *testing.T) {
+	env, root := installCodexLive(t, codexSpawnLog)
+	early := installCodexThread(t, env, codexChildID, "spawn-early")
+	installCodexThread(t, env, codexLateID, "spawn-late")
+	o := overviewJSON(t, env, "current")
+	f := findFinding(t, o, "token-usage")
+	assertMeasurement(t, f, "subagent_runs", 1, "derived")
+	assertMeasurement(t, f, "total_tokens", 300, "derived")
+	if want := []string{root, early}; !slices.Equal(o.Session.Logs, want) {
+		t.Errorf("session.logs = %v, want %v", o.Session.Logs, want)
+	}
+	assertMeasurement(t, findFinding(t, o, "tool-activity"), "tool_calls", 1, "derived")
+}
+
+func TestCodexCurrentPlacesNestedRunsByTheirRootSpawn(t *testing.T) {
+	env, root := installCodexLive(t, codexSpawnLog)
+	early := installCodexThread(t, env, codexChildID, "spawn-early")
+	nested := installCodexThread(t, env, codexNestedEarlyID, "spawn-nested-early")
+	installCodexThread(t, env, codexLateID, "spawn-late")
+	installCodexThread(t, env, codexNestedLateID, "spawn-nested-late")
+
+	o := overviewJSON(t, env, "current")
+	f := findFinding(t, o, "token-usage")
+	assertMeasurement(t, f, "subagent_runs", 2, "derived")
+	assertMeasurement(t, f, "subagent_total_tokens", 600, "derived")
+	assertMeasurement(t, f, "total_tokens", 700, "derived")
+	if want := []string{root, early, nested}; !slices.Equal(o.Session.Logs, want) {
+		t.Errorf("session.logs = %v, want %v", o.Session.Logs, want)
+	}
 }

@@ -483,17 +483,28 @@ func tokenUsage(s *Session) Finding {
 	return f
 }
 
-// runLabel identifies a Codex thread source or a Claude Code spawning call.
+// runLabel identifies a run, its recorded source, and its spawn attribution.
 func runLabel(r *SubagentRun) string {
-	switch {
-	case r.Source != "":
-		return fmt.Sprintf("subagent run %s (%s)", r.ID, r.Source)
-	case r.CallID == "":
-		return fmt.Sprintf("subagent run %s, spawning call unknown (%s)", r.ID, r.UnlinkedReason)
-	case r.Turn == nil:
-		return fmt.Sprintf("subagent run %s, spawned by Agent call %s before any turn", r.ID, r.CallID)
+	label := "subagent run " + r.ID
+	if r.Source != "" {
+		label += " (" + r.Source + ")"
 	}
-	return fmt.Sprintf("subagent run %s, spawned by Agent call %s in turn %s", r.ID, r.CallID, r.Turn.ID)
+	if r.CallID == "" {
+		return fmt.Sprintf("%s, spawning call unknown (%s)", label, r.UnlinkedReason)
+	}
+	tool := r.SpawnTool
+	if tool == "" {
+		tool = "Agent"
+	}
+	spawn := fmt.Sprintf("%s, spawned by %s call %s", label, tool, r.CallID)
+	switch {
+	case r.Turn != nil:
+		return spawn + " in turn " + r.Turn.ID
+	case r.SpawnTool == "":
+		return spawn + " before any turn"
+	default:
+		return spawn + ", spawning turn unknown"
+	}
 }
 
 // subagentSplit splits total tokens between the selected log and its runs.
