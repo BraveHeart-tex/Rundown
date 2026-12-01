@@ -1,0 +1,5 @@
+{"timestamp":"2026-11-03T10:00:00Z","type":"session_meta","ordinal":0,"payload":{"id":"01a20000-0000-7000-8000-000000000030","session_id":"01a20000-0000-7000-8000-000000000001","parent_thread_id":"01a20000-0000-7000-8000-000000000001","source":{"subagent":{"thread_spawn":{}}},"thread_source":"subagent"}}
+{"timestamp":"2026-11-03T10:00:01Z","type":"event_msg","ordinal":1,"payload":{"type":"task_started","turn_id":"turn-child"}}
+{"timestamp":"2026-11-03T10:00:02Z","type":"response_item","ordinal":2,"payload":{"type":"function_call","name":"exec_command","call_id":"call_child"}}
+{"timestamp":"2026-11-03T10:00:03Z","type":"response_item","ordinal":3,"payload":{"type":"function_call_output","call_id":"call_child","output":"Process exited with code 1"}}
+{"timestamp":"2026-11-03T10:00:04Z","type":"event_msg","ordinal":4,"payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":950,"cached_input_tokens":50,"output_tokens":50,"reasoning_output_tokens":10,"total_tokens":1000}}}}

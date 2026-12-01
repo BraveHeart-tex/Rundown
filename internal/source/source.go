@@ -162,7 +162,7 @@ func Load(ref string, getenv func(string) string) (*analysis.Session, string, er
 		if err != nil {
 			return nil, "", err
 		}
-		s, err := p.read(ref)
+		s, err := readSession(p, ref, getenv)
 		return s, ref, err
 	}
 	switch {
@@ -210,7 +210,7 @@ func Load(ref string, getenv func(string) string) (*analysis.Session, string, er
 		return nil, "", ambiguous(ref, matches)
 	}
 	m := matches[0]
-	s, err := m.provider.read(m.log)
+	s, err := readSession(m.provider, m.log, getenv)
 	if err != nil {
 		return nil, "", err
 	}
@@ -219,6 +219,24 @@ func Load(ref string, getenv func(string) string) (*analysis.Session, string, er
 		return s, m.provider.logID(m.log), nil
 	}
 	return s, ref, nil
+}
+
+// readSession reads the selected log and attaches Codex thread usage only for
+// a resolved report. Listings and ambiguous matches read each log on its own.
+func readSession(p provider, path string, getenv func(string) string) (*analysis.Session, error) {
+	s, err := p.read(path)
+	if err != nil || p.agent != "codex" || s.Thread || s.ID == "" {
+		return s, err
+	}
+	if root := p.root(getenv); root != "" {
+		logs, err := p.list(root)
+		if err != nil {
+			s.UsageUnavailableReason = err.Error()
+		} else {
+			codex.ReadThreads(s, logs)
+		}
+	}
+	return s, nil
 }
 
 type match struct {
@@ -273,7 +291,7 @@ func loadLast(getenv func(string) string) (*analysis.Session, string, error) {
 		}
 		for _, p := range providers {
 			if p.agent == e.Agent {
-				s, err := p.read(e.Log)
+				s, err := readSession(p, e.Log, getenv)
 				if err != nil {
 					return nil, "", err
 				}
@@ -335,6 +353,9 @@ func loadCurrent(getenv func(string) string) (*analysis.Session, string, error) 
 	// Identity can be recorded only on the request turn's records.
 	s.ID, s.CWD, s.AgentVersion = full.ID, full.CWD, full.AgentVersion
 	s.Cutoff = &analysis.Cutoff{TurnID: t.ID, Ref: *t.Started}
+	if agent == "codex" && !full.Thread {
+		codex.ReadThreads(s, logs)
+	}
 	return s, Current, nil
 }
 

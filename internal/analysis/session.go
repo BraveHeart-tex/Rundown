@@ -38,6 +38,14 @@ type TokenUsage struct {
 	Total           int64
 }
 
+func (u *TokenUsage) add(other TokenUsage) {
+	u.Input += other.Input
+	u.CachedInput += other.CachedInput
+	u.Output += other.Output
+	u.ReasoningOutput += other.ReasoningOutput
+	u.Total += other.Total
+}
+
 // UsageRecord is token usage reported at one point in a log.
 type UsageRecord struct {
 	Ref
@@ -52,8 +60,11 @@ type UsageRecord struct {
 // main thread, such as a Claude Code subagent log.
 type SubagentRun struct {
 	// ID is the source's id for the subagent.
-	ID  string
-	Log string
+	ID     string
+	Log    string
+	Source string
+	// Cumulative covers only this run's own work.
+	Cumulative *UsageRecord
 	// CallID is the id of the Agent call that spawned the run, and Turn the
 	// turn holding that call. Both are empty for an unlinked run.
 	CallID string
@@ -123,16 +134,13 @@ type Session struct {
 	Turns []*Turn
 	// Responses holds per-response usage, one entry per distinct response.
 	Responses []UsageRecord
-	// Cumulative is the highest session-wide running total, when recorded.
+	// Cumulative is the highest running total for the selected log.
 	Cumulative *UsageRecord
 	// UsageUnavailableReason explains why the session's token usage cannot
 	// be totaled, such as a subagent log that cannot be read.
 	UsageUnavailableReason string
-	// SubagentRuns holds the subagent runs whose responses are in Responses.
+	// SubagentRuns holds the runs whose usage contributes to this session.
 	SubagentRuns []*SubagentRun
-	// SubagentRunsUnavailableReason explains why the reader does not read
-	// subagent runs into the session.
-	SubagentRunsUnavailableReason string
 	// ReasoningUnavailableReason explains why reasoning output token counts
 	// are missing even though other usage is recorded.
 	ReasoningUnavailableReason string

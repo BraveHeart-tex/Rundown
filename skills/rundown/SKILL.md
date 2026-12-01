@@ -61,6 +61,9 @@ when reporting. `"outcome": "cutoff_unavailable"` (exit `1`) means the logs cann
 where your request turn starts: report its `reason` and do not fall back to another
 session.
 
+For Codex sessions with threads, token totals and the subagent split are unavailable
+for `current` because the logs cannot place thread usage before the cutoff.
+
 ## Result meanings
 
 - Lead with each finding's `summary`, then the measurements the user asked about.

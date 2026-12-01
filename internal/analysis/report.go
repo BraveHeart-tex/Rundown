@@ -352,20 +352,21 @@ func tokenUsage(s *Session) Finding {
 			unavailable("responses", "responses", r),
 			unavailable("per_response_total_tokens", "tokens", r),
 		)
+		f.Measurements = append(f.Measurements, subagentSplit(s, Unavailable, r, 0, 0)...)
 		return f
 	}
 
-	var sum TokenUsage
-	var subagentTotal int64
+	var main, subagents TokenUsage
+	var responseTotal int64
 	for _, r := range s.Responses {
-		sum.Input += r.Usage.Input
-		sum.CachedInput += r.Usage.CachedInput
-		sum.Output += r.Usage.Output
-		sum.ReasoningOutput += r.Usage.ReasoningOutput
-		sum.Total += r.Usage.Total
+		responseTotal += r.Usage.Total
 		detail := fmt.Sprintf("response %s reported %d tokens", r.ResponseID, r.Usage.Total)
-		if r.Run != nil {
-			subagentTotal += r.Usage.Total
+		if r.Run == nil {
+			main.add(r.Usage)
+		} else {
+			if r.Run.Cumulative == nil {
+				subagents.add(r.Usage)
+			}
 			detail = runLabel(r.Run) + ": " + detail
 		}
 		item := evidence(r.Ref, detail)
@@ -380,14 +381,30 @@ func tokenUsage(s *Session) Finding {
 	case s.UsageUnavailableReason != "":
 		basis, unavailableReason = Unavailable, s.UsageUnavailableReason
 	case s.Cumulative != nil:
-		totals, basis = s.Cumulative.Usage, Recorded
-		item := evidence(s.Cumulative.Ref, fmt.Sprintf("latest cumulative total: %d tokens", totals.Total))
+		main, basis = s.Cumulative.Usage, Recorded
+		item := evidence(s.Cumulative.Ref, fmt.Sprintf("latest cumulative total: %d tokens", main.Total))
 		item.weight = math.MaxInt64
 		f.evidence = append(f.evidence, item)
 	case len(s.Responses) > 0:
-		totals, basis = sum, Derived
+		basis = Derived
 	default:
 		basis = Unavailable
+	}
+
+	hasCumulative := s.Cumulative != nil
+	for _, run := range s.SubagentRuns {
+		if c := run.Cumulative; c != nil {
+			hasCumulative = true
+			subagents.add(c.Usage)
+			item := evidence(c.Ref, fmt.Sprintf("%s: latest cumulative total: %d tokens", runLabel(run), c.Usage.Total))
+			item.weight = math.MaxInt64
+			f.evidence = append(f.evidence, item)
+		}
+	}
+	totals = main
+	if basis != Unavailable && len(s.SubagentRuns) > 0 {
+		totals.add(subagents)
+		basis = Derived
 	}
 
 	tokenCount := func(name string, v int64) Measurement {
@@ -416,7 +433,7 @@ func tokenUsage(s *Session) Finding {
 	case len(s.Responses) > 0:
 		f.Measurements = append(f.Measurements,
 			Measurement{Name: "responses", Value: len(s.Responses), Unit: "responses", Basis: Derived},
-			Measurement{Name: "per_response_total_tokens", Value: sum.Total, Unit: "tokens", Basis: Derived},
+			Measurement{Name: "per_response_total_tokens", Value: responseTotal, Unit: "tokens", Basis: Derived},
 		)
 	default:
 		const reason = "no per-response usage records"
@@ -425,7 +442,7 @@ func tokenUsage(s *Session) Finding {
 			unavailable("per_response_total_tokens", "tokens", reason),
 		)
 	}
-	f.Measurements = append(f.Measurements, subagentSplit(s, basis, unavailableReason, totals.Total, subagentTotal)...)
+	f.Measurements = append(f.Measurements, subagentSplit(s, basis, unavailableReason, main.Total, subagents.Total)...)
 
 	switch basis {
 	case Unavailable:
@@ -436,23 +453,28 @@ func tokenUsage(s *Session) Finding {
 	case Recorded:
 		f.Summary = fmt.Sprintf("%d tokens reported (%d input, %d cached input, %d output).",
 			totals.Total, totals.Input, totals.CachedInput, totals.Output)
-		if len(s.Responses) > 0 && sum.Total != totals.Total {
-			f.Summary += fmt.Sprintf(" Per-response records sum to %d tokens, which differs from the cumulative total.", sum.Total)
+		if len(s.Responses) > 0 && responseTotal != totals.Total {
+			f.Summary += fmt.Sprintf(" Per-response records sum to %d tokens, which differs from the cumulative total.", responseTotal)
 		}
 	case Derived:
-		f.Summary = fmt.Sprintf("%d tokens summed from %d per-response records; no cumulative total was recorded.",
-			totals.Total, len(s.Responses))
+		if hasCumulative {
+			f.Summary = fmt.Sprintf("%d tokens across the session.", totals.Total)
+		} else {
+			f.Summary = fmt.Sprintf("%d tokens summed from %d per-response records; no cumulative total was recorded.",
+				totals.Total, len(s.Responses))
+		}
 		if len(s.SubagentRuns) > 0 {
-			f.Summary += fmt.Sprintf(" %d of them came from %d subagent runs.", subagentTotal, len(s.SubagentRuns))
+			f.Summary += fmt.Sprintf(" %d of them came from %d subagent runs.", subagents.Total, len(s.SubagentRuns))
 		}
 	}
 	return f
 }
 
-// runLabel names a subagent run and the Agent call and turn that spawned
-// it, or why that call is unknown.
+// runLabel identifies a Codex thread source or a Claude Code spawning call.
 func runLabel(r *SubagentRun) string {
 	switch {
+	case r.Source != "":
+		return fmt.Sprintf("subagent run %s (%s)", r.ID, r.Source)
 	case r.CallID == "":
 		return fmt.Sprintf("subagent run %s, spawning call unknown (%s)", r.ID, r.UnlinkedReason)
 	case r.Turn == nil:
@@ -461,25 +483,17 @@ func runLabel(r *SubagentRun) string {
 	return fmt.Sprintf("subagent run %s, spawned by Agent call %s in turn %s", r.ID, r.CallID, r.Turn.ID)
 }
 
-// subagentSplit splits the session's total tokens between its subagent runs
-// and the main thread. Subagent tokens are summed per response, so the split
-// needs derived totals.
-func subagentSplit(s *Session, basis Basis, reason string, total, subagentTotal int64) []Measurement {
-	names := []struct{ name, unit string }{
-		{"subagent_runs", "runs"}, {"subagent_total_tokens", "tokens"}, {"main_thread_total_tokens", "tokens"},
-	}
-	switch {
-	case s.SubagentRunsUnavailableReason != "":
-		reason = s.SubagentRunsUnavailableReason
-	case s.UsageUnavailableReason != "":
-	case basis == Derived:
+// subagentSplit splits total tokens between the selected log and its runs.
+func subagentSplit(s *Session, basis Basis, reason string, mainTotal, subagentTotal int64) []Measurement {
+	if basis != Unavailable {
 		return []Measurement{
 			{Name: "subagent_runs", Value: len(s.SubagentRuns), Unit: "runs", Basis: Derived},
 			{Name: "subagent_total_tokens", Value: subagentTotal, Unit: "tokens", Basis: Derived},
-			{Name: "main_thread_total_tokens", Value: total - subagentTotal, Unit: "tokens", Basis: Derived},
+			{Name: "main_thread_total_tokens", Value: mainTotal, Unit: "tokens", Basis: Derived},
 		}
-	case basis == Recorded:
-		reason = "the recorded cumulative total is not split by subagent run"
+	}
+	names := []struct{ name, unit string }{
+		{"subagent_runs", "runs"}, {"subagent_total_tokens", "tokens"}, {"main_thread_total_tokens", "tokens"},
 	}
 	ms := make([]Measurement, len(names))
 	for i, n := range names {

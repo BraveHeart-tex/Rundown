@@ -27,10 +27,13 @@ type payload struct {
 	Type string `json:"type"`
 
 	// session_meta
-	ID         string          `json:"id"`
-	CWD        string          `json:"cwd"`
-	CLIVersion string          `json:"cli_version"`
-	Source     json.RawMessage `json:"source"`
+	ID           string          `json:"id"`
+	CWD          string          `json:"cwd"`
+	CLIVersion   string          `json:"cli_version"`
+	Source       json.RawMessage `json:"source"`
+	SessionID    string          `json:"session_id"`
+	ForkedFromID string          `json:"forked_from_id"`
+	ThreadSource string          `json:"thread_source"`
 	// HistoryStart is the ordinal of the first record of the thread's own
 	// work; the records before it replay inherited history.
 	HistoryStart *int64 `json:"subagent_history_start_ordinal"`
@@ -143,6 +146,10 @@ func Read(path string) (*analysis.Session, error) {
 // neither read nor skipped, and only the first session_meta among them
 // supplies identity.
 func ReadBefore(path string, before int) (*analysis.Session, error) {
+	return read(path, before, false)
+}
+
+func read(path string, before int, tokensOnly bool) (*analysis.Session, error) {
 	start, unmatched, err := forkPoint(path)
 	if err != nil {
 		return nil, err
@@ -160,7 +167,6 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 		ToolResultsLinked:              true,
 		DenialsUnavailableReason:       "Codex logs record no permission denial signal",
 		CallResponsesUnavailableReason: "Codex logs do not link tool calls to the response that issued them",
-		SubagentRunsUnavailableReason:  "Codex logs subagent threads as separate sessions, which are not read into this one",
 	}
 	if unmatched != nil {
 		s.OwnWorkUnavailableReason = fmt.Sprintf(
@@ -190,6 +196,9 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 			seenMeta = true
 			s.ID, s.CWD, s.AgentVersion = p.ID, p.CWD, p.CLIVersion
 			s.Thread = isThread(p.Source)
+			if s.Thread && p.ForkedFromID != "" && p.HistoryStart == nil {
+				s.OwnWorkUnavailableReason = "forked thread has no subagent_history_start_ordinal"
+			}
 		}
 	}
 
@@ -251,6 +260,9 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 				recordCumulative(s, ref, *p.ThreadTokenUsage)
 			}
 		case "event_msg":
+			if tokensOnly && p.Type != "token_count" {
+				continue
+			}
 			switch p.Type {
 			case "task_started":
 				current = turn(p.TurnID)
@@ -284,6 +296,9 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 				}
 			}
 		case "response_item":
+			if tokensOnly {
+				continue
+			}
 			if toolCallTypes[p.Type] {
 				name := p.Name
 				if name == "" {

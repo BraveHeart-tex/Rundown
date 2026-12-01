@@ -14,8 +14,8 @@ Both formats are JSON Lines: one record per line, appended as the session runs. 
 
 | Record | Fields used | Feeds |
 | --- | --- | --- |
-| `session_meta` | `payload.id`, `cwd`, `cli_version`, `source` | Session identity; thread classification |
-| first `session_meta` | `subagent_history_start_ordinal` | Fork point: the record whose top-level `ordinal` equals it |
+| `session_meta` | `payload.id`, `cwd`, `cli_version`, `source`, `session_id`, `thread_source` | Session identity, root membership, run type |
+| first `session_meta` | `subagent_history_start_ordinal`, `forked_from_id` | Fork point: the record whose top-level `ordinal` equals it |
 | `event_msg:task_started` | `turn_id` | Turn start |
 | `event_msg:task_complete` | `turn_id`, `duration_ms` | Turn completion and recorded duration |
 | `event_msg:turn_aborted` | `turn_id` | Interrupted turn |
@@ -34,8 +34,9 @@ Gotchas:
 - Codex records no cost estimate.
 - Resuming a conversation appends to its existing log without a new `session_meta`, so turns before and after the gap share one session.
 - Every record carries a top-level `ordinal`, its 0-based line. A thread whose first `session_meta` records `subagent_history_start_ordinal` embeds inherited history before the record with that `ordinal`; the reader drops those records and keeps identity from the first `session_meta`. When no record's `ordinal` equals the marker, the fork point is unknown and the session carries a reason that makes turn, tool, failure and token findings unavailable. Forks record it, and so can non-fork threads, such as a `guardian_review` thread after a compacted prefix. A repeated `session_meta` is not a reliable fork signal: some forks have only one.
-- The marker can point past the last record while the thread's own turn starts earlier (survey 2026-12-01, CLI 0.169.0-alpha.11.1). The reader then reads every record.
-- A thread is a log Codex started on another session's behalf. Its first `session_meta` has an object `source` with a `subagent` key: `{"subagent":{"other":"guardian"}}` with `thread_source` `guardian_review`, or `{"subagent":{"thread_spawn":{...}}}` with `thread_source` `subagent`; both record `parent_thread_id`. Main sessions record a string `source` (`vscode`, `exec`) and `thread_source` `user`, or neither field. Only the first `session_meta`'s `source` classifies, never a fork's embedded parent `session_meta`; `sessions` and `last` skip threads.
+- If the marker points past the last record, the fork point is unknown and the thread's own work is unavailable. A thread with `forked_from_id` and no marker also has an unknown fork point.
+- The 2026-12-01 survey found that main rollouts' running totals cover their own responses and exclude thread usage. Forks' running totals restart at zero for their own work. Use the highest running total within each log, or sum its distinct response usage when no running total is recorded. Add only the separate logs' own usage.
+- A thread is a log Codex started on another session's behalf. Its first `session_meta` has an object `source` with a `subagent` key: `{"subagent":{"other":"guardian"}}` with `thread_source` `guardian_review`, or `{"subagent":{"thread_spawn":{...}}}` with `thread_source` `subagent`; both record `parent_thread_id` (the immediate parent) and `session_id` (the root session). The root includes both kinds of threads at any depth and uses `thread_source` in token evidence. Main sessions record a string `source` (`vscode`, `exec`) and `thread_source` `user`, or neither field. Only the first `session_meta`'s `source` classifies, never a fork's embedded parent `session_meta`; `sessions` and `last` skip threads.
 - `item_completed` carries an item id, not a `call_id`. A failed item is recorded between its call and that call's output.
 - `output` is a string or a list of `{"type":"input_text","text"}` items. Newer `exec` outputs report `exit_code` in JSON instead of the `Process exited with code` header; the reader does not parse that yet.
 

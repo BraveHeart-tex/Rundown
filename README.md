@@ -169,7 +169,7 @@ When `--limit` left rows out, a final `Showing N of M sessions.` line follows.
 | --- | --- |
 | `elapsed-span` | `elapsed_ms`: first to last recorded event, including gaps between turns. The summary names injected turns that start before the first developer turn or after the last one starts, since they extend the span. |
 | `turn-timing` | `timed_turns`, `total_turn_duration_ms`, `longest_turn_duration_ms`, `longest_turn_id`, from durations recorded on completed turns. |
-| `token-usage` | `input_tokens`, `cached_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`; the split between subagent runs and the main thread: `subagent_runs`, `subagent_total_tokens`, `main_thread_total_tokens` (`derived`; unavailable for Codex, whose subagent threads are separate sessions). |
+| `token-usage` | `input_tokens`, `cached_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`; the split between subagent runs and the main thread: `subagent_runs`, `subagent_total_tokens`, `main_thread_total_tokens` (`derived`). |
 | `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log, summed per distinct response (`derived`). Codex logs and current Claude Code logs record none, so it is unavailable. |
 | `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed). |
 | `failed-attempts` | `failed_calls`, `failed_calls:<tool>` per tool, `repeated_failure_tools` (tools that failed at least twice in one turn), `subsequent_attempts`, `total_failure_to_subsequent_attempt_ms`, `longest_failure_to_subsequent_attempt_ms`, all `derived`; `permission_denials` (`recorded`), `permission_retries` (subsequent attempts after a denial, `derived`), `retry_overhead_tokens` (total tokens of the responses that issued subsequent attempts, `hypothesis`; `derived` 0 when no failure has a subsequent attempt). |
@@ -242,11 +242,28 @@ against each other.
   the one whose `ordinal` equals that value: earlier records add no turns,
   tool calls, failures, tokens, timing or elapsed span, and count toward
   neither `records_read` nor `records_skipped`. The thread keeps its own
-  identity. When no record carries that ordinal, the fork point is unknown:
-  `turn-timing`, `token-usage`, `tool-activity`, `failed-attempts` and
-  `next-step` are unavailable with a reason naming the unmatched marker, and
+  identity. A fork point is unknown when the marker matches no record or a
+  thread records `forked_from_id` without the marker.
+  Then `turn-timing`, `token-usage`, `tool-activity`, `failed-attempts` and
+  `next-step` are unavailable with a reason explaining the fork point, and
   the coverage turn counts are `null` with a `turns_reason`. Identity and
   `elapsed-span` cover every record.
+- A Codex root session includes its subagent and review threads from the
+  configured Codex sessions directory. Threads at any depth join the root
+  named by their first `session_meta.session_id`. Each log contributes its
+  own cumulative usage when available, or its own per-response usage.
+  `responses` and `per_response_total_tokens` describe the distinct
+  per-response records available across those logs.
+  The combined token totals are derived. `session.logs` lists the thread
+  logs after the main log, and token evidence names each run's `thread_source`.
+  Coverage, turns, tools and failures describe the selected log. An overview
+  of a thread by id or path covers only that thread.
+- The token totals and main-thread split are unavailable when an attached
+  thread cannot be read or its fork point is unknown. Unreadable rollout
+  metadata also makes totals unavailable when thread membership cannot be
+  established. Totals and the split are also unavailable
+  for `current` when threads exist, since their usage cannot be placed before
+  the request turn.
 - A failed call is a tool item with `item.status: "failed"`, or a
   `function_call_output` or `custom_tool_call_output` whose header reports
   `Process exited with code N` with N not 0. An output links to its call by
