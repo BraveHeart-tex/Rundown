@@ -421,7 +421,14 @@ func tokenUsage(s *Session) Finding {
 	uncached := tokenCount("uncached_input_tokens", totals.UncachedInput)
 	cacheWrite := tokenCount("cache_write_input_tokens", totals.CacheWriteInput)
 	if basis != Unavailable {
-		if s.Agent != "claude-code" {
+		if s.Agent == "codex" {
+			uncached.Basis = Derived
+			if totals.CacheWriteMissing {
+				const reason = "cache_write_input_tokens is missing from at least one usage record"
+				uncached = unavailable("uncached_input_tokens", "tokens", reason)
+				cacheWrite = unavailable("cache_write_input_tokens", "tokens", reason)
+			}
+		} else if s.Agent != "claude-code" {
 			const reason = "the input token split is not supported for this source"
 			uncached = unavailable("uncached_input_tokens", "tokens", reason)
 			cacheWrite = unavailable("cache_write_input_tokens", "tokens", reason)

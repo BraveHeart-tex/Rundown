@@ -165,13 +165,42 @@ func TestOverviewTotalsTokenUsageFromCumulativeAndPerResponseCounts(t *testing.T
 	f := findFinding(t, o, "token-usage")
 	assertMeasurement(t, f, "input_tokens", 4100, "recorded")
 	assertMeasurement(t, f, "cached_input_tokens", 2000, "recorded")
-	assertUnavailable(t, f, "uncached_input_tokens")
-	assertUnavailable(t, f, "cache_write_input_tokens")
+	assertMeasurement(t, f, "uncached_input_tokens", 1900, "derived")
+	assertMeasurement(t, f, "cache_write_input_tokens", 200, "recorded")
 	assertMeasurement(t, f, "output_tokens", 400, "recorded")
 	assertMeasurement(t, f, "reasoning_output_tokens", 50, "recorded")
 	assertMeasurement(t, f, "total_tokens", 4500, "recorded")
 	assertMeasurement(t, f, "responses", 3, "derived")
 	assertMeasurement(t, f, "per_response_total_tokens", 4500, "derived")
+}
+
+func TestCodexOverviewRequiresCacheWritesForInputSplit(t *testing.T) {
+	for _, tc := range []struct {
+		fixture string
+		basis   string
+	}{
+		{"missing-cumulative-cache-writes", "recorded"},
+		{"missing-response-cache-writes", "derived"},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			o := overviewJSON(t, nil, "testdata/codex/"+tc.fixture+".jsonl")
+			f := findFinding(t, o, "token-usage")
+			assertMeasurement(t, f, "input_tokens", 100, tc.basis)
+			for _, name := range []string{"uncached_input_tokens", "cache_write_input_tokens"} {
+				assertUnavailable(t, f, name)
+				if r := findMeasurement(t, f, name).Reason; !strings.Contains(r, "cache_write_input_tokens") {
+					t.Errorf("%s reason = %q, want it to name the missing field", name, r)
+				}
+			}
+		})
+	}
+
+	t.Run("explicit zero", func(t *testing.T) {
+		o := overviewJSON(t, nil, "testdata/codex/per-response-only.jsonl")
+		f := findFinding(t, o, "token-usage")
+		assertMeasurement(t, f, "cache_write_input_tokens", 0, "derived")
+		assertMeasurement(t, f, "uncached_input_tokens", 2100, "derived")
+	})
 }
 
 func TestOverviewTotalsTokenUsageFromRepeatedCumulativeCountsOnly(t *testing.T) {

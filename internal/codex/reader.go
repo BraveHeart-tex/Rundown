@@ -61,21 +61,28 @@ type tokenInfo struct {
 }
 
 type tokenUsage struct {
-	InputTokens           int64 `json:"input_tokens"`
-	CachedInputTokens     int64 `json:"cached_input_tokens"`
-	OutputTokens          int64 `json:"output_tokens"`
-	ReasoningOutputTokens int64 `json:"reasoning_output_tokens"`
-	TotalTokens           int64 `json:"total_tokens"`
+	InputTokens           int64  `json:"input_tokens"`
+	CachedInputTokens     int64  `json:"cached_input_tokens"`
+	CacheWriteInputTokens *int64 `json:"cache_write_input_tokens"`
+	OutputTokens          int64  `json:"output_tokens"`
+	ReasoningOutputTokens int64  `json:"reasoning_output_tokens"`
+	TotalTokens           int64  `json:"total_tokens"`
 }
 
 func (u tokenUsage) toAnalysis() analysis.TokenUsage {
-	return analysis.TokenUsage{
-		Input:           u.InputTokens,
-		CachedInput:     u.CachedInputTokens,
-		Output:          u.OutputTokens,
-		ReasoningOutput: u.ReasoningOutputTokens,
-		Total:           u.TotalTokens,
+	usage := analysis.TokenUsage{
+		Input:             u.InputTokens,
+		CachedInput:       u.CachedInputTokens,
+		CacheWriteMissing: u.CacheWriteInputTokens == nil,
+		Output:            u.OutputTokens,
+		ReasoningOutput:   u.ReasoningOutputTokens,
+		Total:             u.TotalTokens,
 	}
+	if u.CacheWriteInputTokens != nil {
+		usage.CacheWriteInput = *u.CacheWriteInputTokens
+		usage.UncachedInput = usage.Input - usage.CachedInput - usage.CacheWriteInput
+	}
+	return usage
 }
 
 type item struct {

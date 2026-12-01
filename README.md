@@ -179,8 +179,13 @@ Token totals come from the highest cumulative count in the log, which is
 `recorded`. Codex can repeat cumulative events, so Rundown never sums them.
 Without a cumulative count, totals are `derived` by summing distinct
 per-response records. `per_response_total_tokens` lets you check the two
-against each other. For Codex, `uncached_input_tokens` and
-`cache_write_input_tokens` are unavailable.
+against each other. For Codex, `cache_write_input_tokens` has the same
+basis as `input_tokens`. `uncached_input_tokens` is derived by subtracting
+cached input and cache writes from input. Both fields are unavailable with a
+reason if a usage total or response contributing to the report omits
+`cache_write_input_tokens`. An explicit zero counts. Whether Codex includes
+cache writes in `input_tokens` remains unverified because all surveyed
+cache-write values were zero.
 
 ### Claude Code records
 
