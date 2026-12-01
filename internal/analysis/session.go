@@ -25,8 +25,9 @@ type Turn struct {
 	Started   *Ref
 	Completed *Ref
 	Aborted   *Ref
-	// DurationMS is the duration recorded by the source when the turn completed.
-	DurationMS *int64
+	// DurationMS is the recorded or derived duration of a completed turn.
+	DurationMS    *int64
+	DurationBasis Basis
 }
 
 // TokenUsage is a set of reported token counts.
@@ -192,7 +193,7 @@ type Cutoff struct {
 
 // RequestTurn returns the turn of a live session that requested its
 // current-conversation analysis: the last developer turn, which must have a
-// recorded start, no recorded outcome, and no input queued after its start.
+// recorded start, no established outcome, and no input queued after its start.
 // Otherwise it returns why the cutoff cannot be established.
 func RequestTurn(s *Session) (*Turn, string) {
 	var t *Turn
@@ -205,7 +206,7 @@ func RequestTurn(s *Session) (*Turn, string) {
 		return nil, "the live log records no start for the request turn"
 	}
 	if t.Completed != nil || t.Aborted != nil {
-		return nil, "the live log's last turn already has a recorded outcome, so it is not the request turn"
+		return nil, "the live log's last turn already has an established outcome, so it is not the request turn"
 	}
 	for _, q := range s.Queued {
 		if q.Line > t.Started.Line {

@@ -40,17 +40,17 @@ requester's own live session:
 Unreadable logs are skipped. No eligible session fails with exit `1`.
 
 `current` is the requester's own live conversation, found from the same
-variables as `last`. The report covers every earlier turn, with its recorded
-outcome, and stops at the cutoff: the start record of the request turn, the
-last turn in the live log. `coverage.cutoff` names it. A Claude Code turn
-without `system:turn_duration` counts as without outcome.
+variables as `last`. The report covers every earlier turn and its available
+outcome. `coverage.cutoff` names the start record of the last developer turn,
+which is the request turn. Claude Code can establish earlier completion from
+a final response within the covered history.
 
 The cutoff is unavailable, and Rundown exits `1` instead of guessing, when:
 
 - no requesting agent is set
 - the live session's log is not found
 - the log records no start for its last turn
-- the last turn already has a recorded completion or interruption
+- the last developer turn has an established completion or interruption
 - (Claude Code) a `queue-operation` record follows the last prompt
 
 With `--json`, stdout carries that outcome:
@@ -145,7 +145,7 @@ When `--limit` left rows out, a final `Showing N of M sessions.` line follows.
 | `session.id`, `session.agent`, `session.agent_version`, `session.cwd` | Session identity as recorded by the coding agent. `agent` is `codex` or `claude-code`. |
 | `session.logs` | Log files the report covers. |
 | `coverage.first_event_at`, `coverage.last_event_at` | Earliest and latest recorded timestamps (RFC 3339, UTC). |
-| `coverage.turns_started`, `turns_completed`, `turns_interrupted`, `turns_without_outcome` | Developer turn counts by recorded outcome. With `injected_turns`, `null` when unavailable. |
+| `coverage.turns_started`, `turns_completed`, `turns_interrupted`, `turns_without_outcome` | Developer turn counts by established outcome. With `injected_turns`, `null` when unavailable. |
 | `coverage.turns_reason` | Why the turn counts are `null`; omitted when they are available. |
 | `coverage.injected_turns` | Injected turns: turns started by input the coding agent wrote, such as a Claude Code background-task notification. Their responses and tool calls still count in every total. |
 | `coverage.records_read`, `coverage.records_skipped` | Log records analyzed, and records that could not be parsed. |
@@ -168,7 +168,7 @@ When `--limit` left rows out, a final `Showing N of M sessions.` line follows.
 | Id | Measurements |
 | --- | --- |
 | `elapsed-span` | `elapsed_ms`: first to last recorded event, including gaps between turns. The summary names injected turns that start before the first developer turn or after the last one starts, since they extend the span. |
-| `turn-timing` | `timed_turns`, `total_turn_duration_ms`, `longest_turn_duration_ms`, `longest_turn_id`, from durations recorded on completed turns. |
+| `turn-timing` | `timed_turns`, `total_turn_duration_ms`, `longest_turn_duration_ms`, `longest_turn_id`, from completed turns with available durations. The count and total are `derived`. The longest duration carries the winning turn’s `recorded` or `derived` basis. |
 | `token-usage` | `input_tokens`, `uncached_input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`; the split between subagent runs and the main thread: `subagent_runs`, `subagent_total_tokens`, `main_thread_total_tokens` (`derived`). |
 | `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log, summed per distinct response (`derived`). Codex logs and current Claude Code logs record none, so it is unavailable. |
 | `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed). |
@@ -189,11 +189,15 @@ cache-write values were zero.
 
 ### Claude Code records
 
-- Turns start at a prompt the developer sends on the main thread. A
-  `system` record with subtype `turn_duration` completes the turn and records
-  its duration. A `[Request interrupted by user` message marks it
-  interrupted. Many Claude Code logs record no turn durations, so those turns
-  count as `turns_without_outcome`.
+- A main-thread developer prompt starts a turn. A valid `system:turn_duration`
+  marker completes the turn and supplies a recorded duration. Otherwise, the
+  final block of an identifiable main-thread response with
+  `message.stop_reason: end_turn` can establish completion when there is no
+  later tool use in the turn. The duration is derived from the turn start
+  and final response timestamps. A `[Request interrupted by user` message
+  defeats the response fallback and marks an open turn interrupted. A turn
+  with neither established completion nor interruption counts as
+  `turns_without_outcome`.
 - A main-thread user record Claude Code wrote itself starts an injected turn,
   not a developer turn: its `origin.kind` is present and not `human` (such as
   `task-notification`), or, with no `origin`, its text starts
@@ -308,6 +312,10 @@ cache-write values were zero.
 `timestamp`, `record` (record type such as `event_msg:task_complete` or
 `system:turn_duration`), and a
 short `detail` of at most 300 characters; a longer one is cut to end in `…`.
+
+For `turn-timing`, recorded duration evidence cites the completion marker.
+Derived duration evidence cites both the turn start and the final response
+record and identifies the `end_turn` signal.
 
 Claude Code failure records in `failed-attempts` and `next-step` can include
 these optional fields:

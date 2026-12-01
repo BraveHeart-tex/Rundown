@@ -105,11 +105,20 @@ func TestCodexOverviewCurrentCoversTurnsBeforeTheRequestTurn(t *testing.T) {
 }
 
 func TestClaudeOverviewCurrentCoversTurnsBeforeTheRequestPrompt(t *testing.T) {
-	env, log := installClaudeLive(t, claudeLiveLog)
+	live := rewriteLog(t, claudeLiveLog, `"text":"Fixed."}],"stop_reason":"tool_use"`,
+		`"text":"Fixed."}],"stop_reason":"end_turn"`)
+	env, log := installClaudeLive(t, live)
 
 	o := overviewJSON(t, env, "current")
-	if c := o.Coverage; c.TurnsStarted != 2 || c.TurnsCompleted != 1 || c.TurnsWithoutOutcome != 1 {
+	if c := o.Coverage; c.TurnsStarted != 2 || c.TurnsCompleted != 2 || c.TurnsWithoutOutcome != 0 {
 		t.Errorf("coverage = %+v", c)
+	}
+	timing := findFinding(t, o, "turn-timing")
+	assertMeasurement(t, timing, "timed_turns", 2, "derived")
+	assertMeasurement(t, timing, "total_turn_duration_ms", 35500, "derived")
+	assertMeasurement(t, timing, "longest_turn_duration_ms", 25500, "recorded")
+	if got, want := currentEvidenceLines(t, env, log, "turn-timing"), []int{9, 10, 15}; !equalInts(got, want) {
+		t.Errorf("current timing evidence = %v, want %v", got, want)
 	}
 	tools := findFinding(t, o, "tool-activity")
 	assertMeasurement(t, tools, "tool_calls", 4, "derived")
@@ -163,6 +172,14 @@ func TestOverviewCurrentIsUnavailableWithoutRequestingAgent(t *testing.T) {
 
 func TestOverviewCurrentIsUnavailableWhenLastTurnHasAnOutcome(t *testing.T) {
 	env, _ := installCodexLive(t, finishedLog)
+	assertCutoffUnavailable(t, env)
+}
+
+func TestClaudeOverviewCurrentIsUnavailableWhenRequestHasACompletionResponse(t *testing.T) {
+	live := rewriteLog(t, claudeLiveLog, `"timestamp":"2026-11-02T09:05:03.000Z"}`,
+		`"timestamp":"2026-11-02T09:05:03.000Z"}
+{"type":"assistant","timestamp":"2026-11-02T09:05:04Z","message":{"id":"msg_7","stop_reason":"end_turn","content":[{"type":"text","text":"The conversation is complete."}]}}`)
+	env, _ := installClaudeLive(t, live)
 	assertCutoffUnavailable(t, env)
 }
 

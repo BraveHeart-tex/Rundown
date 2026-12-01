@@ -133,6 +133,76 @@ func TestClaudeOverviewReportsUnevenTimingCoverage(t *testing.T) {
 	assertMeasurement(t, findFinding(t, o, "tool-activity"), "failed_tool_items", 1, "derived")
 }
 
+func TestClaudeOverviewUsesTerminalResponseForTurnTiming(t *testing.T) {
+	const start = `{"type":"user","sessionId":"7c1a0000-0000-4000-8000-000000000012","uuid":"p1","timestamp":"2026-11-02T09:00:00Z","message":{"content":"Run the tests."}}`
+	const firstBlock = `{"type":"assistant","requestId":"req_1","timestamp":"2026-11-02T09:00:01Z","message":{"stop_reason":"end_turn","content":[{"type":"thinking"}]}}`
+	const finalBlock = `{"type":"assistant","requestId":"req_1","timestamp":"2026-11-02T09:00:02.500Z","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Tests passed."}]}}`
+	const toolUse = `{"type":"assistant","timestamp":"2026-11-02T09:00:03Z","message":{"id":"msg_2","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Bash"}]}}`
+	const interruption = `{"type":"user","timestamp":"2026-11-02T09:00:04Z","message":{"content":"[Request interrupted by user]"}}`
+	const duration = `{"type":"system","subtype":"turn_duration","timestamp":"2026-11-02T09:00:05Z","durationMs":4000}`
+
+	tests := []struct {
+		name        string
+		records     []string
+		completed   int
+		interrupted int
+		unknown     int
+		duration    int
+		basis       string
+		evidence    []int
+	}{
+		{name: "last response block", records: []string{firstBlock, finalBlock},
+			completed: 1, duration: 2500, basis: "derived", evidence: []int{1, 3}},
+		{name: "missing final stop reason", records: []string{firstBlock, strings.Replace(finalBlock, `"stop_reason":"end_turn",`, "", 1)}, unknown: 1},
+		{name: "sidechain only", records: []string{strings.Replace(finalBlock, `"type":"assistant"`, `"type":"assistant","isSidechain":true`, 1)}, unknown: 1},
+		{name: "missing response identity", records: []string{strings.Replace(finalBlock, `"requestId":"req_1",`, "", 1)}, unknown: 1},
+		{name: "later tool use", records: []string{firstBlock, finalBlock, toolUse}, unknown: 1},
+		{name: "later inline sidechain tool use", records: []string{firstBlock, finalBlock, strings.Replace(toolUse, `"type":"assistant"`, `"type":"assistant","isSidechain":true`, 1)}, unknown: 1},
+		{name: "interleaved response blocks", records: []string{firstBlock, toolUse, finalBlock}, unknown: 1},
+		{name: "explicit interruption", records: []string{firstBlock, finalBlock, interruption}, interrupted: 1},
+		{name: "invalid duration", records: []string{firstBlock, finalBlock, strings.Replace(duration, "4000", "-1", 1)},
+			completed: 1, duration: 2500, basis: "derived", evidence: []int{1, 3}},
+		{name: "explicit duration", records: []string{firstBlock, finalBlock, duration},
+			completed: 1, duration: 4000, basis: "recorded", evidence: []int{4}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			log := filepath.Join(t.TempDir(), "completion.jsonl")
+			content := strings.Join(append([]string{start}, tt.records...), "\n") + "\n"
+			if err := os.WriteFile(log, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			o := overviewJSON(t, nil, log)
+			if c := o.Coverage; c.TurnsStarted != 1 || c.TurnsCompleted != tt.completed ||
+				c.TurnsInterrupted != tt.interrupted || c.TurnsWithoutOutcome != tt.unknown {
+				t.Errorf("coverage = %+v", c)
+			}
+			f := findFinding(t, o, "turn-timing")
+			assertMeasurement(t, f, "timed_turns", float64(tt.completed), "derived")
+			if tt.completed == 0 {
+				assertUnavailable(t, f, "total_turn_duration_ms")
+				assertUnavailable(t, f, "longest_turn_duration_ms")
+				return
+			}
+
+			assertMeasurement(t, f, "total_turn_duration_ms", float64(tt.duration), "derived")
+			assertMeasurement(t, f, "longest_turn_duration_ms", float64(tt.duration), tt.basis)
+			if got := evidenceLines(t, nil, log, "turn-timing"); !equalInts(got, tt.evidence) {
+				t.Errorf("turn-timing evidence lines = %v, want %v", got, tt.evidence)
+			}
+			if tt.basis == "derived" {
+				r := run(t, nil, "evidence", "--json", log, "turn-timing")
+				items := evidenceItemsByLine(t, r.stdout)
+				detail, _ := items[3]["detail"].(string)
+				if items[1]["record"] != "user" || items[3]["record"] != "assistant" || !strings.Contains(detail, "end_turn") {
+					t.Errorf("derived duration evidence = %v", items)
+				}
+			}
+		})
+	}
+}
+
 func TestClaudeOverviewLabelsSourceReportedCost(t *testing.T) {
 	// msg_d is written twice with the same costUSD; it counts once, from
 	// its last record.
@@ -433,13 +503,21 @@ func TestClaudeOverviewKeepsUsageAndToolsOfInterruptedFinalTurn(t *testing.T) {
 func TestClaudeOverviewSeparatesInjectedTurns(t *testing.T) {
 	// finished.jsonl, then a task notification at line 19 (origin.kind
 	// task-notification) whose work issues msg_7 with one Bash call and msg_8.
-	o := overviewJSON(t, nil, "testdata/claude/injected.jsonl")
+	log := rewriteLog(t, "testdata/claude/injected.jsonl",
+		`"text":"Fixed."}],"stop_reason":"tool_use"`, `"text":"Fixed."}],"stop_reason":"end_turn"`,
+		`"subtype":"turn_duration","durationMs":10000,`, `"subtype":"stop_hook_summary",`)
+	o := overviewJSON(t, nil, log)
 	c := o.Coverage
 	if c.TurnsStarted != 2 || c.TurnsCompleted != 2 || c.TurnsInterrupted != 0 || c.TurnsWithoutOutcome != 0 {
 		t.Errorf("coverage turns = %+v", c)
 	}
 	if c.InjectedTurns != 1 {
 		t.Errorf("injected_turns = %d, want 1", c.InjectedTurns)
+	}
+	timing := findFinding(t, o, "turn-timing")
+	assertMeasurement(t, timing, "total_turn_duration_ms", 35500, "derived")
+	if got, want := evidenceLines(t, nil, log, "turn-timing"), []int{9, 10, 15}; !equalInts(got, want) {
+		t.Errorf("timing evidence at injected boundary = %v, want %v", got, want)
 	}
 	// The injected turn's responses and calls stay in every total.
 	assertMeasurement(t, findFinding(t, o, "tool-activity"), "tool_calls", 5, "derived")

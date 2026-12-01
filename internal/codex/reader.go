@@ -279,6 +279,7 @@ func read(path string, before int, spawns spawnIndex) (*analysis.Session, error)
 				t := turn(p.TurnID)
 				t.Completed = refPtr(ref)
 				t.DurationMS = p.DurationMS
+				t.DurationBasis = analysis.Recorded
 				current = nil
 				clear(open)
 			case "turn_aborted":

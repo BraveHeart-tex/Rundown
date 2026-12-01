@@ -57,9 +57,10 @@ func (r record) injected(text string) bool {
 }
 
 type message struct {
-	ID      string          `json:"id"`
-	Content json.RawMessage `json:"content"`
-	Usage   *usage          `json:"usage"`
+	ID         string          `json:"id"`
+	StopReason string          `json:"stop_reason"`
+	Content    json.RawMessage `json:"content"`
+	Usage      *usage          `json:"usage"`
 }
 
 // contentBlock is one element of a message's content array.
@@ -206,6 +207,7 @@ type response struct {
 	usage            int // index in Session.Responses, or -1
 	cost             int // index in Session.Costs, or -1
 	thinkingRecorded bool
+	seenOnMainThread bool
 }
 
 // Read parses one Claude Code session log. Lines that are not JSON objects,
@@ -385,6 +387,9 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 
 	s := &analysis.Session{Agent: "claude-code", Logs: []string{path}, ToolResultsLinked: true}
 	var current *analysis.Turn
+	var lastMainResponse *response
+	var completion *analysis.Ref
+	var lastToolUseLine int
 	responses := map[string]*response{}
 	var order []*response
 	seenToolUses := map[string]bool{}
@@ -450,7 +455,8 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 			if id == "" {
 				id = r.RequestID
 			}
-			if id == "" {
+			hasResponseID := id != ""
+			if !hasResponseID {
 				id = lineIDPrefix + strconv.Itoa(line)
 			}
 			resp, ok := responses[id]
@@ -458,6 +464,21 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 				resp = &response{usage: -1, cost: -1}
 				responses[id] = resp
 			}
+			if !r.IsSidechain {
+				completion = nil
+				// A known response returning after another response makes
+				// the final response ambiguous until a new response starts.
+				if !resp.seenOnMainThread {
+					lastMainResponse = resp
+					resp.seenOnMainThread = true
+				} else if lastMainResponse != resp {
+					lastMainResponse = nil
+				}
+				if lastMainResponse == resp && hasResponseID && m.StopReason == "end_turn" {
+					completion = refPtr(ref)
+				}
+			}
+
 			if m.Usage != nil {
 				rec := analysis.UsageRecord{Ref: ref, ResponseID: id, Usage: m.Usage.toAnalysis()}
 				if resp.usage < 0 {
@@ -479,7 +500,11 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 				}
 			}
 			for _, b := range blocks {
-				if b.Type != "tool_use" || b.ID != "" && seenToolUses[b.ID] {
+				if b.Type != "tool_use" {
+					continue
+				}
+				lastToolUseLine = line
+				if b.ID != "" && seenToolUses[b.ID] {
 					continue
 				}
 				seenToolUses[b.ID] = true
@@ -523,6 +548,8 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 				if id == "" {
 					id = r.UUID
 				}
+				completeFromResponse(current, completion, lastToolUseLine)
+				completion, lastMainResponse = nil, nil
 				current = &analysis.Turn{ID: id, Started: refPtr(ref), Injected: r.injected(text)}
 				s.Turns = append(s.Turns, current)
 			}
@@ -533,7 +560,7 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 				s.Queued = append(s.Queued, ref)
 			}
 		case "system":
-			if r.Subtype != "turn_duration" || r.DurationMS == nil {
+			if r.IsSidechain || r.Subtype != "turn_duration" || r.DurationMS == nil || *r.DurationMS < 0 {
 				break
 			}
 			switch {
@@ -547,6 +574,7 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 			}
 			current.Completed = refPtr(ref)
 			current.DurationMS = r.DurationMS
+			current.DurationBasis = analysis.Recorded
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -555,6 +583,8 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 	if s.RecordsRead == 0 && before == 0 {
 		return nil, nil, fmt.Errorf("%s contains no Claude Code log records", path)
 	}
+
+	completeFromResponse(current, completion, lastToolUseLine)
 
 	priced := 0
 	thinking := make([]bool, len(order))
@@ -573,6 +603,19 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 		s.Costs = nil
 	}
 	return s, thinking, nil
+}
+
+// completeFromResponse runs at a turn boundary, when later activity can no
+// longer supersede the candidate response within the covered turn.
+func completeFromResponse(turn *analysis.Turn, response *analysis.Ref, lastToolUseLine int) {
+	if turn == nil || turn.Started == nil || turn.Completed != nil || turn.Aborted != nil ||
+		response == nil || lastToolUseLine >= response.Line || response.Timestamp.Before(turn.Started.Timestamp) {
+		return
+	}
+	duration := response.Timestamp.Sub(turn.Started.Timestamp).Milliseconds()
+	turn.Completed = response
+	turn.DurationMS = &duration
+	turn.DurationBasis = analysis.Derived
 }
 
 func refPtr(r analysis.Ref) *analysis.Ref { return &r }

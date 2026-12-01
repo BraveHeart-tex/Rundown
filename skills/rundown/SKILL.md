@@ -73,6 +73,10 @@ totals and subagent split.
   from recorded values, `hypothesis` rests on an assumption the log does not record,
   `unavailable` is absent from the log. Report an unavailable
   measurement as unavailable, with its `reason`.
+- `turn-timing` totals the available durations of completed turns. Claude Code can
+  derive a duration from the turn start and the final main-thread `end_turn` response
+  when the log establishes completion without a duration marker. The longest
+  duration carries its own basis. Cite both endpoints for a derived duration.
 - `cost-estimate` is only what the log itself reported; unavailable is the normal case.
 - `failed-attempts` pairs each failed call with the next call of the same tool in its
   turn. Call that a subsequent attempt; that it retries the failure is a hypothesis.

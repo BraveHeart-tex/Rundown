@@ -64,7 +64,8 @@ Gotchas:
 | `assistant` | `costUSD` (older versions) | Source-reported cost estimate |
 | `assistant`, `tool_use` block | `id`, `name`, plus the record's response id | Tool call, in the current turn, issued by that response |
 | `assistant`, `tool_use` block | `input.command` (Bash), `input.file_path` (Read, Edit, Write, MultiEdit), `input.notebook_path` (NotebookEdit) | Failure input summary |
-| `system:turn_duration` | `durationMs` | Turn completion and recorded duration |
+| `assistant`, final main-thread response record | `message.id` or `requestId`, `message.stop_reason`, `timestamp` | Turn completion and derived duration when the final stop reason is `end_turn` |
+| `system:turn_duration`, main thread | Nonnegative `durationMs` | Turn completion and recorded duration |
 | `queue-operation` | `content`; `operation` (`enqueue`, `dequeue`, `remove`) is not read | Queued input, unless `content` starts `<task-notification>`. One after the last developer prompt makes the `current` cutoff unavailable |
 
 A failed Bash result often records a string such as
@@ -82,6 +83,15 @@ A `user` record is not a turn start when any of these hold:
 
 A turn start is an injected turn, not a developer turn, when `origin.kind` is present and not `human`, or, with no `origin`, its text starts `<task-notification>`. Real prompts carry `origin.kind: "human"` and older versions no `origin`. Notifications carry `origin.kind: "task-notification"` and `promptSource: "system"`; `origin.kind: "peer"` appears only on `isMeta` records, so it starts no turn.
 
+At the next developer or injected turn start, the `current` cutoff, or the end of
+the log, the reader can complete the turn from a final `end_turn` response. It uses
+the last block of the last identifiable main-thread response, grouping by
+`message.id` or falling back to `requestId`. It needs a timestamped turn start and
+final response, with the response at or after the start. A missing identity,
+interleaved response blocks that obscure the final response, a missing final stop
+reason, or later tool use leaves this fallback unavailable. An interruption defeats
+the fallback. An applicable `turn_duration` supplies the recorded duration.
+
 Gotchas:
 
 - **One record per content block.** An assistant response with thinking, text and two tool calls is written as four records with the same `message.id`, and each repeats the full `usage` and `costUSD`. Count each response once, keeping its last record.
@@ -91,7 +101,7 @@ Gotchas:
   - Cache writes (`cache_write_input_tokens`) come from `usage.cache_creation_input_tokens`. A missing field in any counted message makes the cache-write measurement unavailable. An explicit zero counts.
   - Thinking tokens are `usage.output_tokens_details.thinking_tokens`. Older versions omit `output_tokens_details`.
 - **`costUSD`** appears on assistant records only in older versions. Current versions (2.1.x) record none.
-- **`system:turn_duration`** has not been seen in local 2.1.332 logs. The reader assumes its shape. Confirm it against a real log before relying on turn timing.
+- **`system:turn_duration`** has not been seen in local 2.1.332 logs. The reader recognizes the marker shape above and can also derive durations from terminal responses.
 - **Other `system` subtypes** seen in logs: `stop_hook_summary`, `api_error`, `local_command`. They do not mark turn boundaries. `stop_hook_summary` appears only when a Stop hook is configured.
 - **Resume** appends to the existing log under the same `sessionId`, so turns before and after the gap share one session.
 - **`api-request` and `api-request-blob`** records are request telemetry. They carry no usage.

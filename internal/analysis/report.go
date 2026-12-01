@@ -325,11 +325,19 @@ func turnTiming(s *Session) Finding {
 		if longest == nil || *t.DurationMS > *longest.DurationMS {
 			longest = t
 		}
-		f.evidence = append(f.evidence, evidence(*t.Completed,
-			fmt.Sprintf("turn %s completed; recorded duration %s", t.ID, formatMS(*t.DurationMS))))
+		duration := formatMS(*t.DurationMS)
+		if t.DurationBasis == Derived {
+			f.evidence = append(f.evidence,
+				evidence(*t.Started, fmt.Sprintf("turn %s started; start of derived duration", t.ID)),
+				evidence(*t.Completed, fmt.Sprintf("turn %s completed at the final end_turn response record; derived duration %s since turn start", t.ID, duration)),
+			)
+		} else {
+			f.evidence = append(f.evidence, evidence(*t.Completed,
+				fmt.Sprintf("turn %s completed; recorded duration %s", t.ID, duration)))
+		}
 	}
 	if timed == 0 {
-		return turnsUnavailable("no completed turn records a duration",
+		return turnsUnavailable("no completed turn has an available duration",
 			Measurement{Name: "timed_turns", Value: 0, Unit: "turns", Basis: Derived})
 	}
 	f.Summary = fmt.Sprintf("%d completed turns took %s in total; the longest, %s, took %s.",
@@ -337,7 +345,7 @@ func turnTiming(s *Session) Finding {
 	f.Measurements = []Measurement{
 		{Name: "timed_turns", Value: timed, Unit: "turns", Basis: Derived},
 		{Name: "total_turn_duration_ms", Value: total, Unit: "ms", Basis: Derived},
-		{Name: "longest_turn_duration_ms", Value: *longest.DurationMS, Unit: "ms", Basis: Recorded},
+		{Name: "longest_turn_duration_ms", Value: *longest.DurationMS, Unit: "ms", Basis: longest.DurationBasis},
 		{Name: "longest_turn_id", Value: longest.ID, Unit: "", Basis: Recorded},
 	}
 	return f
