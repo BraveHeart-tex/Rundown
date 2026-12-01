@@ -140,6 +140,9 @@ func failedAttempts(s *Session) Finding {
 // the next call of the same tool in the same turn after the failure was
 // recorded. A non-empty reason says why failures cannot be linked.
 func linkFailures(s *Session) ([]failure, string) {
+	if s.OwnWorkUnavailableReason != "" {
+		return nil, s.OwnWorkUnavailableReason
+	}
 	if !s.ToolResultsLinked {
 		return nil, "this source's tool results are not linked to their calls"
 	}

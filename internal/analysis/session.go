@@ -94,6 +94,11 @@ type Session struct {
 	// Last skip it.
 	Thread bool
 
+	// OwnWorkUnavailableReason explains why the session's own turns, tool
+	// calls, failures and tokens cannot be separated from inherited history.
+	// When set, those findings and the coverage turn counts are unavailable.
+	OwnWorkUnavailableReason string
+
 	RecordsRead    int
 	RecordsSkipped int
 	First, Last    *Ref

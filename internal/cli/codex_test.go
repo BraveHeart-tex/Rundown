@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -139,9 +140,67 @@ func TestCodexOverviewExcludesMarkedPrefixOfNonForkThread(t *testing.T) {
 	}
 }
 
-func TestCodexOverviewCountsEveryTurnWhenMarkerMatchesNoRecord(t *testing.T) {
+func TestCodexOverviewMakesOwnWorkUnavailableWhenMarkerMatchesNoRecord(t *testing.T) {
+	// The marker, 99, matches no record's ordinal, so the fork point is
+	// unknown: the tool call and cumulative token totals may be inherited.
 	o := overviewJSON(t, nil, "testdata/codex/marker-unmatched.jsonl")
-	if c := o.Coverage; c.TurnsStarted != 2 || c.RecordsRead != 5 {
-		t.Errorf("coverage = %+v, want 2 turns and 5 records read", c)
+	if o.Session.ID != "01a20000-0000-7000-8000-000000000033" {
+		t.Errorf("session = %+v", o.Session)
+	}
+	assertMeasurement(t, findFinding(t, o, "elapsed-span"), "elapsed_ms", 6000, "derived")
+	for _, c := range []struct{ finding, name string }{
+		{"turn-timing", "total_turn_duration_ms"},
+		{"tool-activity", "tool_calls"},
+		{"failed-attempts", "failed_calls"},
+		{"token-usage", "total_tokens"},
+	} {
+		m := findMeasurement(t, findFinding(t, o, c.finding), c.name)
+		assertUnavailable(t, findFinding(t, o, c.finding), c.name)
+		if !strings.Contains(m.Reason, "subagent_history_start_ordinal 99") {
+			t.Errorf("%s.%s reason = %q, want it to name the unmatched marker", c.finding, c.name, m.Reason)
+		}
+	}
+
+	r := run(t, nil, "overview", "--json", "testdata/codex/marker-unmatched.jsonl")
+	var raw struct {
+		Coverage map[string]json.RawMessage `json:"coverage"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"turns_started", "turns_completed", "turns_interrupted", "turns_without_outcome", "injected_turns"} {
+		if v, ok := raw.Coverage[k]; !ok || string(v) != "null" {
+			t.Errorf("coverage.%s = %s, want null", k, v)
+		}
+	}
+	var reason string
+	if json.Unmarshal(raw.Coverage["turns_reason"], &reason) != nil || reason == "" {
+		t.Errorf("coverage.turns_reason = %s, want a reason", raw.Coverage["turns_reason"])
+	}
+}
+
+func TestCodexTextOverviewShowsUnavailableTurnCounts(t *testing.T) {
+	r := run(t, nil, "overview", "testdata/codex/marker-unmatched.jsonl")
+	if r.code != 0 {
+		t.Fatalf("exit %d, stderr: %s", r.code, r.stderr)
+	}
+	var line string
+	for _, l := range strings.Split(r.stdout, "\n") {
+		if strings.HasPrefix(l, "  turns: ") {
+			line = l
+		}
+	}
+	if !strings.Contains(line, "unavailable (") || !strings.Contains(line, "subagent_history_start_ordinal 99") {
+		t.Errorf("turns line = %q, want the turns reason", line)
+	}
+	if strings.Contains(line, "started") || strings.Contains(line, "completed") {
+		t.Errorf("turns line = %q, want no turn count", line)
+	}
+}
+
+func TestCodexOverviewReportsNoTurnsReasonWhenMarkerMatches(t *testing.T) {
+	r := run(t, nil, "overview", "--json", "testdata/codex/fork.jsonl")
+	if strings.Contains(r.stdout, "turns_reason") {
+		t.Errorf("turns_reason present for a matched marker:\n%s", r.stdout)
 	}
 }

@@ -61,17 +61,20 @@ type SessionInfo struct {
 
 // Coverage says what portion of the session the report covers.
 type Coverage struct {
-	FirstEventAt        string `json:"first_event_at"`
-	LastEventAt         string `json:"last_event_at"`
-	TurnsStarted        int    `json:"turns_started"`
-	TurnsCompleted      int    `json:"turns_completed"`
-	TurnsInterrupted    int    `json:"turns_interrupted"`
-	TurnsWithoutOutcome int    `json:"turns_without_outcome"`
+	FirstEventAt string `json:"first_event_at"`
+	LastEventAt  string `json:"last_event_at"`
+	// The turn counts are nil when TurnsReason says why they are
+	// unavailable.
+	TurnsStarted        *int `json:"turns_started"`
+	TurnsCompleted      *int `json:"turns_completed"`
+	TurnsInterrupted    *int `json:"turns_interrupted"`
+	TurnsWithoutOutcome *int `json:"turns_without_outcome"`
 	// InjectedTurns counts turns started by injected input; the turns_*
 	// counts cover developer turns only.
-	InjectedTurns  int `json:"injected_turns"`
-	RecordsRead    int `json:"records_read"`
-	RecordsSkipped int `json:"records_skipped"`
+	InjectedTurns  *int   `json:"injected_turns"`
+	TurnsReason    string `json:"turns_reason,omitempty"`
+	RecordsRead    int    `json:"records_read"`
+	RecordsSkipped int    `json:"records_skipped"`
 	// Cutoff is set for a current-conversation analysis.
 	Cutoff *CoverageCutoff `json:"cutoff,omitempty"`
 }
@@ -180,23 +183,30 @@ func coverage(s *Session) Coverage {
 	if k := s.Cutoff; k != nil {
 		c.Cutoff = &CoverageCutoff{TurnID: k.TurnID, At: formatTime(k.Timestamp), Log: k.Log, Line: k.Line}
 	}
+	if s.OwnWorkUnavailableReason != "" {
+		c.TurnsReason = s.OwnWorkUnavailableReason
+		return c
+	}
+	var started, completed, interrupted, without, injected int
 	for _, t := range s.Turns {
 		if t.Injected {
-			c.InjectedTurns++
+			injected++
 			continue
 		}
 		switch {
 		case t.Completed != nil:
-			c.TurnsCompleted++
+			completed++
 		case t.Aborted != nil:
-			c.TurnsInterrupted++
+			interrupted++
 		default:
-			c.TurnsWithoutOutcome++
+			without++
 		}
 		if t.Started != nil {
-			c.TurnsStarted++
+			started++
 		}
 	}
+	c.TurnsStarted, c.TurnsCompleted, c.TurnsInterrupted = &started, &completed, &interrupted
+	c.TurnsWithoutOutcome, c.InjectedTurns = &without, &injected
 	return c
 }
 
@@ -250,6 +260,19 @@ func extendingInjected(turns []*Turn) []*Turn {
 
 func turnTiming(s *Session) Finding {
 	f := Finding{ID: "turn-timing", Title: "Turn timing"}
+	turnsUnavailable := func(reason string, timed Measurement) Finding {
+		f.Summary = "Turn durations are unavailable."
+		f.Measurements = []Measurement{
+			timed,
+			unavailable("total_turn_duration_ms", "ms", reason),
+			unavailable("longest_turn_duration_ms", "ms", reason),
+			unavailable("longest_turn_id", "", reason),
+		}
+		return f
+	}
+	if r := s.OwnWorkUnavailableReason; r != "" {
+		return turnsUnavailable(r, unavailable("timed_turns", "turns", r))
+	}
 	var total int64
 	var timed int
 	var longest *Turn
@@ -266,15 +289,8 @@ func turnTiming(s *Session) Finding {
 			fmt.Sprintf("turn %s completed; recorded duration %s", t.ID, formatMS(*t.DurationMS))))
 	}
 	if timed == 0 {
-		const reason = "no completed turn records a duration"
-		f.Summary = "Turn durations are unavailable."
-		f.Measurements = []Measurement{
-			{Name: "timed_turns", Value: 0, Unit: "turns", Basis: Derived},
-			unavailable("total_turn_duration_ms", "ms", reason),
-			unavailable("longest_turn_duration_ms", "ms", reason),
-			unavailable("longest_turn_id", "", reason),
-		}
-		return f
+		return turnsUnavailable("no completed turn records a duration",
+			Measurement{Name: "timed_turns", Value: 0, Unit: "turns", Basis: Derived})
 	}
 	f.Summary = fmt.Sprintf("%d completed turns took %s in total; the longest, %s, took %s.",
 		timed, formatMS(total), longest.ID, formatMS(*longest.DurationMS))
@@ -291,6 +307,17 @@ func formatMS(v int64) string { return (time.Duration(v) * time.Millisecond).Str
 
 func tokenUsage(s *Session) Finding {
 	f := Finding{ID: "token-usage", Title: "Token usage"}
+	if r := s.OwnWorkUnavailableReason; r != "" {
+		f.Summary = "Token usage is unavailable: " + r + "."
+		for _, n := range []string{"input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"} {
+			f.Measurements = append(f.Measurements, unavailable(n, "tokens", r))
+		}
+		f.Measurements = append(f.Measurements,
+			unavailable("responses", "responses", r),
+			unavailable("per_response_total_tokens", "tokens", r),
+		)
+		return f
+	}
 
 	var sum TokenUsage
 	for _, r := range s.Responses {
@@ -364,6 +391,14 @@ func tokenUsage(s *Session) Finding {
 
 func toolActivity(s *Session) Finding {
 	f := Finding{ID: "tool-activity", Title: "Tool activity"}
+	if r := s.OwnWorkUnavailableReason; r != "" {
+		f.Summary = "Tool activity is unavailable: " + r + "."
+		f.Measurements = []Measurement{
+			unavailable("tool_calls", "calls", r),
+			unavailable("failed_tool_items", "items", r),
+		}
+		return f
+	}
 	counts := map[string]int{}
 	for _, c := range s.ToolCalls {
 		counts[c.Name]++

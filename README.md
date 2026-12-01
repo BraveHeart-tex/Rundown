@@ -135,7 +135,8 @@ Text output prints one session per line: id, agent, last event time, cwd, log.
 | `session.id`, `session.agent`, `session.agent_version`, `session.cwd` | Session identity as recorded by the coding agent. `agent` is `codex` or `claude-code`. |
 | `session.logs` | Log files the report covers. |
 | `coverage.first_event_at`, `coverage.last_event_at` | Earliest and latest recorded timestamps (RFC 3339, UTC). |
-| `coverage.turns_started`, `turns_completed`, `turns_interrupted`, `turns_without_outcome` | Developer turn counts by recorded outcome. |
+| `coverage.turns_started`, `turns_completed`, `turns_interrupted`, `turns_without_outcome` | Developer turn counts by recorded outcome. With `injected_turns`, `null` when unavailable. |
+| `coverage.turns_reason` | Why the turn counts are `null`; omitted when they are available. |
 | `coverage.injected_turns` | Injected turns: turns started by input the coding agent wrote, such as a Claude Code background-task notification. Their responses and tool calls still count in every total. |
 | `coverage.records_read`, `coverage.records_skipped` | Log records analyzed, and records that could not be parsed. |
 | `coverage.cutoff` | Only for `current`: the request turn's start record, `turn_id`, `at` (RFC 3339, UTC), `log` and `line`. The report covers only records before it. |
@@ -221,7 +222,11 @@ against each other.
   the one whose `ordinal` equals that value: earlier records add no turns,
   tool calls, failures, tokens, timing or elapsed span, and count toward
   neither `records_read` nor `records_skipped`. The thread keeps its own
-  identity. When no record carries that ordinal, every record is read.
+  identity. When no record carries that ordinal, the fork point is unknown:
+  `turn-timing`, `token-usage`, `tool-activity`, `failed-attempts` and
+  `next-step` are unavailable with a reason naming the unmatched marker, and
+  the coverage turn counts are `null` with a `turns_reason`. Identity and
+  `elapsed-span` cover every record.
 - A failed call is a tool item with `item.status: "failed"`, or a
   `function_call_output` or `custom_tool_call_output` whose header reports
   `Process exited with code N` with N not 0. An output links to its call by

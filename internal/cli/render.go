@@ -15,8 +15,7 @@ func writeOverviewText(w io.Writer, r *analysis.Report) error {
 	fmt.Fprintf(&b, "  cwd:  %s\n", s.CWD)
 	fmt.Fprintf(&b, "  logs: %s\n", strings.Join(s.Logs, ", "))
 	fmt.Fprintf(&b, "Coverage: %s to %s\n", c.FirstEventAt, c.LastEventAt)
-	fmt.Fprintf(&b, "  turns: %d started, %d completed, %d interrupted, %d without outcome; %d injected\n",
-		c.TurnsStarted, c.TurnsCompleted, c.TurnsInterrupted, c.TurnsWithoutOutcome, c.InjectedTurns)
+	fmt.Fprintf(&b, "  turns: %s\n", turnsText(c))
 	fmt.Fprintf(&b, "  records: %d read, %d skipped\n", c.RecordsRead, c.RecordsSkipped)
 	if k := c.Cutoff; k != nil {
 		fmt.Fprintf(&b, "  cutoff: before turn %s at %s (%s:%d)\n", k.TurnID, k.At, k.Log, k.Line)
@@ -28,6 +27,15 @@ func writeOverviewText(w io.Writer, r *analysis.Report) error {
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// turnsText renders the coverage turn counts, or why they are unavailable.
+func turnsText(c analysis.Coverage) string {
+	if c.TurnsStarted == nil {
+		return "unavailable (" + c.TurnsReason + ")"
+	}
+	return fmt.Sprintf("%d started, %d completed, %d interrupted, %d without outcome; %d injected",
+		*c.TurnsStarted, *c.TurnsCompleted, *c.TurnsInterrupted, *c.TurnsWithoutOutcome, *c.InjectedTurns)
 }
 
 func writeFinding(b *strings.Builder, f *analysis.Finding) {
@@ -79,8 +87,7 @@ func writeCompareText(w io.Writer, c *analysis.Comparison) error {
 		fmt.Fprintf(&b, "  [%d] %s (%s %s)\n", i+1, s.ID, s.Agent, s.AgentVersion)
 		fmt.Fprintf(&b, "      cwd: %s\n", s.CWD)
 		fmt.Fprintf(&b, "      coverage: %s to %s\n", cv.FirstEventAt, cv.LastEventAt)
-		fmt.Fprintf(&b, "      turns: %d started, %d completed, %d interrupted, %d without outcome; %d injected\n",
-			cv.TurnsStarted, cv.TurnsCompleted, cv.TurnsInterrupted, cv.TurnsWithoutOutcome, cv.InjectedTurns)
+		fmt.Fprintf(&b, "      turns: %s\n", turnsText(cv))
 		fmt.Fprintf(&b, "      records: %d read, %d skipped\n", cv.RecordsRead, cv.RecordsSkipped)
 	}
 	for _, f := range c.Findings {

@@ -143,7 +143,7 @@ func Read(path string) (*analysis.Session, error) {
 // neither read nor skipped, and only the first session_meta among them
 // supplies identity.
 func ReadBefore(path string, before int) (*analysis.Session, error) {
-	start, err := forkPoint(path)
+	start, unmatched, err := forkPoint(path)
 	if err != nil {
 		return nil, err
 	}
@@ -160,6 +160,11 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 		ToolResultsLinked:              true,
 		DenialsUnavailableReason:       "Codex logs record no permission denial signal",
 		CallResponsesUnavailableReason: "Codex logs do not link tool calls to the response that issued them",
+	}
+	if unmatched != nil {
+		s.OwnWorkUnavailableReason = fmt.Sprintf(
+			"subagent_history_start_ordinal %d matches no record's ordinal, so inherited history cannot be separated from this thread's own work",
+			*unmatched)
 	}
 	// current is the turn in progress; open holds its calls that have no
 	// output yet.
@@ -310,11 +315,12 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 
 // forkPoint returns the line of the record whose ordinal equals the
 // subagent_history_start_ordinal the first session_meta records, or 0 when
-// that session_meta records none or no record carries that ordinal.
-func forkPoint(path string) (int, error) {
+// that session_meta records none. When no record carries that ordinal it
+// returns 0 and the unmatched marker.
+func forkPoint(path string) (line int, unmatched *int64, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	defer f.Close()
 
@@ -332,18 +338,18 @@ func forkPoint(path string) (int, error) {
 			}
 			var p payload
 			if json.Unmarshal(env.Payload, &p) != nil || p.HistoryStart == nil {
-				return 0, nil
+				return 0, nil, nil
 			}
 			marker = p.HistoryStart
 		}
 		if env.Ordinal != nil && *env.Ordinal == *marker {
-			return line, nil
+			return line, nil, nil
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return 0, fmt.Errorf("read %s: %w", path, err)
+		return 0, nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	return 0, nil
+	return 0, marker, nil
 }
 
 // isThread reports a session_meta source naming a thread Codex started on
