@@ -12,7 +12,9 @@ Run `make check` from the repository root with the pinned toolchain. It runs the
 - `go vet ./...` must pass.
 - `go test ./...` must pass.
 - `scripts/test/issue-scripts.sh`, `scripts/test/ticket-lint.sh`, `scripts/test/publish-tickets.sh` and `scripts/test/edit-issue-body.sh` must pass. They test the issue scripts, the ticket lint, the breakdown publisher and the body editor.
-- `scripts/test/fixture-lint.sh` and `scripts/test/log-survey.sh` must pass. The first also runs `scripts/fixture-lint.sh` on `internal/cli/testdata`, which rejects home paths, email addresses and source-generated ids copied from real logs.
+- `scripts/test/fixture-lint.sh`, `scripts/test/log-survey.sh` and
+  `scripts/test/log-survey-where.sh` must pass. The fixture lint runs on `internal/cli/testdata`
+  and rejects home paths, email addresses and source-generated ids copied from real logs.
 
 ## Structure and code
 

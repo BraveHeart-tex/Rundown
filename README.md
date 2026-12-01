@@ -407,5 +407,6 @@ cutoff-unavailable and duplicate-session outcomes.
 
 `scripts/log-survey.sh <codex|claude>` reports counts and JSON types using a
 reviewed schema vocabulary. Use `--grep <ERE>` to count line matches,
-`--field <path>` to count field presence, or `--kind <ERE>` in any mode
-to filter by the rendered kind label. [Survey options and output](docs/log-formats.md#surveying-real-logs)
+`--field <path>` to count field presence, or repeated `--where <jq filter>`
+to count predicate outcomes in one pass. Use `--kind <ERE>` in any mode to
+filter by the rendered kind label. [Survey options and output](docs/log-formats.md#surveying-real-logs)

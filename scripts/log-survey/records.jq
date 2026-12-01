@@ -82,6 +82,9 @@ def record_result($options):
 $ARGS.named as $options
 | if $options.mode == "vocabulary" then
     $options.vocabulary | vocabulary($options.agent)
+  elif $options.mode == "where" then
+    inputs | fromjson? | objects
+    | kind($options.agent; $options.vocab.values) + "\t" + tojson
   else
     [inputs | fromjson? | objects | record_result($options)]
     | group_by(.kind) | sort_by(-length) | .[]

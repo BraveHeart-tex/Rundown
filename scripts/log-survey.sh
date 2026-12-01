@@ -3,7 +3,7 @@
 set -uo pipefail
 
 usage() {
-	echo "usage: scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--grep <ERE> | --field <path>] [dir|file ...]" >&2
+	echo "usage: scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--grep <ERE> | --field <path> | --where <jq filter> ...] [dir|file ...]" >&2
 	exit 2
 }
 
@@ -19,6 +19,7 @@ esac
 mode=shape
 pattern=
 field=
+filters=()
 filter_kind=false
 kind_pattern=
 while [ $# -gt 0 ]; do
@@ -41,16 +42,38 @@ while [ $# -gt 0 ]; do
 		field=${2#.}
 		[[ $field =~ ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$ ]] || usage
 		;;
+	--where)
+		[ $# -ge 2 ] && { [ "$mode" = shape ] || [ "$mode" = where ]; } || usage
+		mode=where
+		filters+=("$2")
+		;;
 	-*) usage ;;
 	*) break ;;
 	esac
 	shift 2
 done
 
-script_dir=$(dirname -- "$0")
-query=$script_dir/log-survey.jq
-vocab_file=${LOG_SURVEY_VOCAB-$script_dir/log-survey.vocab}
-if ! vocab=$(jq -nc --arg mode vocabulary --arg agent "$agent" \
+worker_dir=$(cd "$(dirname -- "$0")" && pwd)/log-survey
+query=$worker_dir/records.jq
+vocab_file=${LOG_SURVEY_VOCAB-$worker_dir/vocabulary}
+source "$worker_dir/where.sh"
+
+if [ "$mode" = where ]; then
+	survey_tmp=$(mktemp -d) || exit 1
+	trap 'rm -rf -- "$survey_tmp"' EXIT
+	mkdir "$survey_tmp/home" "$survey_tmp/lib" || exit 1
+	where_preflight 2>/dev/null
+	case $? in
+	0) ;;
+	2) echo 'log-survey: unsupported jq builtin inventory' >&2; exit 2 ;;
+	*) echo 'log-survey: invalid jq filter' >&2; exit 2 ;;
+	esac
+	jq_command=isolated_jq
+else
+	jq_command=jq
+fi
+
+if ! vocab=$("$jq_command" -nc --arg mode vocabulary --arg agent "$agent" \
 	--rawfile vocabulary "$vocab_file" -f "$query" 2>/dev/null); then
 	echo 'log-survey: invalid vocabulary' >&2
 	exit 2
@@ -81,6 +104,17 @@ read_lines() {
 		printf '%s\0' "${files[@]}" | xargs -0 cat --
 	fi
 }
+
+if [ "$mode" = where ]; then
+	result=$(where_results 2>/dev/null)
+	case $? in
+	0) ;;
+	1) echo 'log-survey: could not read logs' >&2; exit 1 ;;
+	*) echo 'log-survey: invalid worker stream' >&2; exit 3 ;;
+	esac
+	[ -z "$result" ] || printf '%s\n' "$result"
+	exit 0
+fi
 
 if ! result=$(read_lines 2>/dev/null | jq -Rnr --arg mode "$mode" --arg agent "$agent" \
 	--arg field "$field" --argjson vocab "$vocab" -f "$query" 2>/dev/null); then

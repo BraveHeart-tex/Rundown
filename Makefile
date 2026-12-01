@@ -15,3 +15,4 @@ check:
 	@scripts/test/edit-issue-body.sh
 	@scripts/test/fixture-lint.sh
 	@scripts/test/log-survey.sh
+	@scripts/test/log-survey-where.sh

@@ -114,7 +114,7 @@ Use the survey to inspect log structure. Build fixtures by hand from the shapes 
 with sanitized ids, paths and text ([engineering](engineering.md#behavioral-tests)).
 
 ```sh
-scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--grep <ERE> | --field <path>] [dir|file ...]
+scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--grep <ERE> | --field <path> | --where <jq filter> ...] [dir|file ...]
 ```
 
 - The default mode counts records by rendered kind and counts each rendered
@@ -130,15 +130,36 @@ scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--grep <ERE> | --field <pat
 - `--grep <ERE>` counts records whose raw JSON lines match the expression.
   `--field <path>` reports `<with> of <records> <kind>` among records with
   the field's parent object. Use dot-separated keys for this mode.
+- Repeat `--where <jq filter>` to classify records with several predicates in
+  one pass. Predicates run on each record selected by `--kind`. Each group
+  starts with `--where <number>` in argument order and reports
+  `<true> of <records> <kind> (false <n>, null <n>, other <n>, error <n>)`
+  for each rendered kind. With zero selected records, stdout is empty.
+  One boolean or null result counts as itself. Zero results, multiple results,
+  or one result of another type count as other. A runtime error counts as error
+  even after partial results.
 - With no path arguments, the survey uses `$CODEX_HOME/sessions`
   (default `~/.codex/sessions`) or `~/.claude/projects`. Prefix project
   directories starting with `-` with `./`. Non-object and malformed lines
   are skipped.
 
 The survey prints counts, JSON types, fixed text, caller arguments and names
-reviewed in [the per-source vocabulary](../scripts/log-survey.vocab).
+reviewed in [the per-source vocabulary](../scripts/log-survey/vocabulary).
 `LOG_SURVEY_VOCAB` selects a replacement for tests. The survey validates the
 whole vocabulary before opening logs. Invalid vocabulary returns exit 2 and
 `log-survey: invalid vocabulary` on stderr. A log read failure returns exit 1
 and `log-survey: could not read logs` on stderr. Both leave stdout empty.
 Review each later vocabulary change in its own commit.
+
+The predicate worker uses an empty home and module search directory. It rejects
+`import`, `include` and `module` directives and reserves jq internal names.
+Input, diagnostic, exit and invocation-metadata builtins raise a runtime error.
+`$ENV` and `$ARGS` evaluate to null. Only validated classification tokens
+reach the count renderer. Counts still reveal whether records match a predicate.
+
+Before opening logs, the survey compares jq's builtins with the
+[reviewed jq 1.7.1 inventory](../scripts/log-survey/builtins.jq-1.7.1).
+The inventory is a compatibility check. A mismatch exits 2 with `log-survey: unsupported jq builtin inventory` on stderr.
+An invalid predicate exits 2 with `log-survey: invalid jq filter`.
+An invalid or incomplete worker stream exits 3 with
+`log-survey: invalid worker stream`. All three leave stdout empty.

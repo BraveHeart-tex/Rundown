@@ -2,20 +2,7 @@
 # Behavioral tests for scripts/log-survey.sh: record kinds and field shapes per agent,
 # mode counts and filters, and vocabulary enforcement in both streams.
 set -uo pipefail
-
-survey=$(cd "$(dirname "$0")/.." && pwd)/log-survey.sh
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-failures=0
-
-check() {
-	local name=$1 want=$2 got=$3
-	if [ "$got" != "$want" ]; then
-		echo "FAIL: $name" >&2
-		diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") >&2
-		failures=$((failures + 1))
-	fi
-}
+source "$(dirname "$0")/log-survey-helpers.sh"
 
 mkdir -p "$tmp/codex/2026/11/01"
 cat >"$tmp/codex/2026/11/01/rollout.jsonl" <<'LOG'
