@@ -205,15 +205,49 @@ func TestCurrentClaudeIgnoresNotificationAfterRequestPrompt(t *testing.T) {
 	}
 }
 
-func TestClaudeOverviewCurrentShowsTokensUnavailableWithSubagentLogs(t *testing.T) {
-	// Subagent logs are not yet scoped to the request turn, so a sum over
-	// the main log alone would understate the conversation's usage.
+// installClaudeSubagent copies the subagent log from into the subagents
+// directory of the live log at log as agent-<id>.jsonl, with a meta file
+// naming toolUseID.
+func installClaudeSubagent(t *testing.T, log, id, from, toolUseID string) {
+	t.Helper()
+	dir := filepath.Join(strings.TrimSuffix(log, ".jsonl"), "subagents")
+	copyFile(t, from, filepath.Join(dir, "agent-"+id+".jsonl"))
+	meta := `{"agentType":"Explore","toolUseId":"` + toolUseID + `"}`
+	if err := os.WriteFile(filepath.Join(dir, "agent-"+id+".meta.json"), []byte(meta), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClaudeOverviewCurrentLeavesOutSubagentRunsSpawnedAfterTheCutoff(t *testing.T) {
+	// toolu_1 (line 4, turn p1) and toolu_5 (line 17, after the request
+	// prompt at line 16) become Agent calls. Run a1 (msg_s1 535 + msg_s2
+	// 521) is spawned by toolu_1, run a2 by toolu_5.
+	agents := rewriteLog(t, claudeLiveLog,
+		`"id":"toolu_1","name":"Bash"`, `"id":"toolu_1","name":"Agent"`,
+		`"id":"toolu_5","name":"Bash"`, `"id":"toolu_5","name":"Agent"`)
+	env, log := installClaudeLive(t, agents)
+	installClaudeSubagent(t, log, "a1", claudeSubagentsDir+"agent-a1.jsonl", "toolu_1")
+	installClaudeSubagent(t, log, "a2", claudeSubagentsDir+"agent-a2.jsonl", "toolu_5")
+
+	f := findFinding(t, overviewJSON(t, env, "current"), "token-usage")
+	assertMeasurement(t, f, "subagent_runs", 1, "derived")
+	assertMeasurement(t, f, "subagent_total_tokens", 1056, "derived")
+	if m := findMeasurement(t, f, "total_tokens"); m.Basis != "derived" {
+		t.Errorf("total_tokens = %+v, want derived", m)
+	}
+}
+
+func TestClaudeOverviewCurrentShowsTokensUnavailableForAnUnlinkedSubagentRun(t *testing.T) {
+	// The meta's toolUseId matches no Agent call, so run a1 cannot be
+	// placed against the cutoff.
 	env, log := installClaudeLive(t, claudeLiveLog)
-	copyFile(t, claudeSubagentsDir+"agent-a1.jsonl",
-		filepath.Join(strings.TrimSuffix(log, ".jsonl"), "subagents", "agent-a1.jsonl"))
+	installClaudeSubagent(t, log, "a1", claudeSubagentsDir+"agent-a1.jsonl", "toolu_9")
 
 	f := findFinding(t, overviewJSON(t, env, "current"), "token-usage")
 	for _, name := range []string{"total_tokens", "responses", "subagent_runs", "main_thread_total_tokens"} {
 		assertUnavailable(t, f, name)
+	}
+	if r := findMeasurement(t, f, "total_tokens").Reason; !strings.Contains(r, "subagent run a1") {
+		t.Errorf("total_tokens reason = %q, want it to name run a1", r)
 	}
 }

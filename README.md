@@ -200,9 +200,13 @@ against each other.
   `<id>/subagents/agent-<agentId>.jsonl` beside the session log, listed in
   `session.logs`. A message id seen in more than one log counts once. When a
   subagent log cannot be read, token totals are unavailable rather than
-  understated, with a reason naming it; `current` totals are unavailable
-  while the session has subagent logs, since they are not yet scoped to the
-  request turn. Cost is not read from subagent logs. `input_tokens` includes cache writes
+  understated, with a reason naming it. Each run links to the Agent call
+  named by the `toolUseId` in its `agent-<agentId>.meta.json`, and its
+  evidence cites that call and its turn; a run without a readable meta file,
+  or whose `toolUseId` matches no Agent call, still counts, and its evidence
+  says its spawning call is unknown. `current` counts only runs whose Agent
+  call precedes the cutoff; an unlinked run makes `current` token totals
+  unavailable, with a reason naming the run. Cost is not read from subagent logs. `input_tokens` includes cache writes
   and cache reads, `cached_input_tokens` is the cache reads,
   `reasoning_output_tokens` is `output_tokens_details.thinking_tokens`, and
   `total_tokens` is input plus output. When some messages lack a thinking

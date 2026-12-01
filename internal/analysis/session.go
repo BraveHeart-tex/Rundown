@@ -54,6 +54,12 @@ type SubagentRun struct {
 	// ID is the source's id for the subagent.
 	ID  string
 	Log string
+	// CallID is the id of the Agent call that spawned the run, and Turn the
+	// turn holding that call. Both are empty for an unlinked run.
+	CallID string
+	Turn   *Turn
+	// UnlinkedReason explains why the run has no spawning call.
+	UnlinkedReason string
 }
 
 // ToolCall is a tool invocation recorded by the source.

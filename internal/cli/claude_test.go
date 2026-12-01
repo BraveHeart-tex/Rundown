@@ -474,6 +474,32 @@ func TestClaudeOverviewTotalsSubagentLogsWithTheSession(t *testing.T) {
 	assertMeasurement(t, f, "main_thread_total_tokens", 2195, "derived")
 }
 
+func TestClaudeEvidenceCitesEachSubagentRunsSpawningCall(t *testing.T) {
+	// agent-a1.meta.json names toolu_1, the Agent call of turn p1; run a2
+	// has no meta file. Its tokens still count toward the session's totals.
+	e := evidenceJSON(t, "--limit", "0", claudeSubagentsLog, "token-usage")
+	var a1, a2 int
+	for _, item := range e.Evidence {
+		switch {
+		case strings.HasPrefix(item.Detail, "subagent run a1,"):
+			a1++
+			if !strings.Contains(item.Detail, "spawned by Agent call toolu_1 in turn p1") {
+				t.Errorf("run a1 detail = %q, want it to cite toolu_1 and turn p1", item.Detail)
+			}
+		case strings.HasPrefix(item.Detail, "subagent run a2,"):
+			a2++
+			if !strings.Contains(item.Detail, "spawning call unknown") || !strings.Contains(item.Detail, "agent-a2.meta.json") {
+				t.Errorf("run a2 detail = %q, want it to say its spawning call is unknown", item.Detail)
+			}
+		}
+	}
+	if a1 != 2 || a2 != 1 {
+		t.Errorf("run a1 items = %d, run a2 items = %d, want 2 and 1", a1, a2)
+	}
+	f := findFinding(t, overviewJSON(t, nil, claudeSubagentsLog), "token-usage")
+	assertMeasurement(t, f, "total_tokens", 3565, "derived")
+}
+
 func TestClaudeOverviewReportsNoSubagentRunsWithoutSubagentLogs(t *testing.T) {
 	o := overviewJSON(t, nil, claudeLiveLog)
 	f := findFinding(t, o, "token-usage")

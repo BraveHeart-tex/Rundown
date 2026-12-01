@@ -366,7 +366,7 @@ func tokenUsage(s *Session) Finding {
 		detail := fmt.Sprintf("response %s reported %d tokens", r.ResponseID, r.Usage.Total)
 		if r.Run != nil {
 			subagentTotal += r.Usage.Total
-			detail = "subagent run " + r.Run.ID + " " + detail
+			detail = runLabel(r.Run) + ": " + detail
 		}
 		item := evidence(r.Ref, detail)
 		item.weight = r.Usage.Total
@@ -447,6 +447,18 @@ func tokenUsage(s *Session) Finding {
 		}
 	}
 	return f
+}
+
+// runLabel names a subagent run and the Agent call and turn that spawned
+// it, or why that call is unknown.
+func runLabel(r *SubagentRun) string {
+	switch {
+	case r.CallID == "":
+		return fmt.Sprintf("subagent run %s, spawning call unknown (%s)", r.ID, r.UnlinkedReason)
+	case r.Turn == nil:
+		return fmt.Sprintf("subagent run %s, spawned by Agent call %s before any turn", r.ID, r.CallID)
+	}
+	return fmt.Sprintf("subagent run %s, spawned by Agent call %s in turn %s", r.ID, r.CallID, r.Turn.ID)
 }
 
 // subagentSplit splits the session's total tokens between its subagent runs

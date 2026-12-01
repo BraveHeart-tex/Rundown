@@ -157,9 +157,9 @@ func Read(path string) (*analysis.Session, error) {
 
 // ReadBefore parses the records before line before, or every record when
 // before is 0. A log with no records before that line reads as an empty
-// session. A full read also reads the session's subagent logs; a read up to
-// a line cannot scope them, so its token usage is unavailable when the
-// session has any.
+// session. It also reads the session's subagent logs; a read up to a line
+// keeps only the runs spawned by an Agent call before it, and its token
+// usage is unavailable when a run cannot be placed against that line.
 func ReadBefore(path string, before int) (*analysis.Session, error) {
 	s, thinking, err := readLog(path, before)
 	if err != nil {
@@ -169,11 +169,16 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 	switch {
 	case err != nil:
 		s.UsageUnavailableReason = err.Error()
-	case before > 0 && len(logs) > 0:
-		s.UsageUnavailableReason = "subagent logs are not scoped to the request turn"
-		s.SubagentRunsUnavailableReason = s.UsageUnavailableReason
-	case before == 0:
-		thinking = append(thinking, readSubagents(s, logs)...)
+	case len(logs) > 0:
+		var later map[string]bool
+		if before > 0 {
+			full, _, err := readLog(path, 0)
+			if err != nil {
+				return nil, err
+			}
+			later = agentCalls(full, s)
+		}
+		thinking = append(thinking, readSubagents(s, logs, later)...)
 	}
 	recorded := 0
 	for _, ok := range thinking {
@@ -185,6 +190,52 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 		s.ReasoningUnavailableReason = fmt.Sprintf("only %d of %d responses record thinking tokens", recorded, len(s.Responses))
 	}
 	return s, nil
+}
+
+// agentTools names the tool that spawns a subagent: Agent, called Task in
+// older Claude Code versions.
+var agentTools = map[string]bool{"Agent": true, "Task": true}
+
+// agentCalls returns the ids of the Agent calls full holds and cut does not:
+// those at or after the line a read stopped at.
+func agentCalls(full, cut *analysis.Session) map[string]bool {
+	ids := map[string]bool{}
+	for _, c := range full.ToolCalls {
+		if agentTools[c.Name] && c.ID != "" {
+			ids[c.ID] = true
+		}
+	}
+	for _, c := range cut.ToolCalls {
+		delete(ids, c.ID)
+	}
+	return ids
+}
+
+// linkRun links run to the Agent call in s named by the toolUseId of its
+// log's meta file, agent-<agentId>.meta.json, and returns that toolUseId.
+// A run it cannot link gets an UnlinkedReason.
+func linkRun(s *analysis.Session, run *analysis.SubagentRun) string {
+	meta := strings.TrimSuffix(run.Log, ".jsonl") + ".meta.json"
+	data, err := os.ReadFile(meta)
+	if err != nil {
+		run.UnlinkedReason = "no readable meta file " + filepath.Base(meta)
+		return ""
+	}
+	var m struct {
+		ToolUseID string `json:"toolUseId"`
+	}
+	if json.Unmarshal(data, &m) != nil || m.ToolUseID == "" {
+		run.UnlinkedReason = filepath.Base(meta) + " records no toolUseId"
+		return ""
+	}
+	for _, c := range s.ToolCalls {
+		if c.ID == m.ToolUseID && agentTools[c.Name] {
+			run.CallID, run.Turn = c.ID, c.Turn
+			return m.ToolUseID
+		}
+	}
+	run.UnlinkedReason = "its toolUseId " + m.ToolUseID + " matches no Agent call"
+	return m.ToolUseID
 }
 
 // subagentLogs returns the subagent logs Claude Code wrote for the session
@@ -209,17 +260,24 @@ func subagentLogs(path string) ([]string, error) {
 }
 
 // readSubagents adds each subagent log's responses to s as one subagent run
-// and returns whether each added response records thinking tokens. A
-// response whose message id s already holds counts once. Costs are not read:
-// the main log's cost covers its subagents. A log that cannot be read makes
-// the session's token usage unavailable.
-func readSubagents(s *analysis.Session, logs []string) []bool {
+// linked to its spawning Agent call, and returns whether each added response
+// records thinking tokens. A response whose message id s already holds
+// counts once. Costs are not read: the main log's cost covers its
+// subagents. A log that cannot be read makes the session's token usage
+// unavailable. When later is not nil, s is cut at a line: a run spawned by a
+// call in later is left out, and a run that cannot be linked makes the
+// token usage unavailable, since it cannot be placed against the cut.
+func readSubagents(s *analysis.Session, logs []string, later map[string]bool) []bool {
 	seen := map[string]bool{}
 	for _, r := range s.Responses {
 		seen[r.ResponseID] = true
 	}
 	var thinking []bool
 	for _, l := range logs {
+		run := &analysis.SubagentRun{ID: strings.TrimPrefix(LogID(l), "agent-"), Log: l}
+		if id := linkRun(s, run); later[id] {
+			continue
+		}
 		sub, subThinking, err := readLog(l, 0)
 		if err != nil {
 			if s.UsageUnavailableReason == "" {
@@ -227,7 +285,9 @@ func readSubagents(s *analysis.Session, logs []string) []bool {
 			}
 			continue
 		}
-		run := &analysis.SubagentRun{ID: strings.TrimPrefix(LogID(l), "agent-"), Log: l}
+		if later != nil && run.CallID == "" && s.UsageUnavailableReason == "" {
+			s.UsageUnavailableReason = "subagent run " + run.ID + " cannot be placed against the request turn: " + run.UnlinkedReason
+		}
 		s.SubagentRuns = append(s.SubagentRuns, run)
 		s.Logs = append(s.Logs, l)
 		s.RecordsRead += sub.RecordsRead
