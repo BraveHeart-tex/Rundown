@@ -14,8 +14,8 @@ type Comparison struct {
 	Recurring Recurring         `json:"recurring"`
 }
 
-// Recurring lists the tools that failed at least twice in one turn in 2 or
-// more of the compared sessions. A session whose failed attempts are
+// Recurring lists the tools that failed at least twice in one turn or run
+// in 2 or more of the compared sessions. A session whose failed attempts are
 // unavailable is not covered and counts toward no tool.
 type Recurring struct {
 	Tools      []RecurringTool `json:"tools"`
@@ -23,14 +23,14 @@ type Recurring struct {
 }
 
 // RecurringTool is one recurring tool, matched by its recorded name, with
-// each session where it failed at least twice in one turn, in session order.
+// each session where it failed at least twice in one turn or run, in session order.
 type RecurringTool struct {
 	Tool     string             `json:"tool"`
 	Sessions []RecurringSession `json:"sessions"`
 }
 
 // RecurringSession is one session's repeated failures of a recurring tool:
-// its failures in the turns where it failed at least twice.
+// its failures in the turns or runs where it failed at least twice.
 type RecurringSession struct {
 	ID               string `json:"id"`
 	RepeatedFailures int    `json:"repeated_failures"`

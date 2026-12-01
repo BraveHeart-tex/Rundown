@@ -171,9 +171,9 @@ When `--limit` left rows out, a final `Showing N of M sessions.` line follows.
 | `turn-timing` | `timed_turns`, `total_turn_duration_ms`, `longest_turn_duration_ms`, `longest_turn_id`, from completed turns with available durations. The count and total are `derived`. The longest duration carries the winning turn’s `recorded` or `derived` basis. |
 | `token-usage` | `input_tokens`, `uncached_input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`; the split between subagent runs and the main thread: `subagent_runs`, `subagent_total_tokens`, `main_thread_total_tokens` (`derived`). |
 | `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log, summed per distinct response (`derived`). Codex logs and current Claude Code logs record none, so it is unavailable. |
-| `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed). |
-| `failed-attempts` | `failed_calls`, `failed_calls:<tool>` per tool, `repeated_failure_tools` (tools that failed at least twice in one turn), `subsequent_attempts`, `total_failure_to_subsequent_attempt_ms`, `longest_failure_to_subsequent_attempt_ms`, all `derived`; `permission_denials` (`recorded`), `permission_retries` (subsequent attempts after a denial, `derived`), `retry_overhead_tokens` (total tokens of the responses that issued subsequent attempts, `hypothesis`; `derived` 0 when no failure has a subsequent attempt). |
-| `next-step` | At most one suggestion, from the tools that failed at least twice in one turn. A tool denied at least twice in one turn gets a suggestion to pre-approve it (the most denied, if several); otherwise the tool with the most failed calls gets a suggestion to check why it fails. Ties go to the tool whose first failure came first. `potential_savings_tokens`: `retry_overhead_tokens` scoped to that tool's subsequent attempts (`hypothesis`). With no such tool, or with `failed-attempts` unavailable, the summary makes no suggestion and `potential_savings_tokens` is unavailable. Its evidence is that tool's failures and subsequent attempts. |
+| `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed), and `subagent_tool_calls` (Claude Code only, derived count of calls in subagent runs, zero when there are no run logs). |
+| `failed-attempts` | `failed_calls`, `failed_calls:<tool>` per tool, `repeated_failure_tools` (tools that failed at least twice in one turn or Claude Code subagent run), `subsequent_attempts`, `total_failure_to_subsequent_attempt_ms`, `longest_failure_to_subsequent_attempt_ms`, all `derived`; `permission_denials` (`recorded`), `permission_retries` (subsequent attempts after a denial, `derived`), `retry_overhead_tokens` (total tokens of the responses that issued subsequent attempts, `hypothesis`; `derived` 0 when no failure has a subsequent attempt). |
+| `next-step` | At most one suggestion, from the tools that failed at least twice in one turn or Claude Code subagent run. A tool denied at least twice in that scope gets a suggestion to pre-approve it (the most denied, if several); otherwise the tool with the most failed calls gets a suggestion to check why it fails. Ties go to the tool whose first failure came first. `potential_savings_tokens`: `retry_overhead_tokens` scoped to that tool's subsequent attempts (`hypothesis`). With no such tool, or with `failed-attempts` unavailable, the summary makes no suggestion and `potential_savings_tokens` is unavailable. Its evidence is that tool's failures and subsequent attempts. |
 
 Token totals come from the highest cumulative count in the log, which is
 `recorded`. Codex can repeat cumulative events, so Rundown never sums them.
@@ -231,17 +231,26 @@ cache-write values were zero.
 - Older Claude Code versions record `costUSD` on assistant records; those
   become the source-reported cost estimate. When only some messages record
   it, the estimate is unavailable rather than understated.
-- `tool_calls` counts `tool_use` blocks. `failed_tool_items` counts
-  `tool_result` blocks with `is_error: true`.
+- `tool_calls` counts assistant `tool_use` blocks in the main log and
+  included subagent logs. `subagent_tool_calls` counts just the calls from
+  those runs. `failed_tool_items` counts user `tool_result` blocks with
+  `is_error: true`, including those alongside text. API request telemetry
+  contributes no tool activity. Run activity adds no developer or injected
+  turns. The same spawn cutoff applies to tool activity and usage in
+  `current`. Run logs that cannot be listed, read or placed against a
+  required cutoff make `tool-activity`, `failed-attempts` and `next-step`
+  unavailable, with a reason.
 - A failed call is a `tool_result` with `is_error: true`, linked to its
-  `tool_use` by `tool_use_id`. Its subsequent attempt is the next `tool_use`
-  of the same tool in the same turn after the failed result; calls before the
-  first prompt have none. Each failure is timed from its result to that
-  attempt. `subsequent_attempts` counts distinct calls. Whether an attempt
-  retries the failure is a hypothesis. `rundown evidence <session>
-  failed-attempts` lists each failure and its subsequent attempt with their
-  log lines. If any failed result links to no recorded `tool_use`, the
-  finding is unavailable.
+  `tool_use` by `tool_use_id` in the same log. Its subsequent attempt is the
+  next call of the same tool after the failed result in the same main-thread
+  turn or subagent run. Main-thread calls before the first prompt have none.
+  Each failure is timed from its result to that attempt. `subsequent_attempts`
+  counts distinct calls. Whether an attempt retries the failure is a
+  hypothesis. Retry overhead counts the distinct responses that issued the
+  attempts and is unavailable if an issuing response lacks usage.
+  `rundown evidence <session> failed-attempts` lists each failure and its
+  subsequent attempt with their log paths and lines. If any failed result
+  links to no recorded `tool_use` in its log, the finding is unavailable.
 - A permission denial is a failed `tool_result` whose content starts with
   `The user doesn't want to proceed with this tool use.` A subsequent attempt
   after a denial is a permission-related retry; `permission_retries` counts
@@ -361,9 +370,9 @@ percentages or ranking.
 | `rows[].cells[]` | One per session, in ref order: that session's `value`, `basis`, and `reason` when unavailable. |
 | `rows[].cells[].absent` | `true` when that session reports no measurement of that name, such as `failed_calls:<tool>` for a tool it never called. `value` is `null`. Absent is not zero. |
 | `rows[].differs` | `true` only when every cell holds an available value and the values are not all equal. |
-| `recurring.tools[]` | Each tool that failed at least twice in one turn in 2 or more covered sessions, sorted by name. Tool names match as recorded; Codex and Claude Code names are not mapped to each other. |
+| `recurring.tools[]` | Each tool that failed at least twice in one turn or Claude Code subagent run in 2 or more covered sessions, sorted by name. Tool names match as recorded; Codex and Claude Code names are not mapped to each other. |
 | `recurring.tools[].tool` | The recorded tool name. |
-| `recurring.tools[].sessions[]` | Each session where that tool failed at least twice in one turn, in ref order: `id`, `repeated_failures` (that tool's failed calls in the turns where it failed at least twice, `derived`) and `evidence_command` (that session's `failed-attempts` evidence command). |
+| `recurring.tools[].sessions[]` | Each session where that tool failed at least twice in one turn or Claude Code subagent run, in ref order: `id`, `repeated_failures` (that tool's failed calls in the turns or runs where it failed at least twice, `derived`) and `evidence_command` (that session's `failed-attempts` evidence command). |
 | `recurring.not_covered[]` | Each session whose `failed-attempts` finding is unavailable, in ref order: `id` and `reason`. It counts toward no tool. |
 
 Text output renders the same rows: `- <name> (<unit>): <cell> | <cell>`, each

@@ -26,10 +26,10 @@ A conversation as identified by the coding agent. Resuming that conversation con
 A session the coding agent started on another session's behalf, such as a Codex subagent or review thread. Listings and `last` skip it; it resolves only by id, id prefix or log path.
 
 **Subagent run**:
-One subagent's work that the coding agent logs apart from the main thread of the same session, such as a Claude Code subagent log. Its token usage counts toward the session's totals.
+One subagent's work that the coding agent logs apart from the main thread of the same session, such as a Claude Code subagent log. Its token usage and recorded Claude Code tool activity count toward the session's totals.
 
 **Subsequent attempt**:
-The next call of the same tool in the same turn after that tool failed. Whether it retries the failure is a hypothesis.
+The next call of the same tool after that tool failed in the same turn or Claude Code subagent run. Whether it retries the failure is a hypothesis.
 
 **Permission denial**:
 A tool call the developer or the agent's approval policy refused, as recorded by the source log.

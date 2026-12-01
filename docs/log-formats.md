@@ -46,7 +46,9 @@ Gotchas:
 ## Claude Code
 
 - **Location**: `$CLAUDE_CONFIG_DIR/projects/<encoded-cwd>/<id>.jsonl`. When `CLAUDE_CONFIG_DIR` is unset, the root is `~/.claude/projects`. `<encoded-cwd>` is the working directory with `/` replaced by `-`, so it starts with `-`.
-- **Subagent logs**: newer versions write each subagent's records to `<encoded-cwd>/<id>/subagents/agent-<agentId>.jsonl`, beside an `agent-<agentId>.meta.json` whose `toolUseId` names the spawning Agent `tool_use` in the main log (not read yet). Records carry `isSidechain: true`, the parent's `sessionId` and `agentId`; no `message.id` seen so far repeats a main-log id, and main logs carry no inline sidechain records. A full read reads each subagent log as one subagent run: its responses join the session's usage, a `message.id` already counted is skipped, and its `costUSD` is not read. Its tool calls, outcomes and turns are not read. A subagent log that cannot be read makes token usage unavailable; a read up to a cutoff (`current`) makes it unavailable whenever subagent logs exist. `sessions` does not list subagent logs. Older versions wrote subagent records into the main log with `isSidechain: true`.
+- **Subagent logs**: newer versions write each subagent's records to `<encoded-cwd>/<id>/subagents/agent-<agentId>.jsonl`. The adjacent `agent-<agentId>.meta.json` has a `toolUseId` that names the spawning Agent (or legacy Task) call in the main log. Run records carry `isSidechain: true`, the parent's `sessionId` and `agentId`. Main logs carry no inline sidechain records in surveyed versions. Older versions wrote records with `isSidechain: true` into the main log.
+- Each run's assistant `tool_use` blocks and user `tool_result` blocks contribute to session tool activity, including results beside text in a content array. A result's `tool_use_id` links to a call in the same run log. One run is one scope for repeated failures and subsequent attempts. Evidence uses the run's log path and line. Run work contributes no turns or `costUSD`. Usage counts each response once across the session, while retry overhead uses usage from the run that issued the attempt.
+- For a finished report, a readable run counts even if its spawning call is unknown. For `current`, the spawning call's line places the run before or after the request turn. Only runs spawned before the cutoff count. Tool and token findings are unavailable if relevant run logs cannot be listed or read, or if a run cannot be placed against the cutoff. `sessions` lists main logs.
 - **Shape**: flat records with `type`, `sessionId`, `timestamp`, `uuid`, `parentUuid`, `cwd` and `version`. Rundown recognizes a Claude Code log by a `type` plus a `sessionId`, with no `payload`. Evidence names a record as `type`, or `type:subtype` for `system` records.
 - **Metadata records**: some records carry no `timestamp`, such as `file-history-snapshot`, `last-prompt`, `ai-title` and `session-owner`. The reader counts them as read, but they do not move the coverage span.
 - **Reader**: [internal/claude/reader.go](../internal/claude/reader.go)
@@ -62,7 +64,7 @@ Gotchas:
 | `user`, `tool_result` block with `is_error: true` | `content` text, optionally starting with a line `Exit code N` | Failure error line, exit code, empty-output indicator |
 | `assistant` | `message.id`, or `requestId`, plus `message.usage` | Usage for one response |
 | `assistant` | `costUSD` (older versions) | Source-reported cost estimate |
-| `assistant`, `tool_use` block | `id`, `name`, plus the record's response id | Tool call, in the current turn, issued by that response |
+| `assistant`, `tool_use` block | `id`, `name`, plus the record's response id | Tool call, in the current turn or subagent run, issued by that response |
 | `assistant`, `tool_use` block | `input.command` (Bash), `input.file_path` (Read, Edit, Write, MultiEdit), `input.notebook_path` (NotebookEdit) | Failure input summary |
 | `assistant`, final main-thread response record | `message.id` or `requestId`, `message.stop_reason`, `timestamp` | Turn completion and derived duration when the final stop reason is `end_turn` |
 | `system:turn_duration`, main thread | Nonnegative `durationMs` | Turn completion and recorded duration |
@@ -104,7 +106,7 @@ Gotchas:
 - **`system:turn_duration`** has not been seen in local 2.1.332 logs. The reader recognizes the marker shape above and can also derive durations from terminal responses.
 - **Other `system` subtypes** seen in logs: `stop_hook_summary`, `api_error`, `local_command`. They do not mark turn boundaries. `stop_hook_summary` appears only when a Stop hook is configured.
 - **Resume** appends to the existing log under the same `sessionId`, so turns before and after the gap share one session.
-- **`api-request` and `api-request-blob`** records are request telemetry. They carry no usage.
+- **`api-request` and `api-request-blob`** records are request telemetry. The reader ignores their usage and tool blocks.
 
 ## Surveying real logs
 

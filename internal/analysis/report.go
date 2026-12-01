@@ -548,17 +548,24 @@ func subagentSplit(s *Session, basis Basis, reason string, mainTotal, subagentTo
 
 func toolActivity(s *Session) Finding {
 	f := Finding{ID: "tool-activity", Title: "Tool activity"}
-	if r := s.OwnWorkUnavailableReason; r != "" {
+	if r := s.toolActivityUnavailableReason(); r != "" {
 		f.Summary = "Tool activity is unavailable: " + r + "."
 		f.Measurements = []Measurement{
 			unavailable("tool_calls", "calls", r),
 			unavailable("failed_tool_items", "items", r),
 		}
+		if s.Agent == "claude-code" {
+			f.Measurements = append(f.Measurements, unavailable("subagent_tool_calls", "calls", r))
+		}
 		return f
 	}
+	subagentCalls := 0
 	counts := map[string]int{}
 	for _, c := range s.ToolCalls {
 		counts[c.Name]++
+		if c.Run != nil {
+			subagentCalls++
+		}
 		f.evidence = append(f.evidence, evidence(c.Ref, "call to "+c.Name))
 	}
 	failed := 0
@@ -581,6 +588,10 @@ func toolActivity(s *Session) Finding {
 		f.Measurements = append(f.Measurements, Measurement{Name: "calls:" + n, Value: counts[n], Unit: "calls", Basis: Derived})
 	}
 	f.Measurements = append(f.Measurements, Measurement{Name: "failed_tool_items", Value: failed, Unit: "items", Basis: Derived})
+
+	if s.Agent == "claude-code" {
+		f.Measurements = append(f.Measurements, Measurement{Name: "subagent_tool_calls", Value: subagentCalls, Unit: "calls", Basis: Derived})
+	}
 
 	if len(s.ToolCalls) == 0 {
 		f.Summary = "No tool calls recorded."

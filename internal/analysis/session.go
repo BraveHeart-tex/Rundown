@@ -72,6 +72,8 @@ type SubagentRun struct {
 	Source string
 	// Cumulative covers only this run's own work.
 	Cumulative *UsageRecord
+	// Responses holds usage from this log before session-wide deduplication.
+	Responses []UsageRecord
 	// CallID names the spawning call and Turn holds its turn, when recorded.
 	CallID string
 	Turn   *Turn
@@ -89,8 +91,10 @@ type ToolCall struct {
 	ID string
 	// Turn is the turn the call was made in, or nil before any turn.
 	Turn *Turn
+	// Run is the subagent run that made the call, or nil for the main thread.
+	Run *SubagentRun
 	// ResponseID is the UsageRecord.ResponseID of the response that issued
-	// the call, when the source links them.
+	// the call in its log, when the source links them.
 	ResponseID string
 	// Input summarizes the recorded tool input when the source provides it.
 	Input string
@@ -161,6 +165,8 @@ type Session struct {
 
 	ToolCalls    []ToolCall
 	ToolOutcomes []ToolOutcome
+	// ToolActivityUnavailableReason explains a gap in tool calls or outcomes.
+	ToolActivityUnavailableReason string
 	// ToolResultsLinked reports that the reader links every tool outcome it
 	// can to its call through CallID.
 	ToolResultsLinked bool
@@ -182,6 +188,13 @@ type Session struct {
 	// Cutoff, when set, is the start of the turn that requested this
 	// current-conversation analysis. The session holds only records before it.
 	Cutoff *Cutoff
+}
+
+func (s *Session) toolActivityUnavailableReason() string {
+	if s.OwnWorkUnavailableReason != "" {
+		return s.OwnWorkUnavailableReason
+	}
+	return s.ToolActivityUnavailableReason
 }
 
 // Cutoff is the start record of the turn that requested a

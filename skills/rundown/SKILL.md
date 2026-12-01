@@ -66,6 +66,10 @@ spawn call precedes the cutoff. Nested runs follow their spawn links to the root
 If any thread cannot be placed, report the reason given for the unavailable token
 totals and subagent split.
 
+For Claude Code, `current` includes a subagent run's usage and tool activity when
+its spawning call precedes the cutoff. If any run cannot be placed, report the
+reason given for the unavailable token and tool findings.
+
 ## Result meanings
 
 - Lead with each finding's `summary`, then the measurements the user asked about.
@@ -79,7 +83,8 @@ totals and subagent split.
   duration carries its own basis. Cite both endpoints for a derived duration.
 - `cost-estimate` is only what the log itself reported; unavailable is the normal case.
 - `failed-attempts` pairs each failed call with the next call of the same tool in its
-  turn. Call that a subsequent attempt; that it retries the failure is a hypothesis.
+  turn or Claude Code subagent run. Call it a subsequent attempt. Whether it retries
+  the failure is a hypothesis.
 - `retry_overhead_tokens` has basis `hypothesis`: it counts the responses that issued
   subsequent attempts, assuming they were spent on retries. Report it as an estimate.
 
@@ -87,8 +92,9 @@ totals and subagent split.
 
 - Report each row's cells per session; `differs` only says the values are unequal.
 - An `absent` cell means that session reports no such measurement, not zero.
-- `recurring.tools` lists tools that failed at least twice in one turn in 2+ sessions;
-  name any `recurring.not_covered` session, which could not count toward recurrence.
+- `recurring.tools` lists tools that failed at least twice in one turn or Claude Code subagent
+  run in 2+ sessions. Name any `recurring.not_covered` session, which could not count
+  toward recurrence.
 - Name coverage gaps (interrupted turns, unavailable cells) before stating a difference.
 - Leave judgments about which session was more efficient to the user.
 - `"outcome": "duplicate_session"` (exit `1`): two refs name one session; ask for another.

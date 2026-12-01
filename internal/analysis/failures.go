@@ -9,16 +9,34 @@ import (
 )
 
 // failure is a failed tool outcome linked to its call, with the call's
-// subsequent attempt when the turn has one.
+// subsequent attempt when the turn or subagent run has one.
 type failure struct {
 	outcome ToolOutcome
 	call    ToolCall
 	attempt *ToolCall
 }
 
+type failureScope struct {
+	turn *Turn
+	run  *SubagentRun
+}
+
+func (c ToolCall) failureScope() failureScope {
+	return failureScope{turn: c.Turn, run: c.Run}
+}
+
+func (s *Session) failureScopeLabel() string {
+	for _, c := range s.ToolCalls {
+		if c.Run != nil {
+			return "turn or subagent run"
+		}
+	}
+	return "turn"
+}
+
 // failedAttempts reports failed tool calls, tools that failed at least twice
-// in one turn, and each failure's subsequent attempt: the next call of the
-// same tool in the same turn after the failure was recorded.
+// in one turn or run, and each failure's subsequent attempt: the next call of the
+// same tool in the same turn or run after the failure was recorded.
 func failedAttempts(s *Session) Finding {
 	f := Finding{ID: "failed-attempts", Title: "Failed attempts"}
 	allUnavailable := func(reason string) Finding {
@@ -120,10 +138,11 @@ func failedAttempts(s *Session) Finding {
 		f.Summary = "No failed tool calls recorded."
 		return f
 	}
-	f.Summary = fmt.Sprintf("%d failed tool calls across %d tools; %d subsequent attempts followed them in the same turn.",
-		failed, len(perTool), len(attempts))
+	scope := s.failureScopeLabel()
+	f.Summary = fmt.Sprintf("%d failed tool calls across %d tools; %d subsequent attempts followed them in the same %s.",
+		failed, len(perTool), len(attempts), scope)
 	if len(repeatedNames) > 0 {
-		f.Summary += " Failed at least twice in one turn: " + strings.Join(repeatedNames, ", ") + "."
+		f.Summary += " Failed at least twice in one " + scope + ": " + strings.Join(repeatedNames, ", ") + "."
 	}
 	if s.DenialsUnavailableReason == "" && denials > 0 {
 		f.Summary += fmt.Sprintf(" Permission denials: %d, with %d subsequent attempts after them.", denials, len(permissionRetries))
@@ -138,43 +157,46 @@ func failedAttempts(s *Session) Finding {
 }
 
 // linkFailures links each failed call to its call and subsequent attempt:
-// the next call of the same tool in the same turn after the failure was
+// the next call of the same tool in the same turn or run after the failure was
 // recorded. A non-empty reason says why failures cannot be linked.
 func linkFailures(s *Session) ([]failure, string) {
-	if s.OwnWorkUnavailableReason != "" {
-		return nil, s.OwnWorkUnavailableReason
+	if reason := s.toolActivityUnavailableReason(); reason != "" {
+		return nil, reason
 	}
 	if !s.ToolResultsLinked {
 		return nil, "this source's tool results are not linked to their calls"
 	}
-	calls := map[string]int{}
+	type callKey struct{ log, id string }
+	calls := map[callKey]int{}
 	for i, c := range s.ToolCalls {
 		if c.ID != "" {
-			calls[c.ID] = i
+			calls[callKey{c.Log, c.ID}] = i
 		}
 	}
 	var failures []failure
 	failed, unlinked := 0, 0
 	// A call can record more than one failure, such as a failed item and a
 	// non-zero exit code; it counts once, from its first.
-	seen := map[string]bool{}
+	seen := map[callKey]bool{}
 	for _, o := range s.ToolOutcomes {
-		if !o.Failed || (o.CallID != "" && seen[o.CallID]) {
+		key := callKey{o.Log, o.CallID}
+		if !o.Failed || (o.CallID != "" && seen[key]) {
 			continue
 		}
 		if o.CallID != "" {
-			seen[o.CallID] = true
+			seen[key] = true
 		}
 		failed++
-		i, ok := calls[o.CallID]
+		i, ok := calls[key]
 		if o.CallID == "" || !ok {
 			unlinked++
 			continue
 		}
 		fl := failure{outcome: o, call: s.ToolCalls[i]}
+		scope := fl.call.failureScope()
 		for j := range s.ToolCalls {
 			c := &s.ToolCalls[j]
-			if fl.call.Turn != nil && c.Turn == fl.call.Turn && c.Name == fl.call.Name &&
+			if scope != (failureScope{}) && c.failureScope() == scope && c.Name == fl.call.Name &&
 				c.Log == o.Log && c.Line > o.Line {
 				fl.attempt = c
 				break
@@ -188,24 +210,24 @@ func linkFailures(s *Session) ([]failure, string) {
 	return failures, ""
 }
 
-// repeatedTools returns the tools that failed at least twice in one turn,
+// repeatedTools returns the tools that failed at least twice in one turn or run,
 // counting only denials when deniedOnly is set. Each tool maps to its
-// repeated failure count: its failures in the turns where it failed at least
+// repeated failure count: its failures in the turns or runs where it failed at least
 // twice.
 func repeatedTools(failures []failure, deniedOnly bool) map[string]int {
-	perTurn := map[*Turn]map[string]int{}
+	perScope := map[failureScope]map[string]int{}
 	for _, fl := range failures {
-		t := fl.call.Turn
-		if t == nil || (deniedOnly && !fl.outcome.Denied) {
+		scope := fl.call.failureScope()
+		if scope == (failureScope{}) || (deniedOnly && !fl.outcome.Denied) {
 			continue
 		}
-		if perTurn[t] == nil {
-			perTurn[t] = map[string]int{}
+		if perScope[scope] == nil {
+			perScope[scope] = map[string]int{}
 		}
-		perTurn[t][fl.call.Name]++
+		perScope[scope][fl.call.Name]++
 	}
 	repeated := map[string]int{}
-	for _, tools := range perTurn {
+	for _, tools := range perScope {
 		for name, n := range tools {
 			if n >= 2 {
 				repeated[name] += n
@@ -222,8 +244,12 @@ func failureEvidence(fl failure) []EvidenceItem {
 		failedAs = "was denied"
 	}
 	if fl.attempt == nil {
-		return []EvidenceItem{fl.evidence(fmt.Sprintf("%s call %s %s; no subsequent attempt in its turn",
-			fl.call.Name, fl.call.ID, failedAs))}
+		scope := "turn"
+		if fl.call.Run != nil {
+			scope = "subagent run"
+		}
+		return []EvidenceItem{fl.evidence(fmt.Sprintf("%s call %s %s; no subsequent attempt in its %s",
+			fl.call.Name, fl.call.ID, failedAs, scope))}
 	}
 	after := "time unavailable"
 	if !fl.outcome.Timestamp.IsZero() && !fl.attempt.Timestamp.IsZero() {
@@ -269,19 +295,30 @@ func retryOverhead(s *Session, name string, attempts map[*ToolCall]bool) Measure
 	if len(attempts) == 0 {
 		return Measurement{Name: name, Value: int64(0), Unit: unit, Basis: Derived}
 	}
-	usage := map[string]int64{}
-	for _, r := range s.Responses {
-		usage[r.ResponseID] = r.Usage.Total
+	type issuer struct {
+		run *SubagentRun
+		id  string
 	}
-	issuers := map[string]bool{}
+	usage := map[issuer]int64{}
+	for _, r := range s.Responses {
+		if r.Run == nil {
+			usage[issuer{id: r.ResponseID}] = r.Usage.Total
+		}
+	}
+	for _, run := range s.SubagentRuns {
+		for _, r := range run.Responses {
+			usage[issuer{run, r.ResponseID}] = r.Usage.Total
+		}
+	}
+	issuers := map[issuer]bool{}
 	for c := range attempts {
-		issuers[c.ResponseID] = true
+		issuers[issuer{c.Run, c.ResponseID}] = true
 	}
 	var sum int64
 	missing := 0
-	for id := range issuers {
-		total, ok := usage[id]
-		if id == "" || !ok {
+	for response := range issuers {
+		total, ok := usage[response]
+		if response.id == "" || !ok {
 			missing++
 			continue
 		}

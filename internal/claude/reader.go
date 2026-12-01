@@ -222,7 +222,8 @@ func Read(path string) (*analysis.Session, error) {
 // before is 0. A log with no records before that line reads as an empty
 // session. It also reads the session's subagent logs; a read up to a line
 // keeps only the runs spawned by an Agent call before it, and its token
-// usage is unavailable when a run cannot be placed against that line.
+// usage and tool activity are unavailable when a run cannot be placed
+// against that line.
 func ReadBefore(path string, before int) (*analysis.Session, error) {
 	s, thinking, err := readLog(path, before)
 	if err != nil {
@@ -231,7 +232,7 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 	logs, err := subagentLogs(path)
 	switch {
 	case err != nil:
-		s.UsageUnavailableReason = err.Error()
+		s.ToolActivityUnavailableReason = err.Error()
 	case len(logs) > 0:
 		var later map[string]bool
 		if before > 0 {
@@ -243,6 +244,7 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 		}
 		thinking = append(thinking, readSubagents(s, logs, later)...)
 	}
+	s.UsageUnavailableReason = s.ToolActivityUnavailableReason
 	recorded := 0
 	for _, ok := range thinking {
 		if ok {
@@ -274,10 +276,10 @@ func agentCalls(full, cut *analysis.Session) map[string]bool {
 	return ids
 }
 
-// linkRun links run to the Agent call in s named by the toolUseId of its
-// log's meta file, agent-<agentId>.meta.json, and returns that toolUseId.
+// linkRun links run to the main-thread Agent call named by toolUseId in
+// agent-<agentId>.meta.json and returns that toolUseId.
 // A run it cannot link gets an UnlinkedReason.
-func linkRun(s *analysis.Session, run *analysis.SubagentRun) string {
+func linkRun(mainCalls []analysis.ToolCall, run *analysis.SubagentRun) string {
 	meta := strings.TrimSuffix(run.Log, ".jsonl") + ".meta.json"
 	data, err := os.ReadFile(meta)
 	if err != nil {
@@ -291,7 +293,7 @@ func linkRun(s *analysis.Session, run *analysis.SubagentRun) string {
 		run.UnlinkedReason = filepath.Base(meta) + " records no toolUseId"
 		return ""
 	}
-	for _, c := range s.ToolCalls {
+	for _, c := range mainCalls {
 		if c.ID == m.ToolUseID && agentTools[c.Name] {
 			run.CallID, run.Turn = c.ID, c.Turn
 			return m.ToolUseID
@@ -322,39 +324,47 @@ func subagentLogs(path string) ([]string, error) {
 	return logs, nil
 }
 
-// readSubagents adds each subagent log's responses to s as one subagent run
+// readSubagents adds each subagent log's responses and tool activity as one run
 // linked to its spawning Agent call, and returns whether each added response
 // records thinking tokens. A response whose message id s already holds
 // counts once. Costs are not read: the main log's cost covers its
 // subagents. A log that cannot be read makes the session's token usage
-// unavailable. When later is not nil, s is cut at a line: a run spawned by a
-// call in later is left out, and a run that cannot be linked makes the
-// token usage unavailable, since it cannot be placed against the cut.
+// and tool activity unavailable. When later is not nil, a run spawned by
+// a call in later is left out. An unlinked run makes those findings
+// unavailable because it cannot be placed against the cutoff.
 func readSubagents(s *analysis.Session, logs []string, later map[string]bool) []bool {
 	seen := map[string]bool{}
 	for _, r := range s.Responses {
 		seen[r.ResponseID] = true
 	}
+	mainCalls := s.ToolCalls
 	var thinking []bool
 	for _, l := range logs {
 		run := &analysis.SubagentRun{ID: strings.TrimPrefix(LogID(l), "agent-"), Log: l}
-		if id := linkRun(s, run); later[id] {
+		if id := linkRun(mainCalls, run); later[id] {
 			continue
 		}
 		sub, subThinking, err := readLog(l, 0)
 		if err != nil {
-			if s.UsageUnavailableReason == "" {
-				s.UsageUnavailableReason = "a subagent log cannot be read: " + err.Error()
+			if s.ToolActivityUnavailableReason == "" {
+				s.ToolActivityUnavailableReason = "a subagent log cannot be read: " + err.Error()
 			}
 			continue
 		}
-		if later != nil && run.CallID == "" && s.UsageUnavailableReason == "" {
-			s.UsageUnavailableReason = "subagent run " + run.ID + " cannot be placed against the request turn: " + run.UnlinkedReason
+		if later != nil && run.CallID == "" && s.ToolActivityUnavailableReason == "" {
+			s.ToolActivityUnavailableReason = "subagent run " + run.ID + " cannot be placed against the request turn: " + run.UnlinkedReason
 		}
+		run.Responses = sub.Responses
 		s.SubagentRuns = append(s.SubagentRuns, run)
 		s.Logs = append(s.Logs, l)
 		s.RecordsRead += sub.RecordsRead
 		s.RecordsSkipped += sub.RecordsSkipped
+		for _, c := range sub.ToolCalls {
+			c.Run = run
+			c.Turn = nil
+			s.ToolCalls = append(s.ToolCalls, c)
+		}
+		s.ToolOutcomes = append(s.ToolOutcomes, sub.ToolOutcomes...)
 		for i, r := range sub.Responses {
 			// A line-numbered id names a record, not a message, so it can
 			// repeat across logs without naming the same response.

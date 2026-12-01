@@ -602,6 +602,11 @@ func TestClaudeOverviewReportsNoSubagentRunsWithoutSubagentLogs(t *testing.T) {
 	assertMeasurement(t, f, "subagent_runs", 0, "derived")
 	assertMeasurement(t, f, "subagent_total_tokens", 0, "derived")
 	assertMeasurement(t, f, "main_thread_total_tokens", total.Value.(float64), "derived")
+	activity := findFinding(t, o, "tool-activity")
+	assertMeasurement(t, activity, "subagent_tool_calls", 0, "derived")
+	assertMeasurement(t, activity, "tool_calls", 5, "derived")
+	assertMeasurement(t, activity, "calls:Bash", 3, "derived")
+	assertMeasurement(t, activity, "failed_tool_items", 1, "derived")
 }
 
 func TestClaudeOverviewShowsTokensUnavailableWhenASubagentLogCannotBeRead(t *testing.T) {

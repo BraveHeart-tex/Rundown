@@ -6,9 +6,9 @@ import (
 )
 
 // nextStep suggests at most one improvement, from the tools that failed at
-// least twice in one turn. A tool denied at least twice in one turn gets a
-// suggestion to pre-approve it; otherwise the tool with the most failed calls
-// gets a suggestion to check why it fails. Ties go to the tool whose first
+// least twice in one turn or run. A tool denied at least twice in that scope
+// gets a suggestion to pre-approve it. Otherwise, the tool with the most failed
+// calls gets a suggestion to check why it fails. Ties go to the tool whose first
 // failure came first.
 func nextStep(s *Session) Finding {
 	const savings, unit = "potential_savings_tokens", "tokens"
@@ -20,6 +20,14 @@ func nextStep(s *Session) Finding {
 		return f
 	}
 
+	scope := s.failureScopeLabel()
+	if scope != "turn" {
+		// The reader appends runs by log path. Order their failures with
+		// main-thread failures by recorded time before breaking ties.
+		sort.SliceStable(failures, func(i, j int) bool {
+			return failures[i].outcome.Timestamp.Before(failures[j].outcome.Timestamp)
+		})
+	}
 	failedCalls := map[string]int{}
 	denials := map[string]int{}
 	first := map[string]int{}
@@ -55,16 +63,16 @@ func nextStep(s *Session) Finding {
 	var tool string
 	if s.DenialsUnavailableReason == "" {
 		if tool = pick(repeatedTools(failures, true), denials); tool != "" {
-			f.Summary = fmt.Sprintf("Pre-approve %s: it was denied at least twice in one turn.", tool)
+			f.Summary = fmt.Sprintf("Pre-approve %s: it was denied at least twice in one %s.", tool, scope)
 		}
 	}
 	if tool == "" {
 		if tool = pick(repeatedTools(failures, false), failedCalls); tool != "" {
-			f.Summary = fmt.Sprintf("Check why %s fails: it failed %d times, at least twice in one turn.", tool, failedCalls[tool])
+			f.Summary = fmt.Sprintf("Check why %s fails: it failed %d times, at least twice in one %s.", tool, failedCalls[tool], scope)
 		}
 	}
 	if tool == "" {
-		const reason = "no tool failed at least twice in one turn"
+		reason := "no tool failed at least twice in one " + scope
 		f.Summary = "No suggestion: " + reason + "."
 		f.Measurements = []Measurement{unavailable(savings, unit, reason)}
 		return f

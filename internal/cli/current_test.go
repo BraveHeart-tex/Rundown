@@ -246,12 +246,19 @@ func TestClaudeOverviewCurrentLeavesOutSubagentRunsSpawnedAfterTheCutoff(t *test
 	installClaudeSubagent(t, log, "a1", claudeSubagentsDir+"agent-a1.jsonl", "toolu_1")
 	installClaudeSubagent(t, log, "a2", claudeSubagentsDir+"agent-a2.jsonl", "toolu_5")
 
-	f := findFinding(t, overviewJSON(t, env, "current"), "token-usage")
+	o := overviewJSON(t, env, "current")
+	f := findFinding(t, o, "token-usage")
 	assertMeasurement(t, f, "subagent_runs", 1, "derived")
 	assertMeasurement(t, f, "subagent_total_tokens", 1056, "derived")
 	if m := findMeasurement(t, f, "total_tokens"); m.Basis != "derived" {
 		t.Errorf("total_tokens = %+v, want derived", m)
 	}
+	activity := findFinding(t, o, "tool-activity")
+	assertMeasurement(t, activity, "subagent_tool_calls", 4, "derived")
+	assertMeasurement(t, activity, "tool_calls", 8, "derived")
+	assertMeasurement(t, activity, "calls:Bash", 3, "derived")
+	assertMeasurement(t, activity, "failed_tool_items", 4, "derived")
+	assertMeasurement(t, findFinding(t, o, "failed-attempts"), "failed_calls", 4, "derived")
 }
 
 func TestClaudeOverviewCurrentShowsTokensUnavailableForAnUnlinkedSubagentRun(t *testing.T) {
