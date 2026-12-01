@@ -88,9 +88,12 @@ session.
 
 `"outcome": "ambiguous_session"` (exit `1`) means the reference matched several
 sessions. Show each match's `id`, `agent`, `cwd` and `last_event_at`, ask the user which
-one, then rerun with that `id`.
+one, then rerun with that `id`. When `truncated` is true, say `total` sessions matched and
+offer a longer prefix.
 
 ## Evidence requests
 
 Run the finding's `evidence_command` with `--json` added. Answer from its `evidence[]`
-items, citing each `log`, `line` and `detail`.
+items, citing each `log`, `line` and `detail`. It returns at most 20 items; when
+`truncated` is true, say it shows that many of `total`, and add `--limit 0` only if the
+answer needs every item.

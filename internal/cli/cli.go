@@ -26,7 +26,7 @@ const (
 
 const usage = `Usage:
   rundown overview [--json] <session>
-  rundown evidence [--json] <session> <finding-id>
+  rundown evidence [--json] [--limit <n>] <session> <finding-id>
   rundown sessions [--json] [--agent codex|claude-code]
                    [--project <dir> | --all-projects] [--limit <n>]
   rundown compare [--json] <session> <session> [<session>...]
@@ -35,6 +35,7 @@ const usage = `Usage:
 for the most recent prior session in this directory, "current" for the
 earlier turns of the conversation running rundown, or a path to a session
 log. compare takes 2 to 5 sessions and does not accept "current".
+evidence returns at most 20 records unless --limit says otherwise; 0 returns all.
 `
 
 // errUsage marks an invalid invocation.
@@ -142,19 +143,29 @@ func overview(args []string, stdout io.Writer, getenv func(string) string) error
 	return writeOverviewText(stdout, r)
 }
 
+// defaultEvidenceLimit bounds evidence output so it stays a small part of an
+// agent's context.
+const defaultEvidenceLimit = 20
+
 // evidenceResult is the JSON result of the evidence command.
 type evidenceResult struct {
 	SessionID string                  `json:"session_id"`
 	Finding   *analysis.Finding       `json:"finding"`
 	Evidence  []analysis.EvidenceItem `json:"evidence"`
+	Total     int                     `json:"total"`
+	Truncated bool                    `json:"truncated"`
 }
 
 func evidence(args []string, stdout io.Writer, getenv func(string) string) error {
 	fs := flag.NewFlagSet("evidence", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "emit JSON")
+	limit := fs.Int("limit", defaultEvidenceLimit, "maximum evidence records; 0 for all")
 	pos, err := parseArgs(fs, args, "<session>", "<finding-id>")
 	if err != nil {
 		return err
+	}
+	if *limit < 0 {
+		return errUsage{fmt.Sprintf("--limit takes 0 or a positive integer, got %d", *limit)}
 	}
 	r, err := loadReport(pos[0], getenv)
 	if err != nil {
@@ -164,11 +175,12 @@ func evidence(args []string, stdout io.Writer, getenv func(string) string) error
 	if !ok {
 		return fmt.Errorf("unknown finding %q; available: %s", pos[1], strings.Join(r.FindingIDs(), ", "))
 	}
-	items := f.Evidence()
+	items, total := f.Evidence(*limit)
 	if *asJSON {
-		return writeJSON(stdout, evidenceResult{SessionID: r.Session.ID, Finding: f, Evidence: items})
+		return writeJSON(stdout, evidenceResult{SessionID: r.Session.ID, Finding: f, Evidence: items,
+			Total: total, Truncated: len(items) < total})
 	}
-	return writeEvidenceText(stdout, r, f, items)
+	return writeEvidenceText(stdout, r, f, items, total)
 }
 
 const (
@@ -324,9 +336,11 @@ func projectDir(dir string) (string, error) {
 
 // ambiguousOutcome is the JSON result for a session id matching several logs.
 type ambiguousOutcome struct {
-	Outcome string         `json:"outcome"`
-	Session string         `json:"session"`
-	Matches []sessionMatch `json:"matches"`
+	Outcome   string         `json:"outcome"`
+	Session   string         `json:"session"`
+	Matches   []sessionMatch `json:"matches"`
+	Total     int            `json:"total"`
+	Truncated bool           `json:"truncated"`
 }
 
 // sessionMatch is one session an ambiguous reference matches. Fields other
@@ -369,7 +383,8 @@ func outcome(err error, asJSON bool, stdout io.Writer) error {
 	case !errors.As(err, &amb):
 		return err
 	}
-	o := ambiguousOutcome{Outcome: "ambiguous_session", Session: amb.Ref}
+	o := ambiguousOutcome{Outcome: "ambiguous_session", Session: amb.Ref,
+		Total: amb.Total, Truncated: len(amb.Matches) < amb.Total}
 	for _, m := range amb.Matches {
 		sm := sessionMatch{ID: m.ID, Agent: m.Agent, CWD: m.CWD, Log: m.Log}
 		if !m.LastEvent.IsZero() {

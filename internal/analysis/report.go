@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Basis says how a measurement relates to the source log.
@@ -36,6 +37,9 @@ type Finding struct {
 	EvidenceCommand string        `json:"evidence_command"`
 
 	evidence []EvidenceItem
+	// ranked keeps the heaviest items, rather than the first, when the
+	// evidence is limited.
+	ranked bool
 	// repeated maps each tool that failed at least twice in one turn to its
 	// repeated failure count; set by failed-attempts when available.
 	repeated map[string]int
@@ -48,7 +52,13 @@ type EvidenceItem struct {
 	Timestamp string `json:"timestamp"`
 	Record    string `json:"record"`
 	Detail    string `json:"detail"`
+
+	// weight orders items of a ranked finding for limiting; higher is kept.
+	weight int64
 }
+
+// maxDetail caps the runes in an evidence item's detail.
+const maxDetail = 300
 
 // SessionInfo identifies the analyzed session.
 type SessionInfo struct {
@@ -114,13 +124,30 @@ func (r *Report) FindingIDs() []string {
 	return ids
 }
 
-// Evidence returns the source records that support the finding.
-// The result is never nil.
-func (f *Finding) Evidence() []EvidenceItem {
-	if f.evidence == nil {
-		return []EvidenceItem{}
+// Evidence returns at most limit of the source records that support the
+// finding, in log order, and how many there are in all. A limit of 0 returns
+// every record. A ranked finding keeps its heaviest records; others keep their
+// first. The result is never nil.
+func (f *Finding) Evidence(limit int) (items []EvidenceItem, total int) {
+	total = len(f.evidence)
+	if limit == 0 || total <= limit {
+		return append([]EvidenceItem{}, f.evidence...), total
 	}
-	return f.evidence
+	if !f.ranked {
+		return append([]EvidenceItem{}, f.evidence[:limit]...), total
+	}
+	order := make([]int, total)
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(a, b int) bool { return f.evidence[order[a]].weight > f.evidence[order[b]].weight })
+	kept := order[:limit]
+	sort.Ints(kept)
+	items = make([]EvidenceItem, limit)
+	for i, k := range kept {
+		items[i] = f.evidence[k]
+	}
+	return items, total
 }
 
 // Build analyzes a session. ref is the session reference the caller used; it
@@ -171,7 +198,15 @@ func unavailable(name, unit, reason string) Measurement {
 func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
 func evidence(ref Ref, detail string) EvidenceItem {
-	return EvidenceItem{Log: ref.Log, Line: ref.Line, Timestamp: formatTime(ref.Timestamp), Record: ref.Record, Detail: detail}
+	return EvidenceItem{Log: ref.Log, Line: ref.Line, Timestamp: formatTime(ref.Timestamp), Record: ref.Record, Detail: capDetail(detail)}
+}
+
+// capDetail cuts detail to maxDetail runes, ending a cut detail in "…".
+func capDetail(detail string) string {
+	if utf8.RuneCountInString(detail) <= maxDetail {
+		return detail
+	}
+	return string([]rune(detail)[:maxDetail-1]) + "…"
 }
 
 func coverage(s *Session) Coverage {
@@ -306,7 +341,8 @@ func turnTiming(s *Session) Finding {
 func formatMS(v int64) string { return (time.Duration(v) * time.Millisecond).String() }
 
 func tokenUsage(s *Session) Finding {
-	f := Finding{ID: "token-usage", Title: "Token usage"}
+	// Limited evidence keeps the largest responses and the cumulative total.
+	f := Finding{ID: "token-usage", Title: "Token usage", ranked: true}
 	if r := s.OwnWorkUnavailableReason; r != "" {
 		f.Summary = "Token usage is unavailable: " + r + "."
 		for _, n := range []string{"input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"} {
@@ -332,7 +368,9 @@ func tokenUsage(s *Session) Finding {
 			subagentTotal += r.Usage.Total
 			detail = "subagent run " + r.Run.ID + " " + detail
 		}
-		f.evidence = append(f.evidence, evidence(r.Ref, detail))
+		item := evidence(r.Ref, detail)
+		item.weight = r.Usage.Total
+		f.evidence = append(f.evidence, item)
 	}
 
 	var totals TokenUsage
@@ -343,8 +381,9 @@ func tokenUsage(s *Session) Finding {
 		basis, unavailableReason = Unavailable, s.UsageUnavailableReason
 	case s.Cumulative != nil:
 		totals, basis = s.Cumulative.Usage, Recorded
-		f.evidence = append(f.evidence, evidence(s.Cumulative.Ref,
-			fmt.Sprintf("latest cumulative total: %d tokens", totals.Total)))
+		item := evidence(s.Cumulative.Ref, fmt.Sprintf("latest cumulative total: %d tokens", totals.Total))
+		item.weight = math.MaxInt64
+		f.evidence = append(f.evidence, item)
 	case len(s.Responses) > 0:
 		totals, basis = sum, Derived
 	default:

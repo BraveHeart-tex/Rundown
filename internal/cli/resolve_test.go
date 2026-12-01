@@ -88,9 +88,9 @@ func TestOverviewResolvesUniqueIDPrefix(t *testing.T) {
 
 func TestOverviewListsEnrichedMatchesForAmbiguousPrefix(t *testing.T) {
 	codexHome, claudeDir := t.TempDir(), t.TempDir()
-	for i := range 11 {
+	for i := range 10 {
 		writeCodexLog(t, codexHome, "abc0000"+string(rune('a'+i)), "/work/a",
-			"2026-11-01T08:00:00Z", "2026-11-01T08:"+string(rune('1'+i/10))+string(rune('0'+i%10))+":00Z")
+			"2026-11-01T08:00:00Z", "2026-11-01T08:1"+string(rune('0'+i))+":00Z")
 	}
 	claudeLog := writeClaudeLog(t, claudeDir, "-work-b", "abc0000z", "/work/b", "2026-11-01T09:00:00Z", "2026-11-01T09:30:00Z")
 	env := lastEnv(codexHome, claudeDir, nil)
@@ -99,24 +99,46 @@ func TestOverviewListsEnrichedMatchesForAmbiguousPrefix(t *testing.T) {
 	if r.code != 1 {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
-	var out struct {
-		Outcome string          `json:"outcome"`
-		Session string          `json:"session"`
-		Matches []listedSession `json:"matches"`
-	}
-	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil {
-		t.Fatalf("stdout is not one JSON object: %v\n%s", err, r.stdout)
-	}
+	out := ambiguousJSON(t, r)
 	if out.Outcome != "ambiguous_session" || out.Session != "abc" || len(out.Matches) != 10 {
 		t.Fatalf("outcome = %s %q with %d matches, want ambiguous_session with 10", out.Outcome, out.Session, len(out.Matches))
+	}
+	if out.Total != 11 || !out.Truncated {
+		t.Errorf("total %d, truncated %v; want 11, true", out.Total, out.Truncated)
 	}
 	want := listedSession{ID: "abc0000z", Agent: "claude-code", CWD: "/work/b", LastEventAt: "2026-11-01T09:30:00Z", Log: claudeLog}
 	if out.Matches[0] != want {
 		t.Errorf("newest match = %+v, want %+v", out.Matches[0], want)
 	}
-	if out.Matches[1].ID != "abc0000k" || out.Matches[1].Agent != "codex" || out.Matches[1].CWD != "/work/a" {
-		t.Errorf("second match = %+v, want abc0000k from codex", out.Matches[1])
+	if out.Matches[1].ID != "abc0000j" || out.Matches[1].Agent != "codex" || out.Matches[1].CWD != "/work/a" {
+		t.Errorf("second match = %+v, want abc0000j from codex", out.Matches[1])
 	}
+
+	two := t.TempDir()
+	writeCodexLog(t, two, "abd0000a", "/work/a", "2026-11-01T08:00:00Z", "2026-11-01T08:10:00Z")
+	writeCodexLog(t, two, "abd0000b", "/work/a", "2026-11-01T08:00:00Z", "2026-11-01T08:20:00Z")
+	r = run(t, lastEnv(two, t.TempDir(), nil), "overview", "--json", "abd")
+	if out := ambiguousJSON(t, r); r.code != 1 || len(out.Matches) != 2 || out.Total != 2 || out.Truncated {
+		t.Errorf("two matches: exit %d, %d matches, total %d, truncated %v; want 1, 2, 2, false",
+			r.code, len(out.Matches), out.Total, out.Truncated)
+	}
+}
+
+type ambiguousResult struct {
+	Outcome   string          `json:"outcome"`
+	Session   string          `json:"session"`
+	Matches   []listedSession `json:"matches"`
+	Total     int             `json:"total"`
+	Truncated bool            `json:"truncated"`
+}
+
+func ambiguousJSON(t *testing.T, r result) ambiguousResult {
+	t.Helper()
+	var out ambiguousResult
+	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil {
+		t.Fatalf("stdout is not one JSON object: %v\n%s", err, r.stdout)
+	}
+	return out
 }
 
 func TestOverviewLastFromCodexSkipsNewerThreads(t *testing.T) {

@@ -53,7 +53,7 @@ func writeFinding(b *strings.Builder, f *analysis.Finding) {
 	}
 }
 
-func writeEvidenceText(w io.Writer, r *analysis.Report, f *analysis.Finding, items []analysis.EvidenceItem) error {
+func writeEvidenceText(w io.Writer, r *analysis.Report, f *analysis.Finding, items []analysis.EvidenceItem, total int) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Session %s\n", r.Session.ID)
 	writeFinding(&b, f)
@@ -63,6 +63,11 @@ func writeEvidenceText(w io.Writer, r *analysis.Report, f *analysis.Finding, ite
 	for _, e := range items {
 		fmt.Fprintf(&b, "%s:%d  %s  %s  %s\n", e.Log, e.Line, e.Timestamp, e.Record, e.Detail)
 	}
+	fmt.Fprintf(&b, "Showing %d of %d records", len(items), total)
+	if len(items) < total {
+		b.WriteString("; --limit 0 shows all")
+	}
+	b.WriteString(".\n")
 	_, err := io.WriteString(w, b.String())
 	return err
 }

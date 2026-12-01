@@ -6,7 +6,7 @@
 go install github.com/BraveHeart-tex/Rundown/cmd/rundown@latest
 
 rundown overview [--json] <session>
-rundown evidence [--json] <session> <finding-id>
+rundown evidence [--json] [--limit <n>] <session> <finding-id>
 rundown sessions [--json] [--agent codex|claude-code] [--project <dir>]
 rundown compare [--json] <session> <session> [<session>...]
 ```
@@ -71,11 +71,12 @@ With `--json`, stdout carries that outcome, with at most 10 matches, newest
 last recorded event first:
 
 ```json
-{"outcome": "ambiguous_session", "session": "<ref>", "matches": [{"id": "<id>", "agent": "codex", "cwd": "<dir>", "last_event_at": "<time>", "log": "<path>"}]}
+{"outcome": "ambiguous_session", "session": "<ref>", "matches": [{"id": "<id>", "agent": "codex", "cwd": "<dir>", "last_event_at": "<time>", "log": "<path>"}], "total": 17, "truncated": true}
 ```
 
 Match fields mean the same as in [listing sessions](#listing-sessions). A match
-whose log cannot be read carries only `log`.
+whose log cannot be read carries only `log`. `total` counts every matching log;
+`truncated` is true when `matches` lists fewer than `total`.
 
 Text output and `--json` render the same findings. Use the `evidence_command`
 on a finding to see the source records that support it.
@@ -265,7 +266,15 @@ against each other.
 `finding`, and `evidence[]`. Each evidence item has a `log`, `line` (1-based),
 `timestamp`, `record` (record type such as `event_msg:task_complete` or
 `system:turn_duration`), and a
-short `detail`.
+short `detail` of at most 300 characters; a longer one is cut to end in `…`.
+
+Evidence returns at most 20 items by default. `--limit <n>` returns at most `n`;
+`--limit 0` returns every item. A negative or non-numeric limit exits `2`.
+`total` counts every supporting item and `truncated` is true when `evidence[]`
+holds fewer than `total`. Items stay in log order. A truncated `token-usage`
+keeps its largest responses and always keeps the cumulative-total record, which
+counts toward the limit; other findings keep their first items. Text output
+ends with a `Showing N of M records.` line.
 
 ### Comparing sessions
 
