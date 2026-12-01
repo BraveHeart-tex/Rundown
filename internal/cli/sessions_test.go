@@ -15,10 +15,13 @@ type listedSession struct {
 	CWD         string `json:"cwd"`
 	LastEventAt string `json:"last_event_at"`
 	Log         string `json:"log"`
+	IsLive      bool   `json:"is_live"`
 }
 
 type sessionList struct {
-	Sessions []listedSession `json:"sessions"`
+	Sessions  []listedSession `json:"sessions"`
+	Total     int             `json:"total"`
+	Truncated bool            `json:"truncated"`
 }
 
 // writeCodexLog writes a minimal Codex rollout log for id, recorded in cwd,
@@ -140,7 +143,7 @@ func TestSessionsEmptyListingSucceeds(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("exit %d, stderr: %s", r.code, r.stderr)
 	}
-	if strings.Join(strings.Fields(r.stdout), "") != `{"sessions":[]}` {
+	if strings.Join(strings.Fields(r.stdout), "") != `{"sessions":[],"total":0,"truncated":false}` {
 		t.Errorf("stdout = %q, want an empty sessions array", r.stdout)
 	}
 
@@ -331,5 +334,113 @@ func TestSessionsOmitsForkedCodexThreadEmbeddingMainSessionMeta(t *testing.T) {
 
 	if got := ids(sessionsJSON(t, map[string]string{"CODEX_HOME": home})); len(got) != 0 {
 		t.Errorf("sessions = %v, want none", got)
+	}
+}
+
+func TestSessionsAllProjectsListsEveryDirectoryNewestFirst(t *testing.T) {
+	home := t.TempDir()
+	alphaLog := writeCodexLog(t, home, "alpha", "/work/alpha", "2026-11-01T09:00:00Z", "2026-11-01T09:30:00Z")
+	betaLog := writeCodexLog(t, home, "beta", "/work/beta", "2026-11-01T10:00:00Z", "2026-11-01T10:30:00Z")
+
+	l := sessionsJSON(t, map[string]string{"CODEX_HOME": home}, "--all-projects")
+
+	want := []listedSession{
+		{ID: "beta", Agent: "codex", CWD: "/work/beta", LastEventAt: "2026-11-01T10:30:00Z", Log: betaLog},
+		{ID: "alpha", Agent: "codex", CWD: "/work/alpha", LastEventAt: "2026-11-01T09:30:00Z", Log: alphaLog},
+	}
+	if fmt.Sprint(l.Sessions) != fmt.Sprint(want) {
+		t.Errorf("sessions = %+v, want %+v", l.Sessions, want)
+	}
+	if l.Total != 2 || l.Truncated {
+		t.Errorf("total = %d, truncated = %v, want 2, false", l.Total, l.Truncated)
+	}
+}
+
+func TestSessionsLimitCapsRowsAndReportsTotal(t *testing.T) {
+	home := t.TempDir()
+	writeCodexLog(t, home, "alpha", "/work/alpha", "2026-11-01T09:00:00Z", "2026-11-01T09:30:00Z")
+	betaLog := writeCodexLog(t, home, "beta", "/work/beta", "2026-11-01T10:00:00Z", "2026-11-01T10:30:00Z")
+	env := map[string]string{"CODEX_HOME": home}
+
+	l := sessionsJSON(t, env, "--all-projects", "--limit", "1")
+	if fmt.Sprint(ids(l)) != "[beta]" || l.Total != 2 || !l.Truncated {
+		t.Errorf("sessions = %v, total = %d, truncated = %v, want [beta], 2, true", ids(l), l.Total, l.Truncated)
+	}
+
+	r := run(t, env, "sessions", "--all-projects", "--limit", "1")
+	want := "beta  codex  2026-11-01T10:30:00Z  /work/beta  " + betaLog + "\nShowing 1 of 2 sessions.\n"
+	if r.code != 0 || r.stdout != want {
+		t.Errorf("text listing = exit %d, %q, want %q", r.code, r.stdout, want)
+	}
+
+	r = run(t, env, "sessions", "--all-projects", "--limit", "2")
+	if strings.Contains(r.stdout, "Showing") {
+		t.Errorf("untruncated text listing has a Showing line: %q", r.stdout)
+	}
+}
+
+// liveFlags returns each listed row's raw is_live value, by id.
+func liveFlags(t *testing.T, env map[string]string, args ...string) map[string]any {
+	t.Helper()
+	r := run(t, env, append([]string{"sessions", "--json"}, args...)...)
+	if r.code != 0 {
+		t.Fatalf("exit %d, stderr: %s", r.code, r.stderr)
+	}
+	var l struct {
+		Sessions []map[string]any `json:"sessions"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &l); err != nil {
+		t.Fatalf("stdout is not one JSON object: %v\n%s", err, r.stdout)
+	}
+	flags := map[string]any{}
+	for _, s := range l.Sessions {
+		v, ok := s["is_live"]
+		if !ok {
+			t.Errorf("row %v has no is_live", s["id"])
+		}
+		flags[fmt.Sprint(s["id"])] = v
+	}
+	return flags
+}
+
+func TestSessionsMarksRequesterLiveSessionOnly(t *testing.T) {
+	codexHome, claudeDir := t.TempDir(), t.TempDir()
+	writeClaudeLog(t, claudeDir, "-work-example", "claude-live", "/work/example", "2026-11-01T11:00:00Z", "2026-11-01T11:30:00Z")
+	writeClaudeLog(t, claudeDir, "-work-example", "claude-prior", "/work/example", "2026-11-01T10:00:00Z", "2026-11-01T10:30:00Z")
+	writeCodexLog(t, codexHome, "codex-one", "/work/example", "2026-11-01T09:00:00Z", "2026-11-01T09:30:00Z")
+	env := map[string]string{"CODEX_HOME": codexHome, "CLAUDE_CONFIG_DIR": claudeDir, "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "claude-live"}
+
+	got := liveFlags(t, env, "--project", "/work/example")
+	want := map[string]any{"claude-live": true, "claude-prior": false, "codex-one": false}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("is_live = %v, want %v", got, want)
+	}
+}
+
+func TestSessionsWithoutRequesterMarksNoRowLive(t *testing.T) {
+	codexHome, claudeDir := t.TempDir(), t.TempDir()
+	writeClaudeLog(t, claudeDir, "-work-example", "claude-live", "/work/example", "2026-11-01T11:00:00Z", "2026-11-01T11:30:00Z")
+	writeCodexLog(t, codexHome, "codex-one", "/work/other", "2026-11-01T09:00:00Z", "2026-11-01T09:30:00Z")
+	env := map[string]string{"CODEX_HOME": codexHome, "CLAUDE_CONFIG_DIR": claudeDir}
+
+	got := liveFlags(t, env, "--all-projects")
+	want := map[string]any{"claude-live": false, "codex-one": false}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("is_live = %v, want %v", got, want)
+	}
+}
+
+func TestSessionsRejectsInvalidAllProjectsAndLimit(t *testing.T) {
+	env := map[string]string{"CODEX_HOME": t.TempDir()}
+	for _, args := range [][]string{
+		{"--all-projects", "--project", "/work/example"},
+		{"--limit", "0"},
+		{"--limit", "-1"},
+		{"--limit", "many"},
+	} {
+		r := run(t, env, append([]string{"sessions", "--json"}, args...)...)
+		if r.code != 2 || r.stdout != "" {
+			t.Errorf("%v: exit %d, stdout %q, want exit 2 and empty stdout", args, r.code, r.stdout)
+		}
 	}
 }

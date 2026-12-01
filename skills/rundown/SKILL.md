@@ -19,8 +19,9 @@ findings and exit codes; `rundown` with no arguments prints usage.
 3. Report per [result meanings](#result-meanings).
 4. On a follow-up asking why or for proof, run an [evidence request](#evidence-requests).
 
-`rundown sessions --json [--agent codex|claude-code] [--project <dir>]` lists prior
-sessions, newest first, when the user wants to choose one.
+`rundown sessions --json [--agent codex|claude-code] [--project <dir> | --all-projects]
+[--limit <n>]` lists sessions, newest first, when the user wants to choose one.
+`--limit` caps rows; `truncated` true means more exist (`total` counts them).
 
 `rundown compare --json <ref> <ref> [...]` sets 2 to 5 finished sessions side by side
 when the user asks how sessions differ; see [comparisons](#comparisons).
@@ -36,6 +37,10 @@ The session reference is:
 - `last` when the user names no session ("my session", "how did that go").
 - The id or id prefix the user gave, or a log path they gave.
 - For another directory: the chosen `id` from `rundown sessions --json --project <dir>`.
+- For another agent's or project's last session, in any directory: the `id` from
+  `rundown sessions --json --agent <agent> --all-projects --limit 1`.
+- For "my last N sessions": the first N rows of `rundown sessions --json` after
+  dropping rows with `is_live` true (your own live session).
 
 ## `last`
 

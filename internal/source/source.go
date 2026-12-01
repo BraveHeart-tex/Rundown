@@ -75,6 +75,8 @@ type Entry struct {
 	CWD       string
 	LastEvent time.Time
 	Log       string
+	// Live is true only for the requester's own live session.
+	Live bool
 }
 
 // SkippedLog is a session log a listing could not read.
@@ -84,10 +86,11 @@ type SkippedLog struct {
 }
 
 // List returns the sessions whose recorded cwd equals project, newest last
-// event first. Threads are not listed. agent narrows the listing to one
-// agent; "" lists every agent. Logs that cannot be read are returned as
-// skipped rather than failing the listing.
+// event first; project "" lists every project. Threads are not listed. agent
+// narrows the listing to one agent; "" lists every agent. Logs that cannot be
+// read are returned as skipped rather than failing the listing.
 func List(getenv func(string) string, agent, project string) ([]Entry, []SkippedLog, error) {
+	liveAgent, live := requester(getenv)
 	var entries []Entry
 	var skipped []SkippedLog
 	located := false
@@ -110,10 +113,13 @@ func List(getenv func(string) string, agent, project string) ([]Entry, []Skipped
 				skipped = append(skipped, SkippedLog{Log: l, Err: err})
 				continue
 			}
-			if s.CWD != project || s.Thread {
+			if (project != "" && s.CWD != project) || s.Thread {
 				continue
 			}
-			entries = append(entries, Entry{ID: s.ID, Agent: s.Agent, CWD: s.CWD, LastEvent: s.Last.Timestamp, Log: l})
+			entries = append(entries, Entry{
+				ID: s.ID, Agent: s.Agent, CWD: s.CWD, LastEvent: s.Last.Timestamp, Log: l,
+				Live: live != "" && s.Agent == liveAgent && s.ID == live,
+			})
 		}
 	}
 	if !located {
@@ -256,13 +262,13 @@ func loadLast(getenv func(string) string) (*analysis.Session, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	agent, live := requester(getenv)
+	agent, _ := requester(getenv)
 	entries, _, err := List(getenv, agent, wd)
 	if err != nil {
 		return nil, "", err
 	}
 	for _, e := range entries {
-		if live != "" && e.ID == live {
+		if e.Live {
 			continue
 		}
 		for _, p := range providers {

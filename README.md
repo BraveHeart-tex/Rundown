@@ -106,8 +106,12 @@ Start a new agent session to pick up the skill.
 event first. By default it lists sessions whose recorded cwd equals the current
 working directory; `--project <dir>` lists another directory instead. The match
 is exact: the directory is made absolute and cleaned, and subdirectories do not
-match. `--agent codex` or `--agent claude-code` narrows the listing to one
-agent; any other agent is an invalid invocation (exit `2`). Threads started
+match. `--all-projects` lists sessions from every directory instead; combined
+with `--project` it is an invalid invocation (exit `2`). `--agent codex` or
+`--agent claude-code` narrows the listing to one agent; any other agent is an
+invalid invocation (exit `2`). `--limit <n>` lists only the newest `n` rows;
+`n` must be a positive integer, or the invocation is invalid (exit `2`).
+Without `--all-projects` and `--limit` the rows and their order are unchanged. Threads started
 for another session are not listed: Claude Code subagent logs, and Codex
 subagent and review threads. `last` skips them too; a thread still resolves by
 its id, a unique id prefix, or its log path.
@@ -116,7 +120,9 @@ A log that cannot be read is skipped with a warning on stderr. No matching
 sessions is still a result: exit `0` with an empty `sessions` array, or
 `No sessions.` in text output.
 
-`rundown sessions --json` returns one object with a `sessions` array:
+`rundown sessions --json` returns one object with a `sessions` array, `total`,
+the number of rows before `--limit`, and `truncated`, true when `--limit` left
+rows out. Each row has:
 
 | Field | Meaning |
 | --- | --- |
@@ -125,8 +131,11 @@ sessions is still a result: exit `0` with an empty `sessions` array, or
 | `cwd` | Working directory the session recorded. |
 | `last_event_at` | Timestamp of the latest record in the log (RFC 3339, UTC). |
 | `log` | Path to the session log. |
+| `is_live` | True only for the live session of the coding agent running Rundown; false on every row when no requesting agent is detected. Drop it for "my last N sessions". |
 
 Text output prints one session per line: id, agent, last event time, cwd, log.
+When `--limit` left rows out, a final `Showing N of M sessions.` line follows.
+`is_live` is JSON-only.
 
 ### Overview JSON
 

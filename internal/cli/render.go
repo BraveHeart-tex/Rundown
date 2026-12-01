@@ -75,6 +75,9 @@ func writeSessionsText(w io.Writer, res sessionsResult) error {
 	for _, e := range res.Sessions {
 		fmt.Fprintf(&b, "%s  %s  %s  %s  %s\n", e.ID, e.Agent, e.LastEventAt, e.CWD, e.Log)
 	}
+	if res.Truncated {
+		fmt.Fprintf(&b, "Showing %d of %d sessions.\n", len(res.Sessions), res.Total)
+	}
 	_, err := io.WriteString(w, b.String())
 	return err
 }

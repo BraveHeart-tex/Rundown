@@ -27,7 +27,8 @@ const (
 const usage = `Usage:
   rundown overview [--json] <session>
   rundown evidence [--json] <session> <finding-id>
-  rundown sessions [--json] [--agent codex|claude-code] [--project <dir>]
+  rundown sessions [--json] [--agent codex|claude-code]
+                   [--project <dir> | --all-projects] [--limit <n>]
   rundown compare [--json] <session> <session> [<session>...]
 
 <session> is a Codex or Claude Code session id, a unique id prefix, "last"
@@ -242,6 +243,9 @@ type duplicateOutcome struct {
 // sessionsResult is the JSON result of the sessions command.
 type sessionsResult struct {
 	Sessions []sessionEntry `json:"sessions"`
+	// Total counts the rows before --limit.
+	Total     int  `json:"total"`
+	Truncated bool `json:"truncated"`
 }
 
 type sessionEntry struct {
@@ -250,6 +254,7 @@ type sessionEntry struct {
 	CWD         string `json:"cwd"`
 	LastEventAt string `json:"last_event_at"`
 	Log         string `json:"log"`
+	IsLive      bool   `json:"is_live"`
 }
 
 func sessions(args []string, stdout, stderr io.Writer, getenv func(string) string) error {
@@ -257,23 +262,28 @@ func sessions(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	asJSON := fs.Bool("json", false, "emit JSON")
 	agent := fs.String("agent", "", "list only this agent's sessions")
 	project := fs.String("project", "", "list sessions recorded in this directory")
+	allProjects := fs.Bool("all-projects", false, "list sessions from every directory")
+	limit := fs.Int("limit", 0, "list at most this many sessions")
 	if _, err := parseArgs(fs, args); err != nil {
 		return err
+	}
+	limited := false
+	fs.Visit(func(f *flag.Flag) { limited = limited || f.Name == "limit" })
+	if limited && *limit < 1 {
+		return errUsage{fmt.Sprintf("--limit takes a positive integer, got %d", *limit)}
+	}
+	if *allProjects && *project != "" {
+		return errUsage{"--all-projects and --project cannot be combined"}
 	}
 	if agents := source.Agents(); *agent != "" && !slices.Contains(agents, *agent) {
 		return errUsage{fmt.Sprintf("unknown agent %q; use %s", *agent, strings.Join(agents, " or "))}
 	}
-	dir := *project
-	if dir == "" {
-		wd, err := os.Getwd()
-		if err != nil {
+	dir := ""
+	if !*allProjects {
+		var err error
+		if dir, err = projectDir(*project); err != nil {
 			return err
 		}
-		dir = wd
-	}
-	dir, err := filepath.Abs(dir)
-	if err != nil {
-		return err
 	}
 	entries, skipped, err := source.List(getenv, *agent, dir)
 	if err != nil {
@@ -282,17 +292,34 @@ func sessions(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	for _, sk := range skipped {
 		fmt.Fprintf(stderr, "rundown: skipped %s: %s\n", sk.Log, sk.Err)
 	}
-	res := sessionsResult{Sessions: []sessionEntry{}}
+	res := sessionsResult{Sessions: []sessionEntry{}, Total: len(entries)}
+	if limited && len(entries) > *limit {
+		entries, res.Truncated = entries[:*limit], true
+	}
 	for _, e := range entries {
 		res.Sessions = append(res.Sessions, sessionEntry{
 			ID: e.ID, Agent: e.Agent, CWD: e.CWD, Log: e.Log,
 			LastEventAt: e.LastEvent.UTC().Format(time.RFC3339Nano),
+			IsLive:      e.Live,
 		})
 	}
 	if *asJSON {
 		return writeJSON(stdout, res)
 	}
 	return writeSessionsText(stdout, res)
+}
+
+// projectDir returns the absolute directory a listing matches: dir, or the
+// working directory when dir is "".
+func projectDir(dir string) (string, error) {
+	if dir == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		dir = wd
+	}
+	return filepath.Abs(dir)
 }
 
 // ambiguousOutcome is the JSON result for a session id matching several logs.
