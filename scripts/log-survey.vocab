@@ -1,0 +1,183 @@
+# Reviewed session-log schema names. Seeded from the readers, docs/log-formats.md,
+# and sanitized fixtures. Review each later change in its own commit.
+#
+# Lines are blank, start with #, or have one of these space/tab-delimited forms:
+#   <codex|claude> path <path>
+#   <codex|claude> value <path> <name>
+# Names use ASCII letters, digits, underscores or hyphens. A path starts with
+# a key name, uses .name for object steps and [] for each array step. A path
+# entry also lists its prefixes. Value entries apply only at their exact path.
+
+codex path ordinal
+codex path payload.arguments
+codex path payload.base_instructions.text
+codex path payload.call_id
+codex path payload.cli_version
+codex path payload.completed_at
+codex path payload.content[].text
+codex path payload.content[].type
+codex path payload.cwd
+codex path payload.duration_ms
+codex path payload.forked_from_id
+codex path payload.id
+codex path payload.info.last_token_usage.cache_write_input_tokens
+codex path payload.info.last_token_usage.cached_input_tokens
+codex path payload.info.last_token_usage.input_tokens
+codex path payload.info.last_token_usage.output_tokens
+codex path payload.info.last_token_usage.reasoning_output_tokens
+codex path payload.info.last_token_usage.total_tokens
+codex path payload.info.model_context_window
+codex path payload.info.total_token_usage.cache_write_input_tokens
+codex path payload.info.total_token_usage.cached_input_tokens
+codex path payload.info.total_token_usage.input_tokens
+codex path payload.info.total_token_usage.output_tokens
+codex path payload.info.total_token_usage.reasoning_output_tokens
+codex path payload.info.total_token_usage.total_tokens
+codex path payload.input
+codex path payload.item.aggregated_output
+codex path payload.item.command[]
+codex path payload.item.duration.nanos
+codex path payload.item.duration.secs
+codex path payload.item.exit_code
+codex path payload.item.id
+codex path payload.item.status
+codex path payload.item.type
+codex path payload.last_agent_message
+codex path payload.message
+codex path payload.model
+codex path payload.model_context_window
+codex path payload.model_provider
+codex path payload.name
+codex path payload.namespace
+codex path payload.originator
+codex path payload.output
+codex path payload.output[].text
+codex path payload.output[].type
+codex path payload.parent_thread_id
+codex path payload.reason
+codex path payload.response_id
+codex path payload.role
+codex path payload.root_turn_id
+codex path payload.session_id
+codex path payload.source
+codex path payload.source.subagent.other
+codex path payload.source.subagent.thread_spawn
+codex path payload.started_at
+codex path payload.status
+codex path payload.subagent_history_start_ordinal
+codex path payload.thread_id
+codex path payload.thread_source
+codex path payload.thread_token_usage.cache_write_input_tokens
+codex path payload.thread_token_usage.cached_input_tokens
+codex path payload.thread_token_usage.input_tokens
+codex path payload.thread_token_usage.output_tokens
+codex path payload.thread_token_usage.reasoning_output_tokens
+codex path payload.thread_token_usage.total_tokens
+codex path payload.time_to_first_token_ms
+codex path payload.timestamp
+codex path payload.turn_id
+codex path payload.turn_token_usage.cache_write_input_tokens
+codex path payload.turn_token_usage.cached_input_tokens
+codex path payload.turn_token_usage.input_tokens
+codex path payload.turn_token_usage.output_tokens
+codex path payload.turn_token_usage.reasoning_output_tokens
+codex path payload.turn_token_usage.total_tokens
+codex path payload.type
+codex path payload.usage.cache_write_input_tokens
+codex path payload.usage.cached_input_tokens
+codex path payload.usage.input_tokens
+codex path payload.usage.output_tokens
+codex path payload.usage.reasoning_output_tokens
+codex path payload.usage.total_tokens
+codex path timestamp
+codex path type
+codex value payload.item.type CommandExecution
+codex value payload.item.type FileChange
+codex value payload.item.type McpToolCall
+codex value payload.type custom_tool_call
+codex value payload.type custom_tool_call_output
+codex value payload.type function_call
+codex value payload.type function_call_output
+codex value payload.type item_completed
+codex value payload.type local_shell_call
+codex value payload.type message
+codex value payload.type task_complete
+codex value payload.type task_started
+codex value payload.type token_count
+codex value payload.type turn_aborted
+codex value payload.type web_search_call
+codex value type compacted
+codex value type event_msg
+codex value type response_item
+codex value type session_meta
+codex value type token_usage_record
+codex value type turn_context
+
+claude path agentId
+claude path content
+claude path costUSD
+claude path cwd
+claude path durationMs
+claude path gitBranch
+claude path isCompactSummary
+claude path isMeta
+claude path isSidechain
+claude path lastPrompt
+claude path leafUuid
+claude path message.content
+claude path message.content[].content
+claude path message.content[].id
+claude path message.content[].is_error
+claude path message.content[].name
+claude path message.content[].signature
+claude path message.content[].text
+claude path message.content[].thinking
+claude path message.content[].tool_use_id
+claude path message.content[].type
+claude path message.id
+claude path message.model
+claude path message.role
+claude path message.stop_reason
+claude path message.type
+claude path message.usage.cache_creation_input_tokens
+claude path message.usage.cache_read_input_tokens
+claude path message.usage.input_tokens
+claude path message.usage.output_tokens
+claude path message.usage.output_tokens_details.thinking_tokens
+claude path message.usage.service_tier
+claude path messageId
+claude path operation
+claude path origin.kind
+claude path origin.producer
+claude path parentUuid
+claude path promptId
+claude path promptSource
+claude path requestId
+claude path sessionId
+claude path snapshot.messageId
+claude path snapshot.timestamp
+claude path snapshot.trackedFileBackups
+claude path subtype
+claude path timestamp
+claude path type
+claude path userType
+claude path uuid
+claude path version
+claude value message.content[].type text
+claude value message.content[].type thinking
+claude value message.content[].type tool_result
+claude value message.content[].type tool_use
+claude value subtype api_error
+claude value subtype local_command
+claude value subtype stop_hook_summary
+claude value subtype turn_duration
+claude value type ai-title
+claude value type api-request
+claude value type api-request-blob
+claude value type assistant
+claude value type file-history-snapshot
+claude value type last-prompt
+claude value type queue-operation
+claude value type session-owner
+claude value type system
+claude value type user

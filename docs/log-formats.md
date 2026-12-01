@@ -2,7 +2,7 @@
 
 How Codex and Claude Code write session logs, and which records and fields each reader uses. The [README](../README.md) owns what the measurements mean. This doc owns where each measurement comes from. Update it in the same change as a reader.
 
-Check a format claim against real logs before relying on it: `scripts/log-survey.sh <codex|claude>` prints each record kind with its field paths and types, never values, `--grep <ERE>` counts matching records per kind, and `--field <path>` counts, per kind, the records that carry a field. Record what it shows here, including what a record lacks, such as a link field.
+Check a format claim against real logs before relying on it. Use the [log survey](#surveying-real-logs) to inspect shapes and record what the logs show here, including absent fields such as a link field.
 
 Both formats are JSON Lines: one record per line, appended as the session runs. Readers count a line that is not a JSON object, or has an unparsable timestamp, as skipped rather than failing.
 
@@ -88,9 +88,35 @@ Gotchas:
 
 ## Surveying real logs
 
-Real logs are personal: read their structure, never their content. Build fixtures by hand from the shapes above, with sanitized ids, paths and text ([engineering](engineering.md#behavioral-tests)).
+Use the survey to inspect log structure. Build fixtures by hand from the shapes above,
+with sanitized ids, paths and text ([engineering](engineering.md#behavioral-tests)).
 
-- Project directories start with `-`. Pass paths with a `./` prefix or after `--`, or `ls` and `cat` read them as flags.
-- Iterate with `find . -name '*.jsonl' -print0 | xargs -0 ...`, not a glob in `$(...)`.
-- Project only the keys you need, such as `jq -c '{type, subtype, keys: (keys|join(","))}' | sort | uniq -c`. Printing whole records floods the context and copies personal data.
-- A `jq ... | head` over many files ends with a harmless `xargs: ... signal 13`.
+```sh
+scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--grep <ERE> | --field <path>] [dir|file ...]
+```
+
+- The default mode counts records by rendered kind and counts each rendered
+  scalar path and JSON type once per record. Array steps use `[]`. A path stops
+  at its first unlisted step, marked `{?}`.
+- A kind label joins parts with `:`. Codex uses `type`, `payload.type` and
+  `payload.item.type`. Claude Code uses `type`, `subtype` and
+  `message.content[].type`. Claude Code's rendered block types are sorted,
+  deduplicated and joined with `+`. Missing optional parts are omitted.
+  A missing top-level type, an unlisted value or a non-string value renders
+  as `<unlisted>`.
+- `--kind <ERE>` matches the rendered label in every mode.
+- `--grep <ERE>` counts records whose raw JSON lines match the expression.
+  `--field <path>` reports `<with> of <records> <kind>` among records with
+  the field's parent object. Use dot-separated keys for this mode.
+- With no path arguments, the survey uses `$CODEX_HOME/sessions`
+  (default `~/.codex/sessions`) or `~/.claude/projects`. Prefix project
+  directories starting with `-` with `./`. Non-object and malformed lines
+  are skipped.
+
+The survey prints counts, JSON types, fixed text, caller arguments and names
+reviewed in [the per-source vocabulary](../scripts/log-survey.vocab).
+`LOG_SURVEY_VOCAB` selects a replacement for tests. The survey validates the
+whole vocabulary before opening logs. Invalid vocabulary returns exit 2 and
+`log-survey: invalid vocabulary` on stderr. A log read failure returns exit 1
+and `log-survey: could not read logs` on stderr. Both leave stdout empty.
+Review each later vocabulary change in its own commit.

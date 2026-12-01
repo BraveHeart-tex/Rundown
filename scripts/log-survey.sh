@@ -1,26 +1,9 @@
 #!/usr/bin/env bash
-# Usage: scripts/log-survey.sh <codex|claude> [--grep <ERE> | --field <path>] [dir|file ...]
-#
-# Surveys session logs by shape, never by content, to check a log-format claim against
-# real logs before writing it into an issue, a reader or docs/log-formats.md.
-#
-# Default: each record kind with its count, then each field path with its JSON type and
-# the number of records carrying it. Array indexes collapse to [].
-#   codex kind:  type:payload.type[:payload.item.type]   e.g. event_msg:item_completed:McpToolCall
-#   claude kind: type[:subtype][:content block types]    e.g. user:tool_result
-# --grep: count, per record kind, the records whose raw line matches the ERE, such as
-#   --grep 'Process exited with code [1-9]'. Prints counts only.
-# --field: for each record kind with the path's parent object, how many of those records
-#   carry the field, as `<with> of <records> <kind>`, such as
-#   --field message.usage.cache_creation_input_tokens. Object keys only, no array steps.
-#
-# Paths default to $CODEX_HOME/sessions (else ~/.codex/sessions) for codex and
-# ~/.claude/projects for claude. Lines that are not JSON objects are ignored. A full
-# Claude Code history can take minutes; pass a project directory or a few logs.
+# Survey session logs by shape. See docs/log-formats.md for the output contract.
 set -uo pipefail
 
 usage() {
-	echo "usage: scripts/log-survey.sh <codex|claude> [--grep <ERE> | --field <path>] [dir|file ...]" >&2
+	echo "usage: scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--grep <ERE> | --field <path>] [dir|file ...]" >&2
 	exit 2
 }
 
@@ -28,76 +11,98 @@ usage() {
 agent=$1
 shift
 case $agent in
-codex)
-	default=${CODEX_HOME:-$HOME/.codex}/sessions
-	kind='.type + (if (.payload|type) == "object" and (.payload.type|type) == "string" then ":" + .payload.type else "" end)
-		+ (if (.payload|type) == "object" and (.payload.item|type) == "object" and (.payload.item.type|type) == "string" then ":" + .payload.item.type else "" end)'
-	;;
-claude)
-	default=$HOME/.claude/projects
-	kind='(.type // "?") + (if (.subtype|type) == "string" then ":" + .subtype else "" end)
-		+ (if (.message|type) == "object" and (.message.content|type) == "array"
-			then ":" + ([.message.content[] | objects | .type // "?"] | unique | join("+")) else "" end)'
-	;;
+codex) default=${CODEX_HOME:-$HOME/.codex}/sessions ;;
+claude) default=$HOME/.claude/projects ;;
 *) usage ;;
 esac
 
+mode=shape
 pattern=
 field=
-case ${1:-} in
---grep)
-	[ $# -ge 2 ] || usage
-	pattern=$2
+filter_kind=false
+kind_pattern=
+while [ $# -gt 0 ]; do
+	case $1 in
+	--kind)
+		[ $# -ge 2 ] && [ "$filter_kind" = false ] || usage
+		filter_kind=true
+		kind_pattern=$2
+		[[ '' =~ $kind_pattern ]]
+		[ $? -ne 2 ] || usage
+		;;
+	--grep)
+		[ $# -ge 2 ] && [ "$mode" = shape ] || usage
+		mode=grep
+		pattern=$2
+		;;
+	--field)
+		[ $# -ge 2 ] && [ "$mode" = shape ] || usage
+		mode=field
+		field=${2#.}
+		[[ $field =~ ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$ ]] || usage
+		;;
+	-*) usage ;;
+	*) break ;;
+	esac
 	shift 2
-	;;
---field)
-	[ $# -ge 2 ] || usage
-	field=${2#.}
-	[[ $field =~ ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$ ]] || usage
-	shift 2
-	;;
-esac
-[ $# -eq 0 ] && set -- "$default"
+done
 
-files=$(find "$@" -type f -name '*.jsonl' 2>/dev/null)
-if [ -z "$files" ]; then
+script_dir=$(dirname -- "$0")
+query=$script_dir/log-survey.jq
+vocab_file=${LOG_SURVEY_VOCAB-$script_dir/log-survey.vocab}
+if ! vocab=$(jq -nc --arg mode vocabulary --arg agent "$agent" \
+	--rawfile vocabulary "$vocab_file" -f "$query" 2>/dev/null); then
+	echo 'log-survey: invalid vocabulary' >&2
+	exit 2
+fi
+
+[ $# -eq 0 ] && set -- "$default"
+files=()
+while IFS= read -r -d '' file; do
+	files+=("$file")
+done < <(find "$@" -type f -name '*.jsonl' -print0 2>/dev/null)
+if [ -z "${files[0]:-}" ]; then
 	echo "log-survey: no .jsonl logs under: $*" >&2
 	exit 1
 fi
 
 read_lines() {
-	if [ -n "$pattern" ]; then
-		printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 grep -hE -- "$pattern"
+	if [ "$mode" = grep ]; then
+		printf '%s\0' "${files[@]}" | xargs -0 sh -c '
+			pattern=$1
+			shift
+			grep -haE -- "$pattern" "$@"
+			case $? in
+			0|1) exit 0 ;;
+			*) exit 1 ;;
+			esac
+		' sh "$pattern"
 	else
-		printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 cat
+		printf '%s\0' "${files[@]}" | xargs -0 cat --
 	fi
 }
 
-if [ -n "$pattern" ]; then
-	read_lines | jq -Rnr "
-		[inputs | fromjson? | objects | ($kind)]
-		| group_by(.) | sort_by(-length) | .[] | \"\(length) \(.[0])\""
-	exit 0
+if ! result=$(read_lines 2>/dev/null | jq -Rnr --arg mode "$mode" --arg agent "$agent" \
+	--arg field "$field" --argjson vocab "$vocab" -f "$query" 2>/dev/null); then
+	echo 'log-survey: could not read logs' >&2
+	exit 1
 fi
 
-if [ -n "$field" ]; then
-	read_lines | jq -Rnr --arg f "$field" "
-		(\$f | split(\".\")) as \$p
-		| [inputs | fromjson? | objects
-			| (try getpath(\$p[:-1]) catch null) as \$o
-			| select((\$o | type) == \"object\")
-			| {k: ($kind), has: (\$o | has(\$p[-1]))}]
-		| group_by(.k) | sort_by(-length) | .[]
-		| \"\([.[] | select(.has)] | length) of \(length) \(.[0].k)\""
-	exit 0
+[ -n "$result" ] || exit 0
+if [ "$filter_kind" = false ]; then
+	printf '%s\n' "$result"
+else
+	# Each group starts with a count and ends with indented field paths.
+	matches=false
+	while IFS= read -r line; do
+		if [[ $line != ' '* ]]; then
+			matches=false
+			if [[ ${line##* } =~ $kind_pattern ]]; then
+				matches=true
+			fi
+		fi
+		if [ "$matches" = true ]; then
+			printf '%s\n' "$line"
+		fi
+	done <<< "$result"
 fi
-
-read_lines | jq -Rnr "
-	[inputs | fromjson? | objects
-		| {k: ($kind),
-		   p: [paths(scalars) as \$p
-			| (\$p | map(if type == \"number\" then \"[]\" else . end) | join(\".\") | gsub(\"\\\\.\\\\[\\\\]\"; \"[]\"))
-			  + \":\" + (getpath(\$p) | type)] | unique}]
-	| group_by(.k) | sort_by(-length) | .[]
-	| \"\(length) \(.[0].k)\",
-	  ([.[].p[]] | group_by(.) | sort_by(-length) | .[] | \"    \(length) \(.[0])\")"

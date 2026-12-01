@@ -359,3 +359,10 @@ cutoff-unavailable and duplicate-session outcomes.
 | `0` | Completed. A report can include unavailable measurements. |
 | `1` | The request could not be completed, such as an unknown session, an unknown finding id, or an unreadable log. |
 | `2` | Invalid invocation, such as an unknown flag or a missing argument. |
+
+### Surveying log shapes
+
+`scripts/log-survey.sh <codex|claude>` reports counts and JSON types using a
+reviewed schema vocabulary. Use `--grep <ERE>` to count line matches,
+`--field <path>` to count field presence, or `--kind <ERE>` in any mode
+to filter by the rendered kind label. [Survey options and output](docs/log-formats.md#surveying-real-logs)
