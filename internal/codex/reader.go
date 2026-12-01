@@ -160,6 +160,7 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 		ToolResultsLinked:              true,
 		DenialsUnavailableReason:       "Codex logs record no permission denial signal",
 		CallResponsesUnavailableReason: "Codex logs do not link tool calls to the response that issued them",
+		SubagentRunsUnavailableReason:  "Codex logs subagent threads as separate sessions, which are not read into this one",
 	}
 	if unmatched != nil {
 		s.OwnWorkUnavailableReason = fmt.Sprintf(

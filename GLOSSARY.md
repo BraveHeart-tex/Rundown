@@ -25,6 +25,9 @@ A conversation as identified by the coding agent. Resuming that conversation con
 **Thread**:
 A session the coding agent started on another session's behalf, such as a Codex subagent or review thread. Listings and `last` skip it; it resolves only by id, id prefix or log path.
 
+**Subagent run**:
+One subagent's work that the coding agent logs apart from the main thread of the same session, such as a Claude Code subagent log. Its token usage counts toward the session's totals.
+
 **Subsequent attempt**:
 The next call of the same tool in the same turn after that tool failed. Whether it retries the failure is a hypothesis.
 

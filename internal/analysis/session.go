@@ -43,6 +43,17 @@ type UsageRecord struct {
 	Ref
 	ResponseID string
 	Usage      TokenUsage
+	// Run is the subagent run that made the response, or nil for the main
+	// thread.
+	Run *SubagentRun
+}
+
+// SubagentRun is one subagent's work that the source logs apart from the
+// main thread, such as a Claude Code subagent log.
+type SubagentRun struct {
+	// ID is the source's id for the subagent.
+	ID  string
+	Log string
 }
 
 // ToolCall is a tool invocation recorded by the source.
@@ -108,6 +119,14 @@ type Session struct {
 	Responses []UsageRecord
 	// Cumulative is the highest session-wide running total, when recorded.
 	Cumulative *UsageRecord
+	// UsageUnavailableReason explains why the session's token usage cannot
+	// be totaled, such as a subagent log that cannot be read.
+	UsageUnavailableReason string
+	// SubagentRuns holds the subagent runs whose responses are in Responses.
+	SubagentRuns []*SubagentRun
+	// SubagentRunsUnavailableReason explains why the reader does not read
+	// subagent runs into the session.
+	SubagentRunsUnavailableReason string
 	// ReasoningUnavailableReason explains why reasoning output token counts
 	// are missing even though other usage is recorded.
 	ReasoningUnavailableReason string

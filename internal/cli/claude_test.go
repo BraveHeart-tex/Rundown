@@ -446,3 +446,53 @@ func TestClaudeOverviewCountsInjectedTurnWithoutOrigin(t *testing.T) {
 		t.Errorf("coverage turns = %+v", c)
 	}
 }
+
+const (
+	claudeSubagentsLog     = "testdata/claude/subagents/7c1a0000-0000-4000-8000-000000000010.jsonl"
+	claudeSubagentsDir     = "testdata/claude/subagents/7c1a0000-0000-4000-8000-000000000010/subagents/"
+	claudeUnreadableSubLog = "testdata/claude/unreadable-subagent/7c1a0000-0000-4000-8000-000000000011.jsonl"
+)
+
+func TestClaudeOverviewTotalsSubagentLogsWithTheSession(t *testing.T) {
+	// Main: msg_1 1053 + msg_2 1142. Run a1: msg_s1 535 (two records) +
+	// msg_s2 521. Run a2: msg_s3 314, plus msg_2 repeated from the main log.
+	o := overviewJSON(t, nil, claudeSubagentsLog)
+	want := []string{claudeSubagentsLog, claudeSubagentsDir + "agent-a1.jsonl", claudeSubagentsDir + "agent-a2.jsonl"}
+	if strings.Join(o.Session.Logs, "\n") != strings.Join(want, "\n") {
+		t.Errorf("logs = %v, want %v", o.Session.Logs, want)
+	}
+	f := findFinding(t, o, "token-usage")
+	assertMeasurement(t, f, "input_tokens", 3415, "derived")
+	assertMeasurement(t, f, "output_tokens", 150, "derived")
+	assertMeasurement(t, f, "reasoning_output_tokens", 15, "derived")
+	assertMeasurement(t, f, "total_tokens", 3565, "derived")
+	// msg_2 appears in the main log and run a2 and counts once.
+	assertMeasurement(t, f, "responses", 5, "derived")
+	assertMeasurement(t, f, "per_response_total_tokens", 3565, "derived")
+	assertMeasurement(t, f, "subagent_runs", 2, "derived")
+	assertMeasurement(t, f, "subagent_total_tokens", 1370, "derived")
+	assertMeasurement(t, f, "main_thread_total_tokens", 2195, "derived")
+}
+
+func TestClaudeOverviewReportsNoSubagentRunsWithoutSubagentLogs(t *testing.T) {
+	o := overviewJSON(t, nil, claudeLiveLog)
+	f := findFinding(t, o, "token-usage")
+	total := findMeasurement(t, f, "total_tokens")
+	assertMeasurement(t, f, "subagent_runs", 0, "derived")
+	assertMeasurement(t, f, "subagent_total_tokens", 0, "derived")
+	assertMeasurement(t, f, "main_thread_total_tokens", total.Value.(float64), "derived")
+}
+
+func TestClaudeOverviewShowsTokensUnavailableWhenASubagentLogCannotBeRead(t *testing.T) {
+	o := overviewJSON(t, nil, claudeUnreadableSubLog)
+	f := findFinding(t, o, "token-usage")
+	for _, name := range []string{"input_tokens", "total_tokens", "responses", "subagent_runs", "subagent_total_tokens", "main_thread_total_tokens"} {
+		assertUnavailable(t, f, name)
+	}
+	if r := findMeasurement(t, f, "total_tokens").Reason; !strings.Contains(r, "agent-b1.jsonl") {
+		t.Errorf("total_tokens reason = %q, want it to name agent-b1.jsonl", r)
+	}
+	if len(o.Session.Logs) != 1 {
+		t.Errorf("logs = %v, want only the main log", o.Session.Logs)
+	}
+}

@@ -5,8 +5,11 @@ package claude
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -154,11 +157,108 @@ func Read(path string) (*analysis.Session, error) {
 
 // ReadBefore parses the records before line before, or every record when
 // before is 0. A log with no records before that line reads as an empty
-// session.
+// session. A full read also reads the session's subagent logs; a read up to
+// a line cannot scope them, so its token usage is unavailable when the
+// session has any.
 func ReadBefore(path string, before int) (*analysis.Session, error) {
-	f, err := os.Open(path)
+	s, thinking, err := readLog(path, before)
 	if err != nil {
 		return nil, err
+	}
+	logs, err := subagentLogs(path)
+	switch {
+	case err != nil:
+		s.UsageUnavailableReason = err.Error()
+	case before > 0 && len(logs) > 0:
+		s.UsageUnavailableReason = "subagent logs are not scoped to the request turn"
+		s.SubagentRunsUnavailableReason = s.UsageUnavailableReason
+	case before == 0:
+		thinking = append(thinking, readSubagents(s, logs)...)
+	}
+	recorded := 0
+	for _, ok := range thinking {
+		if ok {
+			recorded++
+		}
+	}
+	if recorded < len(s.Responses) {
+		s.ReasoningUnavailableReason = fmt.Sprintf("only %d of %d responses record thinking tokens", recorded, len(s.Responses))
+	}
+	return s, nil
+}
+
+// subagentLogs returns the subagent logs Claude Code wrote for the session
+// log at path: <id>/subagents/agent-<agentId>.jsonl beside it.
+func subagentLogs(path string) ([]string, error) {
+	dir := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents")
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("subagent logs cannot be listed: %w", err)
+	}
+	var logs []string
+	for _, e := range entries {
+		n := e.Name()
+		if e.Type().IsRegular() && strings.HasPrefix(n, "agent-") && strings.HasSuffix(n, ".jsonl") {
+			logs = append(logs, filepath.Join(dir, n))
+		}
+	}
+	return logs, nil
+}
+
+// readSubagents adds each subagent log's responses to s as one subagent run
+// and returns whether each added response records thinking tokens. A
+// response whose message id s already holds counts once. Costs are not read:
+// the main log's cost covers its subagents. A log that cannot be read makes
+// the session's token usage unavailable.
+func readSubagents(s *analysis.Session, logs []string) []bool {
+	seen := map[string]bool{}
+	for _, r := range s.Responses {
+		seen[r.ResponseID] = true
+	}
+	var thinking []bool
+	for _, l := range logs {
+		sub, subThinking, err := readLog(l, 0)
+		if err != nil {
+			if s.UsageUnavailableReason == "" {
+				s.UsageUnavailableReason = "a subagent log cannot be read: " + err.Error()
+			}
+			continue
+		}
+		run := &analysis.SubagentRun{ID: strings.TrimPrefix(LogID(l), "agent-"), Log: l}
+		s.SubagentRuns = append(s.SubagentRuns, run)
+		s.Logs = append(s.Logs, l)
+		s.RecordsRead += sub.RecordsRead
+		s.RecordsSkipped += sub.RecordsSkipped
+		for i, r := range sub.Responses {
+			// A line-numbered id names a record, not a message, so it can
+			// repeat across logs without naming the same response.
+			if !strings.HasPrefix(r.ResponseID, lineIDPrefix) {
+				if seen[r.ResponseID] {
+					continue
+				}
+				seen[r.ResponseID] = true
+			}
+			r.Run = run
+			s.Responses = append(s.Responses, r)
+			thinking = append(thinking, subThinking[i])
+		}
+	}
+	return thinking
+}
+
+// lineIDPrefix opens the id of a response that records neither a message id
+// nor a request id.
+const lineIDPrefix = "line:"
+
+// readLog parses one log and returns whether each response records thinking
+// tokens, in Responses order.
+func readLog(path string, before int) (*analysis.Session, []bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
 	}
 	defer f.Close()
 
@@ -230,7 +330,7 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 				id = r.RequestID
 			}
 			if id == "" {
-				id = "line:" + strconv.Itoa(line)
+				id = lineIDPrefix + strconv.Itoa(line)
 			}
 			resp, ok := responses[id]
 			if !ok {
@@ -328,20 +428,19 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return nil, nil, fmt.Errorf("read %s: %w", path, err)
 	}
 	if s.RecordsRead == 0 && before == 0 {
-		return nil, fmt.Errorf("%s contains no Claude Code log records", path)
+		return nil, nil, fmt.Errorf("%s contains no Claude Code log records", path)
 	}
 
-	priced, thinking := 0, 0
-	for _, resp := range order {
+	priced := 0
+	thinking := make([]bool, len(order))
+	for i, resp := range order {
 		if resp.cost >= 0 {
 			priced++
 		}
-		if resp.thinkingRecorded {
-			thinking++
-		}
+		thinking[i] = resp.thinkingRecorded
 	}
 	switch {
 	case len(s.Costs) == 0:
@@ -351,10 +450,7 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 		s.CostUnavailableReason = fmt.Sprintf("only %d of %d responses record costUSD", priced, len(order))
 		s.Costs = nil
 	}
-	if thinking < len(order) {
-		s.ReasoningUnavailableReason = fmt.Sprintf("only %d of %d responses record thinking tokens", thinking, len(order))
-	}
-	return s, nil
+	return s, thinking, nil
 }
 
 func refPtr(r analysis.Ref) *analysis.Ref { return &r }

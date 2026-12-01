@@ -168,7 +168,7 @@ When `--limit` left rows out, a final `Showing N of M sessions.` line follows.
 | --- | --- |
 | `elapsed-span` | `elapsed_ms`: first to last recorded event, including gaps between turns. The summary names injected turns that start before the first developer turn or after the last one starts, since they extend the span. |
 | `turn-timing` | `timed_turns`, `total_turn_duration_ms`, `longest_turn_duration_ms`, `longest_turn_id`, from durations recorded on completed turns. |
-| `token-usage` | `input_tokens`, `cached_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`. |
+| `token-usage` | `input_tokens`, `cached_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`; the split between subagent runs and the main thread: `subagent_runs`, `subagent_total_tokens`, `main_thread_total_tokens` (`derived`; unavailable for Codex, whose subagent threads are separate sessions). |
 | `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log, summed per distinct response (`derived`). Codex logs and current Claude Code logs record none, so it is unavailable. |
 | `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed). |
 | `failed-attempts` | `failed_calls`, `failed_calls:<tool>` per tool, `repeated_failure_tools` (tools that failed at least twice in one turn), `subsequent_attempts`, `total_failure_to_subsequent_attempt_ms`, `longest_failure_to_subsequent_attempt_ms`, all `derived`; `permission_denials` (`recorded`), `permission_retries` (subsequent attempts after a denial, `derived`), `retry_overhead_tokens` (total tokens of the responses that issued subsequent attempts, `hypothesis`; `derived` 0 when no failure has a subsequent attempt). |
@@ -195,7 +195,13 @@ against each other.
 - Claude Code writes one record per content block and repeats the message's
   usage on each, so usage is counted once per message id, from its last
   record. Token totals are always `derived` from those messages, including
-  subagent messages written to the same log. `input_tokens` includes cache writes
+  the messages of each subagent run: a subagent log Claude Code writes to
+  `<id>/subagents/agent-<agentId>.jsonl` beside the session log, listed in
+  `session.logs`. A message id seen in more than one log counts once. When a
+  subagent log cannot be read, token totals are unavailable rather than
+  understated, with a reason naming it; `current` totals are unavailable
+  while the session has subagent logs, since they are not yet scoped to the
+  request turn. Cost is not read from subagent logs. `input_tokens` includes cache writes
   and cache reads, `cached_input_tokens` is the cache reads,
   `reasoning_output_tokens` is `output_tokens_details.thinking_tokens`, and
   `total_tokens` is input plus output. When some messages lack a thinking

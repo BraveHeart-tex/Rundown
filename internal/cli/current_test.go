@@ -204,3 +204,16 @@ func TestCurrentClaudeIgnoresNotificationAfterRequestPrompt(t *testing.T) {
 		t.Errorf("cutoff = %+v, want %+v", got, want)
 	}
 }
+
+func TestClaudeOverviewCurrentShowsTokensUnavailableWithSubagentLogs(t *testing.T) {
+	// Subagent logs are not yet scoped to the request turn, so a sum over
+	// the main log alone would understate the conversation's usage.
+	env, log := installClaudeLive(t, claudeLiveLog)
+	copyFile(t, claudeSubagentsDir+"agent-a1.jsonl",
+		filepath.Join(strings.TrimSuffix(log, ".jsonl"), "subagents", "agent-a1.jsonl"))
+
+	f := findFinding(t, overviewJSON(t, env, "current"), "token-usage")
+	for _, name := range []string{"total_tokens", "responses", "subagent_runs", "main_thread_total_tokens"} {
+		assertUnavailable(t, f, name)
+	}
+}
