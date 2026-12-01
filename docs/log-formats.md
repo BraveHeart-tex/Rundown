@@ -51,6 +51,7 @@ Gotchas:
 | --- | --- | --- |
 | any | `sessionId`, `cwd`, `version` (first seen) | Session identity |
 | `user`, main thread, text content | `promptId`, or `uuid` | Turn start |
+| `user`, turn start with `origin.kind` present and not `human`, or with no `origin` and text starting `<task-notification>` | `origin.kind` | Injected turn start |
 | `user`, text starting `[Request interrupted by user` | none | Interrupted turn |
 | `user`, `tool_result` block | `is_error`, `tool_use_id` | Tool outcome, linked to its call |
 | `user`, `tool_result` block with `is_error: true` | `content` starting `The user doesn't want to proceed with this tool use.` (a string in local logs) | Permission denial |
@@ -58,7 +59,7 @@ Gotchas:
 | `assistant` | `costUSD` (older versions) | Source-reported cost estimate |
 | `assistant`, `tool_use` block | `id`, `name`, plus the record's response id | Tool call, in the current turn, issued by that response |
 | `system:turn_duration` | `durationMs` | Turn completion and recorded duration |
-| `queue-operation` | `operation` (`enqueue`, `dequeue`, `remove`), not read | Queued input. One after the last prompt makes the `current` cutoff unavailable |
+| `queue-operation` | `content`; `operation` (`enqueue`, `dequeue`, `remove`) is not read | Queued input, unless `content` starts `<task-notification>`. One after the last developer prompt makes the `current` cutoff unavailable |
 
 A `user` record is not a turn start when any of these hold:
 
@@ -67,6 +68,8 @@ A `user` record is not a turn start when any of these hold:
 - `isCompactSummary` is true
 - it carries a `tool_result`
 - its text starts with `<local-command-`
+
+A turn start is an injected turn, not a developer turn, when `origin.kind` is present and not `human`, or, with no `origin`, its text starts `<task-notification>`. Real prompts carry `origin.kind: "human"` and older versions no `origin`. Notifications carry `origin.kind: "task-notification"` and `promptSource: "system"`; `origin.kind: "peer"` appears only on `isMeta` records, so it starts no turn.
 
 Gotchas:
 

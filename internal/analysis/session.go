@@ -18,7 +18,10 @@ type Ref struct {
 
 // Turn is one unit of agent work started by a request.
 type Turn struct {
-	ID        string
+	ID string
+	// Injected marks a turn started by input the coding agent injected,
+	// such as a background-task notification, rather than a developer prompt.
+	Injected  bool
 	Started   *Ref
 	Completed *Ref
 	Aborted   *Ref
@@ -122,6 +125,7 @@ type Session struct {
 	CostUnavailableReason string
 
 	// Queued holds records that queue developer input for a later turn.
+	// Queued injected input is not developer input and is left out.
 	Queued []Ref
 	// Cutoff, when set, is the start of the turn that requested this
 	// current-conversation analysis. The session holds only records before it.
@@ -136,14 +140,19 @@ type Cutoff struct {
 }
 
 // RequestTurn returns the turn of a live session that requested its
-// current-conversation analysis: the last turn, which must have a recorded
-// start, no recorded outcome, and no input queued after its start. Otherwise
-// it returns why the cutoff cannot be established.
+// current-conversation analysis: the last developer turn, which must have a
+// recorded start, no recorded outcome, and no input queued after its start.
+// Otherwise it returns why the cutoff cannot be established.
 func RequestTurn(s *Session) (*Turn, string) {
-	if len(s.Turns) == 0 || s.Turns[len(s.Turns)-1].Started == nil {
+	var t *Turn
+	for i := len(s.Turns) - 1; i >= 0 && t == nil; i-- {
+		if !s.Turns[i].Injected {
+			t = s.Turns[i]
+		}
+	}
+	if t == nil || t.Started == nil {
 		return nil, "the live log records no start for the request turn"
 	}
-	t := s.Turns[len(s.Turns)-1]
 	if t.Completed != nil || t.Aborted != nil {
 		return nil, "the live log's last turn already has a recorded outcome, so it is not the request turn"
 	}

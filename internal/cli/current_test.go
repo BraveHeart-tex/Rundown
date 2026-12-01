@@ -195,3 +195,12 @@ func currentEvidenceLines(t *testing.T, env map[string]string, log, id string) [
 	}
 	return lines
 }
+
+func TestCurrentClaudeIgnoresNotificationAfterRequestPrompt(t *testing.T) {
+	// live.jsonl, then a queued and delivered task notification after p3.
+	env, path := installClaudeLive(t, "testdata/claude/live-injected.jsonl")
+	want := cutoff{TurnID: "p3", At: "2026-11-02T09:05:00Z", Log: path, Line: 16}
+	if got := currentCutoff(t, env); got != want {
+		t.Errorf("cutoff = %+v, want %+v", got, want)
+	}
+}

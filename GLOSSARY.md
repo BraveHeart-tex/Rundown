@@ -46,5 +46,8 @@ The retry overhead of the next step's tool: tokens a run might save if the sugge
 **Current conversation**:
 The live session of the coding agent running Rundown, analyzed only on explicit request.
 
+**Injected turn**:
+A turn started by input the coding agent wrote on the main thread, such as a background-task notification, rather than by a developer prompt. Its work counts in every total but not in the developer turn counts.
+
 **Cutoff**:
 The start record of the turn that requested a current-conversation analysis. The report covers only records before it, and is unavailable when the logs cannot establish it.

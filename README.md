@@ -135,7 +135,8 @@ Text output prints one session per line: id, agent, last event time, cwd, log.
 | `session.id`, `session.agent`, `session.agent_version`, `session.cwd` | Session identity as recorded by the coding agent. `agent` is `codex` or `claude-code`. |
 | `session.logs` | Log files the report covers. |
 | `coverage.first_event_at`, `coverage.last_event_at` | Earliest and latest recorded timestamps (RFC 3339, UTC). |
-| `coverage.turns_started`, `turns_completed`, `turns_interrupted`, `turns_without_outcome` | Turn counts by recorded outcome. |
+| `coverage.turns_started`, `turns_completed`, `turns_interrupted`, `turns_without_outcome` | Developer turn counts by recorded outcome. |
+| `coverage.injected_turns` | Injected turns: turns started by input the coding agent wrote, such as a Claude Code background-task notification. Their responses and tool calls still count in every total. |
 | `coverage.records_read`, `coverage.records_skipped` | Log records analyzed, and records that could not be parsed. |
 | `coverage.cutoff` | Only for `current`: the request turn's start record, `turn_id`, `at` (RFC 3339, UTC), `log` and `line`. The report covers only records before it. |
 | `findings[]` | One entry per finding, in a fixed order. |
@@ -155,7 +156,7 @@ Text output prints one session per line: id, agent, last event time, cwd, log.
 
 | Id | Measurements |
 | --- | --- |
-| `elapsed-span` | `elapsed_ms`: first to last recorded event, including gaps between turns. |
+| `elapsed-span` | `elapsed_ms`: first to last recorded event, including gaps between turns. The summary names injected turns that start before the first developer turn or after the last one starts, since they extend the span. |
 | `turn-timing` | `timed_turns`, `total_turn_duration_ms`, `longest_turn_duration_ms`, `longest_turn_id`, from durations recorded on completed turns. |
 | `token-usage` | `input_tokens`, `cached_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`. |
 | `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log, summed per distinct response (`derived`). Codex logs and current Claude Code logs record none, so it is unavailable. |
@@ -176,6 +177,11 @@ against each other.
   its duration. A `[Request interrupted by user` message marks it
   interrupted. Many Claude Code logs record no turn durations, so those turns
   count as `turns_without_outcome`.
+- A main-thread user record Claude Code wrote itself starts an injected turn,
+  not a developer turn: its `origin.kind` is present and not `human` (such as
+  `task-notification`), or, with no `origin`, its text starts
+  `<task-notification>`. `current` takes the last developer turn as the
+  request turn, and a queued `<task-notification>` is not queued input.
 - Claude Code writes one record per content block and repeats the message's
   usage on each, so usage is counted once per message id, from its last
   record. Token totals are always `derived` from those messages, including

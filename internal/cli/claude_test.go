@@ -414,3 +414,35 @@ func TestClaudeOverviewKeepsUsageAndToolsOfInterruptedFinalTurn(t *testing.T) {
 	assertMeasurement(t, timing, "timed_turns", 1, "derived")
 	assertMeasurement(t, timing, "total_turn_duration_ms", 5000, "derived")
 }
+
+func TestClaudeOverviewSeparatesInjectedTurns(t *testing.T) {
+	// finished.jsonl, then a task notification at line 19 (origin.kind
+	// task-notification) whose work issues msg_7 with one Bash call and msg_8.
+	o := overviewJSON(t, nil, "testdata/claude/injected.jsonl")
+	c := o.Coverage
+	if c.TurnsStarted != 2 || c.TurnsCompleted != 2 || c.TurnsInterrupted != 0 || c.TurnsWithoutOutcome != 0 {
+		t.Errorf("coverage turns = %+v", c)
+	}
+	if c.InjectedTurns != 1 {
+		t.Errorf("injected_turns = %d, want 1", c.InjectedTurns)
+	}
+	// The injected turn's responses and calls stay in every total.
+	assertMeasurement(t, findFinding(t, o, "tool-activity"), "tool_calls", 5, "derived")
+	assertMeasurement(t, findFinding(t, o, "token-usage"), "total_tokens", 9611, "derived")
+
+	f := findFinding(t, o, "elapsed-span")
+	assertMeasurement(t, f, "elapsed_ms", 3630000, "derived")
+	want := "First to last recorded event, including gaps between turns: 1h0m30s. Injected turns extend it: pn1 (line 19)."
+	if f.Summary != want {
+		t.Errorf("summary = %q, want %q", f.Summary, want)
+	}
+}
+
+func TestClaudeOverviewCountsInjectedTurnWithoutOrigin(t *testing.T) {
+	// finished.jsonl, then an isMeta record with origin.kind peer at line 18
+	// and, at line 19, a <task-notification> record with no origin.
+	o := overviewJSON(t, nil, "testdata/claude/injected-no-origin.jsonl")
+	if c := o.Coverage; c.TurnsStarted != 2 || c.InjectedTurns != 1 {
+		t.Errorf("coverage turns = %+v", c)
+	}
+}

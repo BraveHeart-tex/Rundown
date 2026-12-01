@@ -57,6 +57,7 @@ type overview struct {
 		TurnsCompleted      int    `json:"turns_completed"`
 		TurnsInterrupted    int    `json:"turns_interrupted"`
 		TurnsWithoutOutcome int    `json:"turns_without_outcome"`
+		InjectedTurns       int    `json:"injected_turns"`
 		RecordsRead         int    `json:"records_read"`
 		RecordsSkipped      int    `json:"records_skipped"`
 	} `json:"coverage"`

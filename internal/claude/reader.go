@@ -30,6 +30,27 @@ type record struct {
 	RequestID   string          `json:"requestId"`
 	CostUSD     *float64        `json:"costUSD"`
 	Message     json.RawMessage `json:"message"`
+	// Origin says who produced a user record; absent in older versions.
+	Origin *struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
+	// Content is a queue-operation's queued input.
+	Content json.RawMessage `json:"content"`
+}
+
+// notificationPrefix opens the text of a background-task notification
+// Claude Code injects as a user record.
+const notificationPrefix = "<task-notification>"
+
+// injected reports whether a main-thread user record with prompt text was
+// written by Claude Code rather than sent by the developer: its origin.kind
+// is present and not human, or, without an origin, its text is a task
+// notification.
+func (r record) injected(text string) bool {
+	if r.Origin != nil {
+		return r.Origin.Kind != "" && r.Origin.Kind != "human"
+	}
+	return strings.HasPrefix(text, notificationPrefix)
 }
 
 type message struct {
@@ -274,16 +295,21 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 					current.Aborted = refPtr(ref)
 				}
 			case text != "" && !strings.HasPrefix(text, "<local-command-"):
-				// A prompt the developer sent on the main thread.
+				// A prompt the developer sent on the main thread, or input
+				// Claude Code injected there.
 				id := r.PromptID
 				if id == "" {
 					id = r.UUID
 				}
-				current = &analysis.Turn{ID: id, Started: refPtr(ref)}
+				current = &analysis.Turn{ID: id, Started: refPtr(ref), Injected: r.injected(text)}
 				s.Turns = append(s.Turns, current)
 			}
 		case "queue-operation":
-			s.Queued = append(s.Queued, ref)
+			var queued string
+			_ = json.Unmarshal(r.Content, &queued)
+			if !strings.HasPrefix(strings.TrimSpace(queued), notificationPrefix) {
+				s.Queued = append(s.Queued, ref)
+			}
 		case "system":
 			if r.Subtype != "turn_duration" || r.DurationMS == nil {
 				break

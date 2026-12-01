@@ -67,8 +67,11 @@ type Coverage struct {
 	TurnsCompleted      int    `json:"turns_completed"`
 	TurnsInterrupted    int    `json:"turns_interrupted"`
 	TurnsWithoutOutcome int    `json:"turns_without_outcome"`
-	RecordsRead         int    `json:"records_read"`
-	RecordsSkipped      int    `json:"records_skipped"`
+	// InjectedTurns counts turns started by injected input; the turns_*
+	// counts cover developer turns only.
+	InjectedTurns  int `json:"injected_turns"`
+	RecordsRead    int `json:"records_read"`
+	RecordsSkipped int `json:"records_skipped"`
 	// Cutoff is set for a current-conversation analysis.
 	Cutoff *CoverageCutoff `json:"cutoff,omitempty"`
 }
@@ -178,6 +181,10 @@ func coverage(s *Session) Coverage {
 		c.Cutoff = &CoverageCutoff{TurnID: k.TurnID, At: formatTime(k.Timestamp), Log: k.Log, Line: k.Line}
 	}
 	for _, t := range s.Turns {
+		if t.Injected {
+			c.InjectedTurns++
+			continue
+		}
 		switch {
 		case t.Completed != nil:
 			c.TurnsCompleted++
@@ -207,7 +214,38 @@ func elapsedSpan(s *Session) Finding {
 		evidence(*s.First, "first recorded event"),
 		evidence(*s.Last, "last recorded event"),
 	}
+	if ext := extendingInjected(s.Turns); len(ext) > 0 {
+		names := make([]string, len(ext))
+		for i, t := range ext {
+			names[i] = fmt.Sprintf("%s (line %d)", t.ID, t.Started.Line)
+			f.evidence = append(f.evidence, evidence(*t.Started, "injected turn "+t.ID+" started; it extends the span"))
+		}
+		f.Summary += " Injected turns extend it: " + strings.Join(names, ", ") + "."
+		sort.SliceStable(f.evidence, func(i, j int) bool { return f.evidence[i].Line < f.evidence[j].Line })
+	}
 	return f
+}
+
+// extendingInjected returns the injected turns that start before the first
+// developer turn or after the last one starts, so their records lie outside
+// developer work and stretch the elapsed span.
+func extendingInjected(turns []*Turn) []*Turn {
+	first, last := -1, -1
+	for i, t := range turns {
+		if !t.Injected {
+			if first < 0 {
+				first = i
+			}
+			last = i
+		}
+	}
+	var out []*Turn
+	for i, t := range turns {
+		if t.Injected && t.Started != nil && (first < 0 || i < first || i > last) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func turnTiming(s *Session) Finding {
