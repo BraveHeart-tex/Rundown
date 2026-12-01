@@ -104,3 +104,44 @@ func TestCodexOverviewKeepsUsageAndToolsOfInterruptedFinalTurn(t *testing.T) {
 	assertMeasurement(t, timing, "timed_turns", 1, "derived")
 	assertMeasurement(t, timing, "total_turn_duration_ms", 19900, "derived")
 }
+
+func TestCodexOverviewCountsOnlyForkedThreadsOwnRecords(t *testing.T) {
+	// Lines 1-9 replay the parent: turn-p1 with a failed and a passing
+	// exec_command, a 50000-token total and a 300000 ms turn. The fork's
+	// own work starts at ordinal 9 (line 10): turn-f1, one call, 1000
+	// tokens, 9000 ms.
+	o := overviewJSON(t, nil, "testdata/codex/fork.jsonl")
+	if o.Session.ID != "01a20000-0000-7000-8000-000000000030" {
+		t.Errorf("session = %+v", o.Session)
+	}
+	c := o.Coverage
+	if c.TurnsStarted != 1 || c.TurnsCompleted != 1 {
+		t.Errorf("coverage turns = %+v", c)
+	}
+	if c.FirstEventAt != "2026-11-03T10:00:00.5Z" || c.LastEventAt != "2026-11-03T10:00:10.5Z" {
+		t.Errorf("coverage span = %s .. %s", c.FirstEventAt, c.LastEventAt)
+	}
+	if c.RecordsRead != 6 || c.RecordsSkipped != 0 {
+		t.Errorf("records read %d, skipped %d, want 6 and 0", c.RecordsRead, c.RecordsSkipped)
+	}
+	assertMeasurement(t, findFinding(t, o, "elapsed-span"), "elapsed_ms", 10000, "derived")
+	assertMeasurement(t, findFinding(t, o, "tool-activity"), "tool_calls", 1, "derived")
+	assertMeasurement(t, findFinding(t, o, "turn-timing"), "total_turn_duration_ms", 9000, "derived")
+	assertMeasurement(t, findFinding(t, o, "token-usage"), "total_tokens", 1000, "recorded")
+	assertMeasurement(t, findFinding(t, o, "failed-attempts"), "failed_calls", 0, "derived")
+}
+
+func TestCodexOverviewExcludesMarkedPrefixOfNonForkThread(t *testing.T) {
+	// No forked_from_id; the marker points past a compacted prefix.
+	o := overviewJSON(t, nil, "testdata/codex/marked.jsonl")
+	if c := o.Coverage; c.FirstEventAt != "2026-11-03T11:00:05Z" || c.RecordsRead != 2 {
+		t.Errorf("coverage = %+v, want first_event_at at the fork point and 2 records read", c)
+	}
+}
+
+func TestCodexOverviewCountsEveryTurnWhenMarkerMatchesNoRecord(t *testing.T) {
+	o := overviewJSON(t, nil, "testdata/codex/marker-unmatched.jsonl")
+	if c := o.Coverage; c.TurnsStarted != 2 || c.RecordsRead != 5 {
+		t.Errorf("coverage = %+v, want 2 turns and 5 records read", c)
+	}
+}

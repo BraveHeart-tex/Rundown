@@ -205,8 +205,15 @@ against each other.
   messages were spent on retries, so it is a `hypothesis`. When any of those
   messages records no usage, it is unavailable rather than understated.
 
-### Codex failure records
+### Codex records
 
+- A thread whose first `session_meta` records
+  `subagent_history_start_ordinal`, such as a forked subagent thread, replays
+  inherited history before its own work. Rundown reads only the records from
+  the one whose `ordinal` equals that value: earlier records add no turns,
+  tool calls, failures, tokens, timing or elapsed span, and count toward
+  neither `records_read` nor `records_skipped`. The thread keeps its own
+  identity. When no record carries that ordinal, every record is read.
 - A failed call is a tool item with `item.status: "failed"`, or a
   `function_call_output` or `custom_tool_call_output` whose header reports
   `Process exited with code N` with N not 0. An output links to its call by

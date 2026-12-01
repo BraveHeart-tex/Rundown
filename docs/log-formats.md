@@ -15,6 +15,7 @@ Both formats are JSON Lines: one record per line, appended as the session runs. 
 | Record | Fields used | Feeds |
 | --- | --- | --- |
 | `session_meta` | `payload.id`, `cwd`, `cli_version` | Session identity |
+| first `session_meta` | `subagent_history_start_ordinal` | Fork point: the record whose top-level `ordinal` equals it |
 | `event_msg:task_started` | `turn_id` | Turn start |
 | `event_msg:task_complete` | `turn_id`, `duration_ms` | Turn completion and recorded duration |
 | `event_msg:turn_aborted` | `turn_id` | Interrupted turn |
@@ -31,7 +32,9 @@ Gotchas:
 - `token_usage_record` can repeat a `response_id`. Count each response once.
 - `input_tokens` includes cached tokens. `total_tokens` is input plus output.
 - Codex records no cost estimate.
-- Resuming a conversation appends to its existing log without a new `session_meta`, so turns before and after the gap share one session. Only forked sessions repeat a `session_meta`, embedding the parent's.
+- Resuming a conversation appends to its existing log without a new `session_meta`, so turns before and after the gap share one session.
+- Every record carries a top-level `ordinal`, its 0-based line. A thread whose first `session_meta` records `subagent_history_start_ordinal` embeds inherited history before the record with that `ordinal`; the reader drops those records and keeps identity from the first `session_meta`. Forks record it, and so can non-fork threads, such as a `guardian_review` thread after a compacted prefix. A repeated `session_meta` is not a reliable fork signal: some forks have only one.
+- The marker can point past the last record while the thread's own turn starts earlier (survey 2026-12-01, CLI 0.169.0-alpha.11.1). The reader then reads every record.
 - `item_completed` carries an item id, not a `call_id`. A failed item is recorded between its call and that call's output.
 - `output` is a string or a list of `{"type":"input_text","text"}` items. Newer `exec` outputs report `exit_code` in JSON instead of the `Process exited with code` header; the reader does not parse that yet.
 

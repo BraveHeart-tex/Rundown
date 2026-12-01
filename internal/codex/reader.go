@@ -19,6 +19,7 @@ const costUnavailable = "Codex logs record no cost estimate"
 type envelope struct {
 	Timestamp string          `json:"timestamp"`
 	Type      string          `json:"type"`
+	Ordinal   *int64          `json:"ordinal"`
 	Payload   json.RawMessage `json:"payload"`
 }
 
@@ -29,6 +30,9 @@ type payload struct {
 	ID         string `json:"id"`
 	CWD        string `json:"cwd"`
 	CLIVersion string `json:"cli_version"`
+	// HistoryStart is the ordinal of the first record of the thread's own
+	// work; the records before it replay inherited history.
+	HistoryStart *int64 `json:"subagent_history_start_ordinal"`
 
 	// task_started, task_complete, turn_aborted
 	TurnID     string `json:"turn_id"`
@@ -134,8 +138,14 @@ func Read(path string) (*analysis.Session, error) {
 
 // ReadBefore parses the records before line before, or every record when
 // before is 0. A log with no records before that line reads as an empty
-// session.
+// session. Records before the fork point are inherited history: they are
+// neither read nor skipped, and only the first session_meta among them
+// supplies identity.
 func ReadBefore(path string, before int) (*analysis.Session, error) {
+	start, err := forkPoint(path)
+	if err != nil {
+		return nil, err
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -179,7 +189,14 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 		}
 		var env envelope
 		var p payload
-		if json.Unmarshal(sc.Bytes(), &env) != nil || json.Unmarshal(env.Payload, &p) != nil {
+		parsed := json.Unmarshal(sc.Bytes(), &env) == nil && json.Unmarshal(env.Payload, &p) == nil
+		if line < start {
+			if parsed && env.Type == "session_meta" && s.ID == "" {
+				s.ID, s.CWD, s.AgentVersion = p.ID, p.CWD, p.CLIVersion
+			}
+			continue
+		}
+		if !parsed {
 			s.RecordsSkipped++
 			continue
 		}
@@ -280,6 +297,44 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 		return nil, fmt.Errorf("%s contains no Codex log records", path)
 	}
 	return s, nil
+}
+
+// forkPoint returns the line of the record whose ordinal equals the
+// subagent_history_start_ordinal the first session_meta records, or 0 when
+// that session_meta records none or no record carries that ordinal.
+func forkPoint(path string) (int, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+
+	var marker *int64
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 1<<20), 1<<30)
+	for line := 1; sc.Scan(); line++ {
+		var env envelope
+		if json.Unmarshal(sc.Bytes(), &env) != nil {
+			continue
+		}
+		if marker == nil {
+			if env.Type != "session_meta" {
+				continue
+			}
+			var p payload
+			if json.Unmarshal(env.Payload, &p) != nil || p.HistoryStart == nil {
+				return 0, nil
+			}
+			marker = p.HistoryStart
+		}
+		if env.Ordinal != nil && *env.Ordinal == *marker {
+			return line, nil
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return 0, fmt.Errorf("read %s: %w", path, err)
+	}
+	return 0, nil
 }
 
 func refPtr(r analysis.Ref) *analysis.Ref { return &r }
