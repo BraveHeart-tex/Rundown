@@ -108,6 +108,44 @@ expect_code 0 'publishes under an existing parent'
 expect_issue 2 '.body | contains("- Reader: #4")' 'an existing parent body gets real numbers'
 expect_issue 4 '.parent.number == 2' 'tickets link to an existing parent'
 
+# An existing ticket split under an existing parent: its body is replaced with a new
+# sibling's number, its labels swapped, and the new sibling is blocked by it.
+fresh '{"key": "parent", "number": 2}'
+jq -n '{number: 2, title: "Milestone", body: "keep", labels: [], parent: null, blockedBy: {nodes: []}}' \
+	>"$FAKE_GH_DIR/issues/2.json"
+jq -n '{number: 3, title: "Old", body: "old", labels: [{name: "needs-triage"}, {name: "enhancement"}],
+	parent: {number: 2}, blockedBy: {nodes: []}}' >"$FAKE_GH_DIR/issues/3.json"
+ticket '{{report}}' >"$tmp/b/reader.md"
+jq '.tickets = [
+	{key: "reader", number: 3, body: "reader.md", removeLabels: ["needs-triage"]},
+	{key: "report", title: "Report usage", body: "report.md", blockedBy: ["reader"], labels: ["priority: P2"]}
+]' "$tmp/b/breakdown.json" >"$tmp/b/m" && mv "$tmp/b/m" "$tmp/b/breakdown.json"
+run "$tmp/b/breakdown.json"
+expect_code 0 'publishes an existing ticket beside a new one'
+[ "$(cat "$tmp/out")" = '{"parent":2,"reader":3,"report":4}' ] || fail "existing ticket keys: $(cat "$tmp/out")"
+[ "$(creates)" -eq 1 ] || fail "an existing ticket is not created: $(creates) creates"
+expect_issue 2 '.body == "keep" and .labels == []' 'an existing parent without body or labels is untouched'
+expect_issue 3 '.title == "Old" and (.body | contains("(#4)"))
+	and ([.labels[].name] | sort) == ["enhancement", "ready-for-agent"]' \
+	'an existing ticket gets its body, the breakdown label and loses removed labels'
+expect_issue 4 '.parent.number == 2 and [.blockedBy.nodes[].number] == [3]
+	and ([.labels[].name] | sort) == ["priority: P2", "ready-for-agent"]' \
+	'a new ticket gets its own labels and is blocked by the existing one'
+: >"$FAKE_GH_DIR/calls.log"
+run "$tmp/b/breakdown.json"
+no_writes 'a rerun after publishing an existing ticket'
+
+fresh "$new_parent"
+jq '.tickets[0] = {key: "reader", number: 0, labels: ["x"], removeLabels: ["x", "ready-for-agent"]}
+	| .tickets[1].labels = "y"' "$tmp/b/breakdown.json" >"$tmp/b/m" && mv "$tmp/b/m" "$tmp/b/breakdown.json"
+run "$tmp/b/breakdown.json"
+expect_code 1 'invalid numbers and labels refuse'
+expect_err 'reader has a number that is not a positive integer' 'a bad number refuses'
+expect_err 'reader both adds and removes label x' 'a contradictory label refuses'
+expect_err 'ticket reader removes the breakdown label ready-for-agent' 'removing the breakdown label refuses'
+expect_err 'report.labels must be a list of label names' 'a non-list label field refuses'
+no_writes 'invalid numbers and labels'
+
 fresh "$new_parent"
 FAKE_GH_FAIL='^issue create.*Report usage' run "$tmp/b/breakdown.json"
 expect_code 1 'a failed create stops the run'

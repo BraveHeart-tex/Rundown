@@ -2,7 +2,7 @@
 # Publishes an approved breakdown from one manifest (docs/tickets.md#publishing-a-breakdown).
 # Before any write it validates the manifest and lints every body with its {{key}}
 # placeholders filled. Phase 1 creates each missing issue with placeholders drafted as #0,
-# then links its parent and blockers. Phase 2 writes the real numbers into each body. Every
+# then links its parent, blockers and labels. A ticket with a number is an existing issue. Phase 2 writes the real numbers into each body. Every
 # write is read back. <manifest>.state.json records each key's progress, so a rerun resumes
 # unfinished keys and never creates one twice.
 set -euo pipefail
@@ -36,7 +36,9 @@ jq -e . "$manifest" >/dev/null 2>&1 || refuse "$manifest is not JSON."
 # Validation: every problem is listed, then the run refuses with nothing written.
 problems=$(jq -r '
 	def keyok: type == "string" and test("^[a-z0-9][a-z0-9-]*$");
-	(.parent // {}) as $p | (.tickets // []) as $t | ([$p.key] + [$t[].key]) as $keys |
+	def strings: type == "array" and all(.[]; type == "string" and length > 0);
+	def names($f): .[$f] | if strings then . else [] end;
+	(.parent // {}) as $p | (.tickets // []) as $t | ([$p.key] + [$t[].key]) as $keys | .label as $top |
 	[
 		(if (.label | type) != "string" then "label is required" else empty end),
 		(if ($p | has("key") | not) then "parent.key is required" else empty end),
@@ -45,9 +47,18 @@ problems=$(jq -r '
 		(if ($t | length) == 0 then "tickets must not be empty" else empty end),
 		($keys[] | select(keyok | not) | "key \(tojson) must match [a-z0-9-]+"),
 		($keys | group_by(.)[] | select(length > 1) | "key \(.[0]) is not unique"),
+		([$p, $t[]][] | select(has("number")) | select(.number | type != "number" or . < 1 or . != floor) |
+			"\(.key) has a number that is not a positive integer"),
+		([$p, $t[]][] | .key as $k |
+			(("labels", "removeLabels") as $f | select(has($f) and (.[$f] | strings | not)) |
+				"\($k).\($f) must be a list of label names"),
+			((names("labels") - (names("labels") - names("removeLabels")))[] |
+				"\($k) both adds and removes label \(.)")),
+		($t[] | select(names("removeLabels") | index($top) != null) |
+			"ticket \(.key) removes the breakdown label \($top)"),
 		($t | to_entries[] | .key as $i | .value as $v |
-			(if ($v.title | type) != "string" or ($v.body | type) != "string"
-				then "ticket \($v.key) needs title and body" else empty end),
+			(if $v.number == null and (($v.title | type) != "string" or ($v.body | type) != "string")
+				then "ticket \($v.key) needs title and body; an existing one needs number" else empty end),
 			(($v.blockedBy // [])[] | select(type == "string") |
 				select(. as $b | [$t[:$i][].key] | index($b) | not) |
 				"ticket \($v.key) is blocked by \(.), which must be an earlier ticket"),
@@ -109,6 +120,18 @@ for key in $keys; do
 $(cat "$tmp/lint")"
 done
 
+# add_labels <key>: the labels <key> must carry: the breakdown label on every ticket and on a
+# new parent, plus its own labels.
+add_labels() {
+	if [ "$1" != "$parent_key" ] || [ -z "$(field "$1" number)" ]; then echo "$label"; fi
+	field "$1" labels | jq -r '.[]?'
+}
+
+# remove_labels <key>: the labels <key> must not carry.
+remove_labels() {
+	field "$1" removeLabels | jq -r '.[]?'
+}
+
 # blockers <key>: the issue numbers <key> must be blocked by.
 blockers() {
 	local b
@@ -126,7 +149,9 @@ for key in $keys; do
 		else
 			render "$key" 0 >"$tmp/draft.md"
 			title=$(field "$key" title | jq -r .)
-			url=$(gh issue create --title "$title" --body-file "$tmp/draft.md" --label "$label") ||
+			flags=()
+			while IFS= read -r l; do flags+=(--label "$l"); done < <(add_labels "$key")
+			url=$(gh issue create --title "$title" --body-file "$tmp/draft.md" "${flags[@]}") ||
 				fail "could not create $key."
 			n=${url##*/}
 			[[ $n =~ ^[0-9]+$ ]] || fail "gh printed no issue URL for $key: $url"
@@ -142,7 +167,7 @@ for key in $keys; do
 		want_parent=$(number_of "$parent_key")
 	fi
 	want_blockers=$(blockers "$key" | sort -n)
-	view=$(gh issue view "$n" --json parent,blockedBy) || fail "could not read #$n."
+	view=$(gh issue view "$n" --json parent,blockedBy,labels) || fail "could not read #$n."
 	if [ -n "$want_parent" ] && [ "$(jq -r '.parent.number // empty' <<<"$view")" != "$want_parent" ]; then
 		gh issue edit "$n" --parent "$want_parent" >/dev/null || fail "could not set the parent of #$n."
 	fi
@@ -150,13 +175,29 @@ for key in $keys; do
 		jq -e --argjson b "$b" 'any(.blockedBy.nodes[]?; .number == $b)' <<<"$view" >/dev/null ||
 			gh issue edit "$n" --add-blocked-by "$b" >/dev/null || fail "could not block #$n by #$b."
 	done
-	view=$(gh issue view "$n" --json parent,blockedBy) || fail "could not read #$n."
+	flags=()
+	while IFS= read -r l; do
+		jq -e --arg l "$l" 'any(.labels[]?; .name == $l)' <<<"$view" >/dev/null || flags+=(--add-label "$l")
+	done < <(add_labels "$key")
+	while IFS= read -r l; do
+		jq -e --arg l "$l" 'any(.labels[]?; .name == $l)' <<<"$view" >/dev/null && flags+=(--remove-label "$l")
+	done < <(remove_labels "$key")
+	[ ${#flags[@]} -eq 0 ] || gh issue edit "$n" "${flags[@]}" >/dev/null || fail "could not label #$n."
+	view=$(gh issue view "$n" --json parent,blockedBy,labels) || fail "could not read #$n."
 	[ -z "$want_parent" ] || [ "$(jq -r '.parent.number // empty' <<<"$view")" = "$want_parent" ] ||
 		fail "read-back: #$n has no parent #$want_parent."
 	for b in $want_blockers; do
 		jq -e --argjson b "$b" 'any(.blockedBy.nodes[]?; .number == $b)' <<<"$view" >/dev/null ||
 			fail "read-back: #$n is not blocked by #$b."
 	done
+	while IFS= read -r l; do
+		jq -e --arg l "$l" 'any(.labels[]?; .name == $l)' <<<"$view" >/dev/null ||
+			fail "read-back: #$n lacks label $l."
+	done < <(add_labels "$key")
+	while IFS= read -r l; do
+		! jq -e --arg l "$l" 'any(.labels[]?; .name == $l)' <<<"$view" >/dev/null ||
+			fail "read-back: #$n still has label $l."
+	done < <(remove_labels "$key")
 	mark "$key" linked true
 done
 

@@ -147,7 +147,8 @@ Write each body to a file in one directory, then a manifest beside them:
   "parent": {"key": "parent", "title": "...", "body": "parent.md", "parent": 1},
   "tickets": [
     {"key": "reader", "title": "...", "body": "reader.md"},
-    {"key": "report", "title": "...", "body": "report.md", "blockedBy": ["reader", 3]}
+    {"key": "report", "title": "...", "body": "report.md", "blockedBy": ["reader", 3],
+     "labels": ["priority: P2"]}
   ]
 }
 ```
@@ -160,11 +161,15 @@ scripts/publish-tickets.sh "$dir/breakdown.json"
   predict issue numbers.
 - An existing parent is `{"key": "parent", "number": 4, "body": "parent.md"}`; `body` is
   optional and replaces its body. A new parent's own `parent` is optional.
+- An existing ticket is `{"key": "old", "number": 34, "body": "old.md"}`, so splitting an
+  issue is one run; `body` is optional and replaces its body.
 - `blockedBy` holds earlier ticket keys or existing issue numbers.
+- `label` lands on every ticket, existing ones too, and on a new parent. Any entry may add
+  `labels` and drop `removeLabels`, such as `["needs-triage"]`.
 - Before any write, the script validates the manifest and lints every body with its
   placeholders filled; a problem refuses the run with nothing written.
 - Phase 1 creates each missing issue with placeholders drafted as `#0`, then links its
-  parent and blockers. Phase 2 writes the real numbers into each body. Every write is read
+  parent, blockers and labels. Phase 2 writes the real numbers into each body. Every write is read
   back.
 - `breakdown.state.json` beside the manifest records each key's progress. Success prints
   `{key: number}`. On failure, fix the cause and rerun the same command: it resumes and

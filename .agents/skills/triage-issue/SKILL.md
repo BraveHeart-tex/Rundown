@@ -81,7 +81,8 @@ approval of the exact write plan.
    _Done when_ the exact writes are visible and the user approves them. On requested
    changes, revise and ask again.
 
-6. **Apply approved writes only.** Create issues, and replace a parent body, with
+6. **Apply approved writes only.** Create issues, and replace the bodies and labels of the
+   parent and split issues, with
    [publishing a breakdown](../../../docs/tickets.md#publishing-a-breakdown); edit other
    bodies per [edit a body](../../../docs/agents/issue-tracker.md). A scope change follows
    [changing scope](../../../docs/tickets.md#changing-scope). Commit approved glossary/ADR

@@ -46,6 +46,8 @@ case "$1 $2" in
 		--body-file) update "$n" --rawfile v "$2" '.body = ($v | rtrimstr("\n"))' ;;
 		--parent) update "$n" --argjson v "$2" '.parent = {number: $v}' ;;
 		--add-blocked-by) update "$n" --argjson v "$2" '.blockedBy.nodes += [{number: $v}]' ;;
+		--add-label) update "$n" --arg v "$2" '.labels += [{name: $v}]' ;;
+		--remove-label) update "$n" --arg v "$2" '.labels |= map(select(.name != $v))' ;;
 		*) echo "fake gh: unsupported edit flag $1" >&2; exit 64 ;;
 		esac
 		shift 2
