@@ -54,6 +54,18 @@ func TestClaudeOverviewCountsRepeatedUsageRecordsOnce(t *testing.T) {
 	assertMeasurement(t, f, "per_response_total_tokens", 6479, "derived")
 }
 
+func TestClaudeOverviewMakesCacheWritesUnavailableWhenAMessageOmitsThem(t *testing.T) {
+	o := overviewJSON(t, nil, "testdata/claude/missing-cache-write.jsonl")
+	f := findFinding(t, o, "token-usage")
+	assertUnavailable(t, f, "cache_write_input_tokens")
+	if r := findMeasurement(t, f, "cache_write_input_tokens").Reason; !strings.Contains(r, "cache_creation_input_tokens") {
+		t.Errorf("cache_write_input_tokens reason = %q, want it to name the missing field", r)
+	}
+	assertMeasurement(t, f, "uncached_input_tokens", 7, "derived")
+	assertMeasurement(t, f, "input_tokens", 137, "derived")
+	assertMeasurement(t, f, "cached_input_tokens", 30, "derived")
+}
+
 func TestClaudeOverviewSummarizesToolActivity(t *testing.T) {
 	o := overviewJSON(t, nil, claudeFinishedLog)
 	f := findFinding(t, o, "tool-activity")
@@ -463,6 +475,8 @@ func TestClaudeOverviewTotalsSubagentLogsWithTheSession(t *testing.T) {
 	}
 	f := findFinding(t, o, "token-usage")
 	assertMeasurement(t, f, "input_tokens", 3415, "derived")
+	assertMeasurement(t, f, "uncached_input_tokens", 15, "derived")
+	assertMeasurement(t, f, "cache_write_input_tokens", 1900, "derived")
 	assertMeasurement(t, f, "output_tokens", 150, "derived")
 	assertMeasurement(t, f, "reasoning_output_tokens", 15, "derived")
 	assertMeasurement(t, f, "total_tokens", 3565, "derived")
@@ -512,11 +526,13 @@ func TestClaudeOverviewReportsNoSubagentRunsWithoutSubagentLogs(t *testing.T) {
 func TestClaudeOverviewShowsTokensUnavailableWhenASubagentLogCannotBeRead(t *testing.T) {
 	o := overviewJSON(t, nil, claudeUnreadableSubLog)
 	f := findFinding(t, o, "token-usage")
-	for _, name := range []string{"input_tokens", "total_tokens", "responses", "subagent_runs", "subagent_total_tokens", "main_thread_total_tokens"} {
+	for _, name := range []string{"input_tokens", "uncached_input_tokens", "cache_write_input_tokens", "total_tokens", "responses", "subagent_runs", "subagent_total_tokens", "main_thread_total_tokens"} {
 		assertUnavailable(t, f, name)
 	}
-	if r := findMeasurement(t, f, "total_tokens").Reason; !strings.Contains(r, "agent-b1.jsonl") {
-		t.Errorf("total_tokens reason = %q, want it to name agent-b1.jsonl", r)
+	for _, name := range []string{"total_tokens", "uncached_input_tokens", "cache_write_input_tokens"} {
+		if r := findMeasurement(t, f, name).Reason; !strings.Contains(r, "agent-b1.jsonl") {
+			t.Errorf("%s reason = %q, want it to name agent-b1.jsonl", name, r)
+		}
 	}
 	if len(o.Session.Logs) != 1 {
 		t.Errorf("logs = %v, want only the main log", o.Session.Logs)

@@ -169,7 +169,7 @@ When `--limit` left rows out, a final `Showing N of M sessions.` line follows.
 | --- | --- |
 | `elapsed-span` | `elapsed_ms`: first to last recorded event, including gaps between turns. The summary names injected turns that start before the first developer turn or after the last one starts, since they extend the span. |
 | `turn-timing` | `timed_turns`, `total_turn_duration_ms`, `longest_turn_duration_ms`, `longest_turn_id`, from durations recorded on completed turns. |
-| `token-usage` | `input_tokens`, `cached_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`; the split between subagent runs and the main thread: `subagent_runs`, `subagent_total_tokens`, `main_thread_total_tokens` (`derived`). |
+| `token-usage` | `input_tokens`, `uncached_input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`; the split between subagent runs and the main thread: `subagent_runs`, `subagent_total_tokens`, `main_thread_total_tokens` (`derived`). |
 | `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log, summed per distinct response (`derived`). Codex logs and current Claude Code logs record none, so it is unavailable. |
 | `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed). |
 | `failed-attempts` | `failed_calls`, `failed_calls:<tool>` per tool, `repeated_failure_tools` (tools that failed at least twice in one turn), `subsequent_attempts`, `total_failure_to_subsequent_attempt_ms`, `longest_failure_to_subsequent_attempt_ms`, all `derived`; `permission_denials` (`recorded`), `permission_retries` (subsequent attempts after a denial, `derived`), `retry_overhead_tokens` (total tokens of the responses that issued subsequent attempts, `hypothesis`; `derived` 0 when no failure has a subsequent attempt). |
@@ -179,7 +179,8 @@ Token totals come from the highest cumulative count in the log, which is
 `recorded`. Codex can repeat cumulative events, so Rundown never sums them.
 Without a cumulative count, totals are `derived` by summing distinct
 per-response records. `per_response_total_tokens` lets you check the two
-against each other.
+against each other. For Codex, `uncached_input_tokens` and
+`cache_write_input_tokens` are unavailable.
 
 ### Claude Code records
 
@@ -206,9 +207,16 @@ against each other.
   or whose `toolUseId` matches no Agent call, still counts, and its evidence
   says its spawning call is unknown. `current` counts only runs whose Agent
   call precedes the cutoff; an unlinked run makes `current` token totals
-  unavailable, with a reason naming the run. Cost is not read from subagent logs. `input_tokens` includes cache writes
-  and cache reads, `cached_input_tokens` is the cache reads,
-  `reasoning_output_tokens` is `output_tokens_details.thinking_tokens`, and
+  unavailable, with a reason naming the run. Cost is not read from subagent
+  logs.
+- `input_tokens` includes uncached input, cache reads, and cache writes.
+  `uncached_input_tokens` sums each distinct message's `usage.input_tokens`,
+  `cached_input_tokens` sums `usage.cache_read_input_tokens`, and
+  `cache_write_input_tokens` sums `usage.cache_creation_input_tokens`. Uncached
+  input and cache writes share the basis and unavailability of `input_tokens`.
+  If any counted message omits `cache_creation_input_tokens`, cache writes
+  are unavailable with a reason. A reported zero is valid.
+- `reasoning_output_tokens` is `output_tokens_details.thinking_tokens`, and
   `total_tokens` is input plus output. When some messages lack a thinking
   token count, `reasoning_output_tokens` is unavailable.
 - Older Claude Code versions record `costUSD` on assistant records; those

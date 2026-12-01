@@ -345,7 +345,7 @@ func tokenUsage(s *Session) Finding {
 	f := Finding{ID: "token-usage", Title: "Token usage", ranked: true}
 	if r := s.OwnWorkUnavailableReason; r != "" {
 		f.Summary = "Token usage is unavailable: " + r + "."
-		for _, n := range []string{"input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"} {
+		for _, n := range []string{"input_tokens", "uncached_input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"} {
 			f.Measurements = append(f.Measurements, unavailable(n, "tokens", r))
 		}
 		f.Measurements = append(f.Measurements,
@@ -413,13 +413,26 @@ func tokenUsage(s *Session) Finding {
 		}
 		return Measurement{Name: name, Value: v, Unit: "tokens", Basis: basis}
 	}
+	uncached := tokenCount("uncached_input_tokens", totals.UncachedInput)
+	cacheWrite := tokenCount("cache_write_input_tokens", totals.CacheWriteInput)
+	if basis != Unavailable {
+		if s.Agent != "claude-code" {
+			const reason = "the input token split is not supported for this source"
+			uncached = unavailable("uncached_input_tokens", "tokens", reason)
+			cacheWrite = unavailable("cache_write_input_tokens", "tokens", reason)
+		} else if totals.CacheWriteMissing {
+			cacheWrite = unavailable("cache_write_input_tokens", "tokens", "cache_creation_input_tokens is missing from at least one message")
+		}
+	}
 	reasoning := tokenCount("reasoning_output_tokens", totals.ReasoningOutput)
 	if basis != Unavailable && s.ReasoningUnavailableReason != "" {
 		reasoning = unavailable("reasoning_output_tokens", "tokens", s.ReasoningUnavailableReason)
 	}
 	f.Measurements = []Measurement{
 		tokenCount("input_tokens", totals.Input),
+		uncached,
 		tokenCount("cached_input_tokens", totals.CachedInput),
+		cacheWrite,
 		tokenCount("output_tokens", totals.Output),
 		reasoning,
 		tokenCount("total_tokens", totals.Total),

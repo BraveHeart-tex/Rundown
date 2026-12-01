@@ -30,7 +30,7 @@ Gotchas:
 - For `current`, the request turn is the last `task_started`; it must have no `task_complete` or `turn_aborted` yet.
 - Codex repeats `token_count` events. Running totals only grow, so the reader keeps the highest total and never sums them.
 - `token_usage_record` can repeat a `response_id`. Count each response once.
-- `input_tokens` includes cached tokens. `total_tokens` is input plus output.
+- `input_tokens` includes cached tokens. `total_tokens` is input plus output. Rundown reports uncached input and cache writes as unavailable for Codex.
 - Codex records no cost estimate.
 - Resuming a conversation appends to its existing log without a new `session_meta`, so turns before and after the gap share one session.
 - Every record carries a top-level `ordinal`, its 0-based line. A thread whose first `session_meta` records `subagent_history_start_ordinal` embeds inherited history before the record with that `ordinal`; the reader drops those records and keeps identity from the first `session_meta`. When no record's `ordinal` equals the marker, the fork point is unknown and the session carries a reason that makes turn, tool, failure and token findings unavailable. Forks record it, and so can non-fork threads, such as a `guardian_review` thread after a compacted prefix. A repeated `session_meta` is not a reliable fork signal: some forks have only one.
@@ -76,8 +76,9 @@ Gotchas:
 
 - **One record per content block.** An assistant response with thinking, text and two tool calls is written as four records with the same `message.id`, and each repeats the full `usage` and `costUSD`. Count each response once, keeping its last record.
 - **Usage fields differ from Codex.**
-  - `input_tokens` excludes the cache. Shared input is `input_tokens + cache_creation_input_tokens + cache_read_input_tokens`.
-  - Cached input is `cache_read_input_tokens`.
+  - Uncached input (`uncached_input_tokens`) is `usage.input_tokens`. Shared input is `input_tokens + cache_creation_input_tokens + cache_read_input_tokens`.
+  - Cached input (`cached_input_tokens`) is `usage.cache_read_input_tokens`.
+  - Cache writes (`cache_write_input_tokens`) come from `usage.cache_creation_input_tokens`. A missing field in any counted message makes the cache-write measurement unavailable. An explicit zero counts.
   - Thinking tokens are `usage.output_tokens_details.thinking_tokens`. Older versions omit `output_tokens_details`.
 - **`costUSD`** appears on assistant records only in older versions. Current versions (2.1.x) record none.
 - **`system:turn_duration`** has not been seen in local 2.1.332 logs. The reader assumes its shape. Confirm it against a real log before relying on turn timing.

@@ -31,16 +31,22 @@ type Turn struct {
 
 // TokenUsage is a set of reported token counts.
 type TokenUsage struct {
-	Input           int64
-	CachedInput     int64
-	Output          int64
-	ReasoningOutput int64
-	Total           int64
+	Input             int64
+	UncachedInput     int64
+	CachedInput       int64
+	CacheWriteInput   int64
+	CacheWriteMissing bool
+	Output            int64
+	ReasoningOutput   int64
+	Total             int64
 }
 
 func (u *TokenUsage) add(other TokenUsage) {
 	u.Input += other.Input
+	u.UncachedInput += other.UncachedInput
 	u.CachedInput += other.CachedInput
+	u.CacheWriteInput += other.CacheWriteInput
+	u.CacheWriteMissing = u.CacheWriteMissing || other.CacheWriteMissing
 	u.Output += other.Output
 	u.ReasoningOutput += other.ReasoningOutput
 	u.Total += other.Total

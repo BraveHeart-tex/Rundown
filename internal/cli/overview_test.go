@@ -165,6 +165,8 @@ func TestOverviewTotalsTokenUsageFromCumulativeAndPerResponseCounts(t *testing.T
 	f := findFinding(t, o, "token-usage")
 	assertMeasurement(t, f, "input_tokens", 4100, "recorded")
 	assertMeasurement(t, f, "cached_input_tokens", 2000, "recorded")
+	assertUnavailable(t, f, "uncached_input_tokens")
+	assertUnavailable(t, f, "cache_write_input_tokens")
 	assertMeasurement(t, f, "output_tokens", 400, "recorded")
 	assertMeasurement(t, f, "reasoning_output_tokens", 50, "recorded")
 	assertMeasurement(t, f, "total_tokens", 4500, "recorded")

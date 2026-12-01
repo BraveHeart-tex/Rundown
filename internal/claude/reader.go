@@ -103,10 +103,10 @@ func (m message) parts() (text string, blocks []contentBlock) {
 }
 
 type usage struct {
-	InputTokens              int64 `json:"input_tokens"`
-	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
-	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-	OutputTokens             int64 `json:"output_tokens"`
+	InputTokens              int64  `json:"input_tokens"`
+	CacheCreationInputTokens *int64 `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     int64  `json:"cache_read_input_tokens"`
+	OutputTokens             int64  `json:"output_tokens"`
 	OutputTokensDetails      *struct {
 		ThinkingTokens int64 `json:"thinking_tokens"`
 	} `json:"output_tokens_details"`
@@ -116,13 +116,17 @@ type usage struct {
 // every prompt token, including cache writes and reads, and cached input is
 // the cache reads within it. Total is input plus output.
 func (u usage) toAnalysis() analysis.TokenUsage {
-	in := u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
 	t := analysis.TokenUsage{
-		Input:       in,
-		CachedInput: u.CacheReadInputTokens,
-		Output:      u.OutputTokens,
-		Total:       in + u.OutputTokens,
+		UncachedInput:     u.InputTokens,
+		CachedInput:       u.CacheReadInputTokens,
+		CacheWriteMissing: u.CacheCreationInputTokens == nil,
+		Output:            u.OutputTokens,
 	}
+	if u.CacheCreationInputTokens != nil {
+		t.CacheWriteInput = *u.CacheCreationInputTokens
+	}
+	t.Input = t.UncachedInput + t.CachedInput + t.CacheWriteInput
+	t.Total = t.Input + t.Output
 	if u.OutputTokensDetails != nil {
 		t.ReasoningOutput = u.OutputTokensDetails.ThinkingTokens
 	}
