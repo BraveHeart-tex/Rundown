@@ -139,7 +139,7 @@ Use the survey to inspect log structure. Build fixtures by hand from the shapes 
 with sanitized ids, paths and text ([engineering](engineering.md#behavioral-tests)).
 
 ```sh
-scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--grep <ERE> | --field <path> | --where <jq filter> ...] [dir|file ...]
+scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--recent <n>] [--grep <ERE> | --field <path> | --where <jq filter> ...] [dir|file ...]
 ```
 
 - The default mode counts records by rendered kind and counts each rendered
@@ -155,6 +155,16 @@ scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--grep <ERE> | --field <pat
 - `--grep <ERE>` counts records whose raw JSON lines match the expression.
   `--field <path>` reports `<with> of <records> <kind>` among records with
   the field's parent object. Use dot-separated keys for this mode.
+- In the default, `--grep` and `--field` modes, `--recent <n>` selects
+  up to `n` discovered logs by descending modification time, with ties
+  ordered by path in the C locale. It requires Python 3 and a positive decimal
+  integer. An invalid value exits 2 with empty stdout. Omit the flag to survey
+  all discovered logs. No discovered logs exits 1.
+- A successful default, grep, or field pass ends with
+  `Read <logs> logs, <records> records, <skipped> skipped lines`, even when
+  there are no matches. These counts cover the selected logs before filters.
+  Each JSON object counts as a record. Invalid JSON and non-object JSON count
+  as skipped lines.
 - Repeat `--where <jq filter>` to classify records with several predicates in
   one pass. Predicates run on each record selected by `--kind`. Each group
   starts with `--where <number>` in argument order and reports

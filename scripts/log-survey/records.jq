@@ -79,22 +79,36 @@ def record_result($options):
               | unique}
     end;
 
+def render_groups($mode):
+  group_by(.kind) | sort_by(-length) | .[]
+  | if $mode == "field" then
+      "\([.[] | select(.has)] | length) of \(length) \(.[0].kind)"
+    else
+      "\(length) \(.[0].kind)",
+      (if $mode == "shape" then
+         [.[].paths[]] | group_by(.) | sort_by(-length) | .[] | "    \(length) \(.[0])"
+       else empty
+       end)
+    end;
+
 $ARGS.named as $options
 | if $options.mode == "vocabulary" then
     $options.vocabulary | vocabulary($options.agent)
   elif $options.mode == "where" then
     inputs | fromjson? | objects
     | kind($options.agent; $options.vocab.values) + "\t" + tojson
+  elif $options.mode == "grep" then
+    [inputs | fromjson? | objects | record_result($options)] | render_groups("grep")
   else
-    [inputs | fromjson? | objects | record_result($options)]
-    | group_by(.kind) | sort_by(-length) | .[]
-    | if $options.mode == "field" then
-        "\([.[] | select(.has)] | length) of \(length) \(.[0].kind)"
-      else
-        "\(length) \(.[0].kind)",
-        (if $options.mode == "shape" then
-           [.[].paths[]] | group_by(.) | sort_by(-length) | .[] | "    \(length) \(.[0])"
-         else empty
-         end)
-      end
+    reduce inputs as $line ({records: 0, skipped: 0, results: []};
+      ($line | fromjson? // null) as $record
+      | if ($record | type) == "object" then
+          .records += 1
+          | if $options.mode == "tally" then .
+            else .results += [$record | record_result($options)]
+            end
+        else .skipped += 1
+        end)
+    | (.results | render_groups($options.mode)),
+      "Read \($options.logs) logs, \(.records) records, \(.skipped) skipped lines"
   end

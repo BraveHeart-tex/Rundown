@@ -32,15 +32,18 @@ check "codex shapes" "$(cat <<'WANT'
     1 payload.type:string
     1 timestamp:string
     1 type:string
+Read 1 logs, 3 records, 1 skipped lines
 WANT
 )" "$("$survey" codex "$tmp/codex" 2>&1)"
 
-check "codex --grep" "1 response_item:function_call_output" \
+check "codex --grep" "1 response_item:function_call_output
+Read 1 logs, 3 records, 1 skipped lines" \
 	"$("$survey" codex --grep 'Process exited with code [1-9]' "$tmp/codex" 2>&1)"
 
 mkdir -p "$tmp/home-unused/sessions"
 cp "$tmp/codex/2026/11/01/rollout.jsonl" "$tmp/home-unused/sessions/"
-check "codex default root" "1 response_item:function_call_output" \
+check "codex default root" "1 response_item:function_call_output
+Read 1 logs, 3 records, 1 skipped lines" \
 	"$(CODEX_HOME=$tmp/home-unused "$survey" codex --grep 'exited with code' 2>&1)"
 
 printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","is_error":true}]}}' \
@@ -55,6 +58,7 @@ check "claude shapes" "$(cat <<'WANT'
     1 message.content[].tool_use_id:string
     1 message.content[].type:string
     1 type:string
+Read 1 logs, 2 records, 0 skipped lines
 WANT
 )" "$("$survey" claude "$tmp/claude.jsonl" 2>&1)"
 
@@ -62,9 +66,10 @@ printf '%s\n' '{"type":"assistant","message":{"usage":{"input_tokens":1,"cache_c
 	'{"type":"assistant","message":{"usage":{"input_tokens":1},"content":[{"type":"text"}]}}' \
 	'{"type":"assistant","message":{"content":[{"type":"text"}]}}' \
 	'{"type":"user","message":{"content":"hi"}}' >"$tmp/usage.jsonl"
-check "claude --field" "1 of 2 assistant:text" \
+check "claude --field" "1 of 2 assistant:text
+Read 1 logs, 4 records, 0 skipped lines" \
 	"$("$survey" claude --field message.usage.cache_creation_input_tokens "$tmp/usage.jsonl" 2>&1)"
-check "top-level --field counts every kind" "$(printf '%s\n' '0 of 3 assistant:text' '0 of 1 user')" \
+check "top-level --field counts every kind" "$(printf '%s\n' '0 of 3 assistant:text' '0 of 1 user' 'Read 1 logs, 4 records, 0 skipped lines')" \
 	"$("$survey" claude --field .isMeta "$tmp/usage.jsonl" 2>&1)"
 
 "$survey" claude --field 'a[0]' "$tmp/usage.jsonl" >/dev/null 2>&1
@@ -76,6 +81,75 @@ check "no logs" "1 log-survey: no .jsonl logs under: $tmp/empty-missing" "$code 
 
 "$survey" gemini >/dev/null 2>&1
 check "unknown agent exits 2" 2 $?
+
+# Distinct kinds make it visible which logs were selected.
+mkdir "$tmp/recent"
+tie_first=$tmp/recent/$'a tie\nlog.jsonl'
+printf '%s\n' '{"type":"response_item"}' >"$tmp/recent/z-new.jsonl"
+printf '%s\n' '{"type":"event_msg"}' >"$tie_first"
+printf '%s\n' '{"type":"session_meta"}' >"$tmp/recent/b.jsonl"
+printf '%s\n' '{"type":"turn_context"}' >"$tmp/recent/0-old.jsonl"
+touch -t 202601010000 "$tmp/recent/0-old.jsonl"
+touch -t 202601020000 "$tie_first" "$tmp/recent/b.jsonl"
+touch -t 202601030000 "$tmp/recent/z-new.jsonl"
+check "--recent chooses newest and breaks ties by path" "$(printf '%s\n' '1 of 1 event_msg' '1 of 1 response_item' 'Read 2 logs, 2 records, 0 skipped lines')" \
+	"$("$survey" codex --recent 02 --field type "$tmp/recent" 2>&1)"
+check "--recent accepts more than the available logs" "$(printf '%s\n' '1 event_msg' '1 response_item' '1 session_meta' '1 turn_context' 'Read 4 logs, 4 records, 0 skipped lines')" \
+	"$("$survey" codex --grep . --recent 999999999999999999999999999999 "$tmp/recent" 2>&1)"
+
+# --recent rejects invalid invocations before it reads any logs.
+for value in missing '' 0 000 -1 abc 1.5 +1; do
+	set -- --recent
+	if [ "$value" != missing ]; then
+		set -- "$@" "$value" "$tmp/codex"
+	fi
+	"$survey" codex "$@" >"$tmp/out" 2>"$tmp/err"
+	check "--recent rejects '$value'" 2 "$?"
+	check "invalid --recent '$value' leaves stdout empty" "" "$(cat "$tmp/out")"
+done
+
+# Totals include all selected files and count each line before mode filters.
+mkdir "$tmp/accounting"
+printf '%s' '{"type":"event_msg"}' >"$tmp/accounting/first.jsonl"
+printf '%s\n' '{"type":"session_meta"}' 'not json' '[]' 'null' '"text"' '42' 'true' '' \
+	>"$tmp/accounting/second.jsonl"
+: >"$tmp/accounting/empty.jsonl"
+totals='Read 3 logs, 2 records, 7 skipped lines'
+set -- "$tmp/accounting/first.jsonl" "$tmp/accounting/second.jsonl" "$tmp/accounting/empty.jsonl"
+check "default accounts for all lines and unterminated records" \
+	"$(printf '%s\n' '1 event_msg' '    1 type:string' '1 session_meta' '    1 type:string' "$totals")" \
+	"$("$survey" codex "$@" 2>&1)"
+check "--grep accounts for raw lines before matching" \
+	"$(printf '%s\n' '1 session_meta' "$totals")" \
+	"$("$survey" codex --grep 'session_meta|not json|true' "$@" 2>&1)"
+check "--field accounts for records without the field parent" \
+	"$(printf '%s\n' "$totals")" \
+	"$("$survey" codex --field payload.type "$@" 2>&1)"
+
+# Kind and mode filters still report the logs selected by --recent.
+for mode in default grep field; do
+	set --
+	case $mode in
+	grep) set -- --grep response_item ;;
+	field) set -- --field type ;;
+	esac
+	check "$mode --recent and --kind with no results" "Read 1 logs, 1 records, 0 skipped lines" \
+		"$("$survey" codex --recent 1 --kind '^session_meta$' "$@" "$tmp/recent" 2>&1)"
+done
+check "--grep with no raw matches" "Read 1 logs, 1 records, 0 skipped lines" \
+	"$("$survey" codex --recent 1 --grep '^no-match$' "$tmp/recent" 2>&1)"
+"$survey" codex --recent 1 "$tmp/empty-missing" >"$tmp/out" 2>"$tmp/err"
+check "--recent with no discovered logs" "1 log-survey: no .jsonl logs under: $tmp/empty-missing" \
+	"$? $(cat "$tmp/err")"
+check "--recent without logs leaves stdout empty" "" "$(cat "$tmp/out")"
+
+"$survey" codex --recent 1 --where true "$tmp/recent" >"$tmp/out" 2>"$tmp/err"
+check "--recent with --where exits 2" 2 "$?"
+check "--recent with --where leaves stdout empty" "" "$(cat "$tmp/out")"
+
+"$survey" codex --grep '[' "$tmp/recent" >"$tmp/out" 2>"$tmp/err"
+check "failed grep has a fixed diagnostic" "1 log-survey: could not read logs" "$? $(cat "$tmp/err")"
+check "failed grep leaves no read totals" "" "$(cat "$tmp/out")"
 
 # Unknown keys collapse by rendered path and JSON type, once per record.
 cat >"$tmp/paths.jsonl" <<'LOG'
@@ -96,6 +170,7 @@ check "listed paths and collapsed suffixes" "$(cat <<'WANT'
     1 snapshot.trackedFileBackups.{?}:string
     1 type:string
     1 {?}:string
+Read 1 logs, 2 records, 0 skipped lines
 WANT
 )" "$("$survey" claude "$tmp/paths.jsonl" 2>&1)"
 printf '%s\n' '{"type":"file-history-snapshot","snapshot":{"trackedFileBackups":{"/synthetic/a":1,"/synthetic/b":2}}}' \
@@ -104,6 +179,7 @@ check "collapsed path counted across records" "$(cat <<'WANT'
 2 file-history-snapshot
     2 snapshot.trackedFileBackups.{?}:number
     2 type:string
+Read 1 logs, 2 records, 0 skipped lines
 WANT
 )" "$("$survey" claude "$tmp/collapsed.jsonl" 2>&1)"
 
@@ -122,6 +198,7 @@ check "safe Codex kind parts" "$(cat <<'WANT'
 1 of 1 <unlisted>:task_started
 1 of 1 event_msg:item_completed:McpToolCall
 1 of 1 session_meta
+Read 1 logs, 6 records, 0 skipped lines
 WANT
 )" "$("$survey" codex --field payload "$tmp/codex-kinds.jsonl" 2>&1)"
 cat >"$tmp/claude-kinds.jsonl" <<'LOG'
@@ -137,6 +214,7 @@ check "safe Claude Code kind parts" "$(cat <<'WANT'
 2 of 2 assistant:<unlisted>+text+tool_use
 0 of 1 system:<unlisted>
 0 of 1 system:turn_duration
+Read 1 logs, 6 records, 0 skipped lines
 WANT
 )" "$("$survey" claude --field message "$tmp/claude-kinds.jsonl" 2>&1)"
 
@@ -159,6 +237,7 @@ check "replacement vocabulary" "$(cat <<'WANT'
     1 fixture_key:number
     1 type:string
     1 {?}:string
+Read 1 logs, 1 records, 0 skipped lines
 WANT
 )" "$(LOG_SURVEY_VOCAB="$tmp/override.vocab" "$survey" codex "$tmp/override.jsonl" 2>&1)"
 check "default vocabulary masks fixture tokens" "$(cat <<'WANT'
@@ -166,6 +245,7 @@ check "default vocabulary masks fixture tokens" "$(cat <<'WANT'
     1 timestamp:string
     1 type:string
     1 {?}:number
+Read 1 logs, 1 records, 0 skipped lines
 WANT
 )" "$("$survey" codex "$tmp/override.jsonl" 2>&1)"
 
@@ -175,17 +255,20 @@ check "default --kind matches rendered label" "$(cat <<'WANT'
     1 timestamp:string
     1 type:string
     1 {?}:number
+Read 1 logs, 1 records, 0 skipped lines
 WANT
 )" "$("$survey" codex --kind '^<unlisted>$' "$tmp/override.jsonl" 2>&1)"
-check "--kind and --grep match rendered label" "1 <unlisted>" \
+check "--kind and --grep match rendered label" "1 <unlisted>
+Read 1 logs, 1 records, 0 skipped lines" \
 	"$("$survey" codex --grep fixture_kind --kind '^<unlisted>$' "$tmp/override.jsonl" 2>&1)"
-check "--kind and --field match rendered label" "1 of 1 <unlisted>" \
+check "--kind and --field match rendered label" "1 of 1 <unlisted>
+Read 1 logs, 1 records, 0 skipped lines" \
 	"$("$survey" codex --kind '^<unlisted>$' --field timestamp "$tmp/override.jsonl" 2>&1)"
-check "default --kind cannot match raw kind" "" \
+check "default --kind cannot match raw kind" "Read 1 logs, 1 records, 0 skipped lines" \
 	"$("$survey" codex --kind fixture_kind "$tmp/override.jsonl" 2>&1)"
-check "--grep --kind cannot match raw kind" "" \
+check "--grep --kind cannot match raw kind" "Read 1 logs, 1 records, 0 skipped lines" \
 	"$("$survey" codex --kind fixture_kind --grep fixture_kind "$tmp/override.jsonl" 2>&1)"
-check "--field --kind cannot match raw kind" "" \
+check "--field --kind cannot match raw kind" "Read 1 logs, 1 records, 0 skipped lines" \
 	"$("$survey" codex --field timestamp --kind fixture_kind "$tmp/override.jsonl" 2>&1)"
 
 # Inspect both streams for synthetic log text, including reader diagnostics.
@@ -194,14 +277,13 @@ cat >"$tmp/sentinels.jsonl" <<'LOG'
 SENTINEL_MALFORMED
 LOG
 mkdir "$tmp/bin"
-cat >"$tmp/bin/cat" <<'SH'
+cat >"$tmp/bin/grep" <<'SH'
 #!/bin/sh
 printf '%s\n' '{"type":"session_meta","payload":{},"timestamp":"SENTINEL_PARTIAL"}'
 printf '%s\n' 'SENTINEL_READ_ERROR' >&2
 exit 2
 SH
-chmod +x "$tmp/bin/cat"
-cp "$tmp/bin/cat" "$tmp/bin/grep"
+chmod +x "$tmp/bin/grep"
 for mode in default grep field; do
 	set --
 	case $mode in

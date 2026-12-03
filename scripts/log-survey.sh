@@ -3,7 +3,7 @@
 set -uo pipefail
 
 usage() {
-	echo "usage: scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--grep <ERE> | --field <path> | --where <jq filter> ...] [dir|file ...]" >&2
+	echo "usage: scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--recent <n>] [--grep <ERE> | --field <path> | --where <jq filter> ...] [dir|file ...]" >&2
 	exit 2
 }
 
@@ -19,6 +19,7 @@ esac
 mode=shape
 pattern=
 field=
+recent=
 filters=()
 filter_kind=false
 kind_pattern=
@@ -30,6 +31,11 @@ while [ $# -gt 0 ]; do
 		kind_pattern=$2
 		[[ '' =~ $kind_pattern ]]
 		[ $? -ne 2 ] || usage
+		;;
+	--recent)
+		[ $# -ge 2 ] && [ -z "$recent" ] || usage
+		[[ $2 =~ ^0*([1-9][0-9]*)$ ]] || usage
+		recent=${BASH_REMATCH[1]}
 		;;
 	--grep)
 		[ $# -ge 2 ] && [ "$mode" = shape ] || usage
@@ -59,6 +65,7 @@ vocab_file=${LOG_SURVEY_VOCAB-$worker_dir/vocabulary}
 source "$worker_dir/where.sh"
 
 if [ "$mode" = where ]; then
+	[ -z "$recent" ] || usage
 	for setting in LOG_SURVEY_CPU_SECONDS LOG_SURVEY_MEMORY_MB LOG_SURVEY_WALL_SECONDS; do
 		if [[ ${!setting+x} && ! ${!setting} =~ ^0*[1-9][0-9]*$ ]]; then
 			echo "log-survey: invalid $setting" >&2
@@ -105,35 +112,72 @@ if [ -z "${files[0]:-}" ]; then
 	exit 1
 fi
 
-read_lines() {
+if [ -n "$recent" ]; then
+	if ! command -v python3 >/dev/null; then
+		echo 'log-survey: recent selection requires python3' >&2
+		exit 2
+	fi
+	# Sort file indexes so paths with newlines never enter a line-delimited list.
+	if ! selected=$(printf '%s\0' "${files[@]}" |
+		python3 "$worker_dir/recent.py" "$recent" 2>/dev/null); then
+		echo 'log-survey: could not select recent logs' >&2
+		exit 1
+	fi
+	recent_files=()
+	while IFS= read -r index; do
+		recent_files+=("${files[index]}")
+	done <<< "$selected"
+	files=("${recent_files[@]}")
+fi
+
+matching_lines() {
+	local pattern=$1
+	shift
+	# grep keeps a final unterminated line separate from the next file's first line.
+	printf '%s\0' "$@" | xargs -0 sh -c '
+		pattern=$1
+		shift
+		grep -haE -- "$pattern" "$@"
+		case $? in
+		0|1) exit 0 ;;
+		*) exit 1 ;;
+		esac
+	' sh "$pattern"
+}
+
+report() {
+	jq -Rnr --arg mode "$1" --arg agent "$agent" --arg field "$field" \
+		--arg logs "${#files[@]}" --argjson vocab "$vocab" -f "$query"
+}
+
+survey_pass() {
 	if [ "$mode" = grep ]; then
-		printf '%s\0' "${files[@]}" | xargs -0 sh -c '
-			pattern=$1
-			shift
-			grep -haE -- "$pattern" "$@"
-			case $? in
-			0|1) exit 0 ;;
-			*) exit 1 ;;
-			esac
-		' sh "$pattern"
+		# Use the same inputs for raw ERE matching and unfiltered accounting.
+		snapshot_dir=$(mktemp -d) || return 1
+		trap 'rm -rf -- "$snapshot_dir"' EXIT
+		matching_lines '' "${files[@]}" >"$snapshot_dir/lines" || return 1
+		matching_lines "$pattern" "$snapshot_dir/lines" | report grep || return 1
+		report tally <"$snapshot_dir/lines"
 	else
-		printf '%s\0' "${files[@]}" | xargs -0 cat --
+		matching_lines '' "${files[@]}" | report "$mode"
 	fi
 }
 
-if ! result=$(read_lines 2>/dev/null | jq -Rnr --arg mode "$mode" --arg agent "$agent" \
-	--arg field "$field" --argjson vocab "$vocab" -f "$query" 2>/dev/null); then
+if ! result=$(survey_pass 2>/dev/null); then
 	echo 'log-survey: could not read logs' >&2
 	exit 1
 fi
 
-[ -n "$result" ] || exit 0
 if [ "$filter_kind" = false ]; then
 	printf '%s\n' "$result"
 else
 	# Each group starts with a count and ends with indented field paths.
 	matches=false
 	while IFS= read -r line; do
+		if [[ $line == 'Read '* ]]; then
+			printf '%s\n' "$line"
+			continue
+		fi
 		if [[ $line != ' '* ]]; then
 			matches=false
 			if [[ ${line##* } =~ $kind_pattern ]]; then
