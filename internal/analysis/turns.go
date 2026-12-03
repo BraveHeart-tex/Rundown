@@ -23,6 +23,9 @@ type TurnRow struct {
 	FailedCalls      Measurement
 	SubagentRuns     Measurement
 	SubagentTokens   Measurement
+
+	activityEnd     *Ref
+	largestResponse *UsageRecord
 }
 
 type UnassignedRunUsage struct {
@@ -68,6 +71,7 @@ func BuildTurnReport(s *Session) TurnReport {
 			tokens.Total = unavailable(tokens.Total.Name, tokens.Total.Unit, reason)
 		}
 		rows[i].Tokens = tokens
+		rows[i].largestResponse = resource.largestResponse
 		rows[i].ModelCalls = derivedCount("model_calls", "calls", resource.models, modelReason)
 		rows[i].ToolCalls = derivedCount("tool_calls", "calls", resource.tools, toolReason)
 		rows[i].FailedCalls = derivedCount("failed_calls", "calls", resource.failed, failureReason)
@@ -83,12 +87,19 @@ func BuildTurnReport(s *Session) TurnReport {
 }
 
 type turnResources struct {
-	models      int64
-	tools       int64
-	failed      int64
-	usage       TokenUsage
-	usageReason string
-	runs        runResources
+	models          int64
+	tools           int64
+	failed          int64
+	usage           TokenUsage
+	usageReason     string
+	runs            runResources
+	largestResponse *UsageRecord
+}
+
+func (r *turnResources) observeResponse(usage *UsageRecord) {
+	if r.largestResponse == nil || usage.Usage.Total > r.largestResponse.Usage.Total {
+		r.largestResponse = usage
+	}
 }
 
 func countTurnResponses(s *Session, ownership turnOwnership, resources []turnResources) string {
@@ -105,6 +116,9 @@ func countTurnResponses(s *Session, ownership turnOwnership, resources []turnRes
 			resource.usageReason = "at least one model response has no recorded token usage"
 		} else {
 			resource.usage.add(usage.Usage)
+			if incompleteTurnTotal(s.Agent, usage.Usage) == "" {
+				resource.observeResponse(usage)
+			}
 		}
 	}
 	for _, response := range s.MainThreadResponses {
@@ -225,7 +239,7 @@ func firstReason(reasons ...string) string {
 }
 
 func turnRow(s *Session, turn *Turn) TurnRow {
-	row := TurnRow{ID: turn.ID, Start: turn.Started, Kind: "developer", Outcome: "without-outcome"}
+	row := TurnRow{ID: turn.ID, Start: turn.Started, activityEnd: turn.ActivityEnd, Kind: "developer", Outcome: "without-outcome"}
 	if turn.Injected {
 		row.Kind = "injected"
 	}

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -33,6 +34,10 @@ func readmeFindings(t *testing.T) (ids []string, rows map[string]string) {
 // documented contract, in step with what overview reports.
 func TestReadmeFindingsMatchOverview(t *testing.T) {
 	ids, rows := readmeFindings(t)
+	wantOrder := []string{"elapsed-span", "turn-timing", "token-usage", "cost-estimate", "tool-activity", "failed-attempts", "next-step", "turn-concentration"}
+	if !slices.Equal(ids, wantOrder) {
+		t.Errorf("README finding order = %v, want %v", ids, wantOrder)
+	}
 	logs, _ := filepath.Glob("testdata/*/*.jsonl")
 	if len(logs) == 0 {
 		t.Fatal("no fixtures")
@@ -45,6 +50,16 @@ func TestReadmeFindingsMatchOverview(t *testing.T) {
 			row, ok := rows[f.ID]
 			if !ok {
 				continue
+			}
+			if f.ID == "turn-concentration" {
+				wantNames := []string{"top_token_turn_id", "top_token_turn_share", "top_activity_turn_id", "top_activity_turn_share", "subagent_token_share"}
+				var names []string
+				for _, m := range f.Measurements {
+					names = append(names, m.Name)
+				}
+				if !slices.Equal(names, wantNames) {
+					t.Errorf("%s: turn-concentration measurements = %v, want %v", log, names, wantNames)
+				}
 			}
 			for _, m := range f.Measurements {
 				name := m.Name

@@ -166,14 +166,17 @@ func Build(s *Session, ref string) *Report {
 		},
 		Coverage: coverage(s),
 	}
+	timing := withSnapshotTiming(s, withObservedActivity(s, turnTiming(s)))
+	tokens := tokenUsage(s)
 	r.Findings = []Finding{
 		elapsedSpan(s),
-		withSnapshotTiming(s, withObservedActivity(s, turnTiming(s))),
-		tokenUsage(s),
+		timing,
+		tokens,
 		costEstimate(s),
 		toolActivity(s),
 		failedAttempts(s),
 		nextStep(s),
+		turnConcentration(s, &timing, &tokens),
 	}
 	for i := range r.Findings {
 		r.Findings[i].EvidenceCommand = "rundown evidence " + shellQuote(ref) + " " + r.Findings[i].ID

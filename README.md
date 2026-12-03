@@ -175,6 +175,14 @@ When `--limit` left rows out, a final `Showing N of M sessions.` line follows.
 | `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed), and `subagent_tool_calls` (derived count of calls in included Codex threads or Claude Code subagent runs, zero when none are included). |
 | `failed-attempts` | `failed_calls`, `failed_calls:<tool>` per tool, `repeated_failure_tools` (tools that failed at least twice in one main-session turn, Codex thread or Claude Code subagent run), `subsequent_attempts`, `total_failure_to_subsequent_attempt_ms`, `longest_failure_to_subsequent_attempt_ms`, all `derived`; `expected_nonzero_exits` (`hypothesis`, linked shell failures matching the rule below), `permission_denials` (`recorded`), `permission_retries` (subsequent attempts after a denial, `derived`), `retry_overhead_tokens` (total tokens of the responses that issued subsequent attempts, `hypothesis`; `derived` 0 when no failure has a subsequent attempt). |
 | `next-step` | At most one suggestion, from the tools that failed at least twice in one main-session turn, Codex thread or Claude Code subagent run after excluding expected exits. A tool denied at least twice in that scope gets a suggestion to pre-approve it (the most denied, if several); otherwise the tool with the most failed calls gets a suggestion to check why it fails. Ties go to the tool whose first failure came first. `potential_savings_tokens`: `retry_overhead_tokens` scoped to that tool's subsequent attempts (`hypothesis`). With no such tool, or with `failed-attempts` unavailable, the summary makes no suggestion and `potential_savings_tokens` is unavailable. Its evidence and potential savings use that tool's eligible failures and their subsequent attempts. |
+| `turn-concentration` | `top_token_turn_id` and `top_activity_turn_id` name the covered turns with the most reported tokens and the longest observed activity. Injected turns qualify, and ties go to the earlier covered start. `top_token_turn_share` and `subagent_token_share` divide the leader's tokens and all covered subagent tokens by session `total_tokens`, including covered pre-turn and unassigned work. `top_activity_turn_share` divides the leader's observed activity by `total_observed_activity_ms`. Shares are derived fractions. |
+
+Unavailable concentration measurements include a reason. A session without
+turns has all five measurements marked unavailable. Incomplete ranking coverage prevents
+the corresponding leader and its share, including when positive token usage
+has unresolved turn ownership. Missing or zero session totals prevent their
+shares. Unassigned turn ownership does not prevent the session-wide subagent
+share when the token totals are known.
 
 Token totals come from the highest cumulative count in the log, which is
 `recorded`. Codex can repeat cumulative events, so Rundown never sums them.
@@ -390,6 +398,11 @@ record and identifies the `end_turn` signal. Observed activity evidence cites
 the turn start and the last eligible timestamped record. Session timing evidence
 cites the latest covered main-log `cost-state` line once, with an empty timestamp
 when the snapshot has none.
+
+For `turn-concentration`, evidence cites the established leaders' starts and
+each leader's largest attributable response by reported tokens, when proved.
+It also cites the observed-activity leader's last eligible record. A record
+that supports multiple measurements appears once.
 
 Failure items in `failed-attempts` and `next-step` can include the
 optional fields below.

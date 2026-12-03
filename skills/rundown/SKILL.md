@@ -94,6 +94,15 @@ reason given for the unavailable token and tool findings.
   `longest_observed_activity_turn_id` include injected turns.
   `injected_observed_activity_ms` gives their subtotal. Report unavailable
   aggregates with their reasons.
+- `turn-concentration` names the covered token and observed-activity leaders
+  in `top_token_turn_id` and `top_activity_turn_id`. Injected turns qualify,
+  and ties use covered start order. `top_token_turn_share` and
+  `subagent_token_share` divide by the session's `total_tokens`, including
+  covered pre-turn and unassigned usage. `top_activity_turn_share` divides by
+  `total_observed_activity_ms`. Shares are derived fractions. Report reasons
+  for unavailable measurements. Evidence cites each established leader's
+  start and largest proved response by reported tokens, plus the activity
+  leader's last eligible record.
 - Claude Code session-level `turn-timing` uses the latest covered main-log
   `cost-state`. `model_time_ms` and `tool_time_ms` are recorded source-reported
   API and tool totals. `model_retry_time_ms` is the derived API retry duration

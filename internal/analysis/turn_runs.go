@@ -10,11 +10,21 @@ func countTurnRuns(s *Session, ownership turnOwnership, resources []turnResource
 	// The session response list already deduplicates usage. A verified
 	// cumulative own-work total supersedes the run's per-response records.
 	usage := make(map[*SubagentRun]TokenUsage)
-	for _, response := range s.Responses {
-		if run := response.Run; run != nil && run.Cumulative == nil {
+	largest := make(map[*SubagentRun]*UsageRecord)
+	for i := range s.Responses {
+		response := &s.Responses[i]
+		run := response.Run
+		if run == nil {
+			continue
+		}
+		if run.Cumulative == nil {
 			total := usage[run]
 			total.add(response.Usage)
 			usage[run] = total
+		}
+		if previous := largest[run]; incompleteTurnTotal(s.Agent, response.Usage) == "" &&
+			(previous == nil || response.Usage.Total > previous.Usage.Total) {
+			largest[run] = response
 		}
 	}
 	mainCalls := make(map[string][]ToolCall)
@@ -32,6 +42,9 @@ func countTurnRuns(s *Session, ownership turnOwnership, resources []turnResource
 		target := &unassigned
 		if i >= 0 {
 			target = &resources[i].runs
+			if response := largest[run]; response != nil {
+				resources[i].observeResponse(response)
+			}
 		} else {
 			unassignedReason = firstReason(unassignedReason, run.RootTurnUnavailableReason, run.UnlinkedReason,
 				"at least one subagent run has no proven spawning turn")
