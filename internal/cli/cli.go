@@ -26,6 +26,7 @@ const (
 
 const usage = `Usage:
   rundown overview [--json] <session>
+  rundown turns [--json] [--sort order|tokens|activity] [--limit <n>] <session>
   rundown evidence [--json] [--limit <n>] <session> <finding-id>
   rundown sessions [--json] [--agent codex|claude-code]
                    [--project <dir> | --all-projects] [--limit <n>]
@@ -67,6 +68,8 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) er
 	switch args[0] {
 	case "overview":
 		return overview(args[1:], stdout, getenv)
+	case "turns":
+		return turns(args[1:], stdout, getenv)
 	case "evidence":
 		return evidence(args[1:], stdout, getenv)
 	case "sessions":

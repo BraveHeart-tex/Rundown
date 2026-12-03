@@ -41,16 +41,55 @@ func turnsText(c analysis.Coverage) string {
 func writeFinding(b *strings.Builder, f *analysis.Finding) {
 	fmt.Fprintf(b, "%s [%s]\n  %s\n", f.Title, f.ID, f.Summary)
 	for _, m := range f.Measurements {
-		if m.Basis == analysis.Unavailable {
-			fmt.Fprintf(b, "  - %s: unavailable (%s)\n", m.Name, m.Reason)
-			continue
-		}
-		v := fmt.Sprint(m.Value)
-		if m.Unit != "" {
-			v += " " + m.Unit
-		}
-		fmt.Fprintf(b, "  - %s: %s (%s)\n", m.Name, v, m.Basis)
+		writeMeasurement(b, m)
 	}
+}
+
+func writeMeasurement(b *strings.Builder, m analysis.Measurement) {
+	if m.Basis == analysis.Unavailable {
+		fmt.Fprintf(b, "  - %s: unavailable (%s)\n", m.Name, m.Reason)
+		return
+	}
+	v := fmt.Sprint(m.Value)
+	if m.Unit != "" {
+		v += " " + m.Unit
+	}
+	fmt.Fprintf(b, "  - %s: %s (%s)\n", m.Name, v, m.Basis)
+}
+
+func writeTurnsText(w io.Writer, res turnsResult) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Session %s\nShowing %d of %d rows\n", res.Session, len(res.Rows), res.Total)
+	if k := res.Cutoff; k != nil {
+		fmt.Fprintf(&b, "Coverage: before turn %s at %s (%s:%d)\n", k.TurnID, k.At, k.Log, k.Line)
+	}
+	if res.Reason != "" {
+		fmt.Fprintf(&b, "Turn rows unavailable (%s)\n", res.Reason)
+	}
+	for _, row := range res.Rows {
+		if row.Kind == "unattributed" {
+			b.WriteString("\nUnattributed pre-turn work\n")
+		} else {
+			fmt.Fprintf(&b, "\nTurn %s (%s, %s)\n", row.ID, row.Kind, row.Outcome)
+		}
+		if start := row.Start; start != nil {
+			fmt.Fprintf(&b, "  Start: %s:%d", start.Log, start.Line)
+			if start.Timestamp != "" {
+				fmt.Fprintf(&b, " at %s", start.Timestamp)
+			}
+			b.WriteByte('\n')
+		}
+		for _, m := range row.Measurements {
+			writeMeasurement(&b, m)
+		}
+	}
+	if u := res.Unassigned; u != nil {
+		fmt.Fprintf(&b, "\nUnassigned run usage (%s)\n", u.Reason)
+		writeMeasurement(&b, u.Runs)
+		writeMeasurement(&b, u.Tokens)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 func writeEvidenceText(w io.Writer, r *analysis.Report, f *analysis.Finding, items []analysis.EvidenceItem, total int) error {

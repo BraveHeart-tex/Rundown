@@ -6,6 +6,7 @@
 go install github.com/BraveHeart-tex/Rundown/cmd/rundown@latest
 
 rundown overview [--json] <session>
+rundown turns [--json] [--sort order|tokens|activity] [--limit <n>] <session>
 rundown evidence [--json] [--limit <n>] <session> <finding-id>
 rundown sessions [--json] [--agent codex|claude-code] [--project <dir>]
 rundown compare [--json] <session> <session> [<session>...]
@@ -440,6 +441,50 @@ holds fewer than `total`. Items stay in log order. A truncated `token-usage`
 keeps its largest responses and always keeps the cumulative-total record, which
 counts toward the limit; other findings keep their first items. Text output
 ends with a `Showing N of M records.` line.
+
+### Turn resource use
+
+`rundown turns` reports completion duration, observed activity, tokens, model
+calls, tool calls, failed calls, and subagent usage for each covered turn.
+Session refs resolve as for `overview`. With `current`, the report covers the
+records before the request turn and includes the cutoff.
+
+```sh
+rundown turns last
+rundown turns --json --sort tokens --limit 5 last
+rundown turns --sort activity --limit 0 current
+```
+
+The default is `--sort order --limit 20`. Token order ranks by `total_tokens`
+and activity order by `observed_activity_ms`, both descending. Unavailable
+values follow known values, and ties preserve session order. The limit
+applies after sorting. Use `--limit 0` for all rows. An unknown sort value or
+a negative or nonnumeric limit exits `2` with empty stdout.
+
+| JSON field | Meaning |
+| --- | --- |
+| `session` | Resolved session ID. |
+| `rows[]` | Returned rows in the requested order, or an empty array. |
+| `rows[].id`, `kind`, `outcome` | Turn ID, kind (`developer` or `injected`), and outcome (`completed`, `interrupted`, or `without-outcome`). An `unattributed` row contains work recorded before the first turn and has no ID or outcome. |
+| `rows[].start` | Start record with `log`, `line`, `record`, and `timestamp` when available. The value is `null` when there is no start record. |
+| `rows[].measurements[]` | Each measurement has `name`, `value`, `unit`, and `basis` as in [overview JSON](#overview-json). An unavailable value is `null` with a field-specific `reason`. |
+| `total`, `truncated` | Number of rows before the limit, and whether any rows were omitted. |
+| `cutoff` | For `current`, the request turn's `turn_id`, `at`, `log`, and `line`. |
+| `unassigned` | Present when runs lack a proven spawning turn or run coverage is incomplete. Contains the `runs` and `tokens` measurements and a `reason`. It is excluded from the rows and `total`. |
+| `reason` | Present when the report cannot establish turn coverage. |
+
+`completion_duration_ms` measures completed turns. `observed_activity_ms`
+measures from the turn start to the last eligible timestamped record and
+can include gaps. Token measurements are `input_tokens`, `uncached_input_tokens`,
+`cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`,
+`reasoning_output_tokens`, and `total_tokens`. The totals include subagent
+usage attributed to the row. Work counts are `model_calls`, `tool_calls`,
+`failed_calls`, `subagent_runs`, and `subagent_total_tokens`. Tool calls and
+failures count main-log calls.
+
+Text shows the same measurements, their bases and any coverage reasons.
+Ambiguous refs and unavailable current cutoffs use the same exit `1`
+outcomes as `overview`.
 
 ### Comparing sessions
 
