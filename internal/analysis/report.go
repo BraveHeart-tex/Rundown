@@ -56,6 +56,7 @@ type EvidenceItem struct {
 	Error        string `json:"error,omitempty"`
 	ExitCode     *int   `json:"exit_code,omitempty"`
 	OutputEmpty  bool   `json:"output_empty,omitempty"`
+	ExpectedExit bool   `json:"expected_exit,omitempty"`
 	Input        string `json:"input,omitempty"`
 	DenialSource string `json:"denial_source,omitempty"`
 

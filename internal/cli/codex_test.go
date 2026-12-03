@@ -89,6 +89,27 @@ func TestCodexEvidenceReturnsFailuresWithSubsequentAttempts(t *testing.T) {
 	}
 }
 
+const codexExpectedExitLog = "testdata/codex/expected-exit.jsonl"
+
+func TestCodexOverviewCountsExpectedExitFromLinkedOutput(t *testing.T) {
+	// The failed item comes before its diagnostic output and both link to call_1.
+	f := findFinding(t, overviewJSON(t, nil, codexExpectedExitLog), "failed-attempts")
+	assertMeasurement(t, f, "expected_nonzero_exits", 1, "hypothesis")
+	assertMeasurement(t, f, "failed_calls", 2, "derived")
+	assertMeasurement(t, f, "total_failure_to_subsequent_attempt_ms", 4000, "derived")
+}
+
+func TestCodexExpectedExitEvidenceFlagsOnlyClassifiedFailures(t *testing.T) {
+	items := failureEvidenceJSON(t, codexExpectedExitLog, "failed-attempts")
+	assertFailureFields(t, items[5], map[string]any{
+		"exit_code": float64(1), "output_empty": true, "input": "rg needle file", "expected_exit": true,
+	})
+	assertFailureFields(t, items[6], nil)
+	assertFailureFields(t, items[7], map[string]any{
+		"error": "matches", "exit_code": float64(1), "input": "rg needle file",
+	})
+}
+
 func TestCodexFailureEvidenceDistinguishesEmptyAndMissingOutput(t *testing.T) {
 	items := failureEvidenceJSON(t, "testdata/codex/failure-missing-data.jsonl", "failed-attempts")
 	assertFailureFields(t, items[4], map[string]any{
@@ -96,7 +117,7 @@ func TestCodexFailureEvidenceDistinguishesEmptyAndMissingOutput(t *testing.T) {
 	})
 	assertFailureFields(t, items[6], map[string]any{"input": "apply_patch"})
 	assertFailureFields(t, items[9], map[string]any{
-		"exit_code": float64(3), "input": "exec_command",
+		"exit_code": float64(1), "input": "rg needle file",
 	})
 	if got := items[6]["record"]; got != "event_msg:item_completed" {
 		t.Errorf("failed item record = %q, want event_msg:item_completed", got)
@@ -160,6 +181,10 @@ func TestCodexOverviewReportsFailedAttemptsUnavailableForAmbiguousItem(t *testin
 	f := findFinding(t, overviewJSON(t, nil, "testdata/codex/parallel-failure.jsonl"), "failed-attempts")
 	assertUnavailable(t, f, "failed_calls")
 	assertUnavailable(t, f, "subsequent_attempts")
+	assertUnavailable(t, f, "expected_nonzero_exits")
+	if got, want := findMeasurement(t, f, "expected_nonzero_exits").Reason, findMeasurement(t, f, "failed_calls").Reason; got != want {
+		t.Errorf("expected exit reason = %q, want %q", got, want)
+	}
 }
 
 const codexScriptFailuresLog = "testdata/codex/script-failures.jsonl"

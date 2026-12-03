@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -96,6 +97,58 @@ func TestNextStepMakesNoSuggestionWithoutRepeatedFailure(t *testing.T) {
 		t.Errorf("summary = %q", f.Summary)
 	}
 	assertUnavailable(t, f, "potential_savings_tokens")
+}
+
+func TestClaudeNextStepIgnoresExpectedExitTriggers(t *testing.T) {
+	success := func(id string) string {
+		return strings.Replace(failedResult(id), "true", "false", 1)
+	}
+	expected := func(id string) string {
+		return strings.Replace(failedResult(id), "sanitized output", `Exit code 1\n \t`, 1)
+	}
+	withCommand := func(id string) string {
+		return `"id":"` + id + `","name":"Bash","input":{"command":"grep needle file"}`
+	}
+	noCommand := func(id string) string {
+		return `"id":"` + id + `","name":"Bash","input":{}`
+	}
+
+	base := rewriteLog(t, claudeRepeatedLog,
+		failedResult("toolu_1"), success("toolu_1"),
+		failedResult("toolu_3"), success("toolu_3"))
+	onlyExpected := rewriteLog(t, base,
+		noCommand("toolu_2"), withCommand("toolu_2"), failedResult("toolu_2"), expected("toolu_2"),
+		noCommand("toolu_4"), withCommand("toolu_4"), failedResult("toolu_4"), expected("toolu_4"),
+		noCommand("toolu_6"), withCommand("toolu_6"), failedResult("toolu_6"), expected("toolu_6"))
+	f := findFinding(t, overviewJSON(t, nil, onlyExpected), "next-step")
+	if !strings.HasPrefix(f.Summary, "No suggestion: ") {
+		t.Errorf("expected exits alone produced a suggestion: %q", f.Summary)
+	}
+	assertUnavailable(t, f, "potential_savings_tokens")
+	if items := failureEvidenceJSON(t, onlyExpected, "next-step"); len(items) != 0 {
+		t.Errorf("expected no evidence for expected exits alone, got %+v", items)
+	}
+
+	baseline := rewriteLog(t, base, failedResult("toolu_6"), success("toolu_6"))
+	mixed := rewriteLog(t, base,
+		noCommand("toolu_6"), withCommand("toolu_6"), failedResult("toolu_6"), expected("toolu_6"))
+	want := findFinding(t, overviewJSON(t, nil, baseline), "next-step")
+	got := findFinding(t, overviewJSON(t, nil, mixed), "next-step")
+	if got.Summary != want.Summary || !reflect.DeepEqual(got.Measurements, want.Measurements) {
+		t.Errorf("mixed suggestion = %q %+v, want %q %+v", got.Summary, got.Measurements, want.Summary, want.Measurements)
+	}
+	assertMeasurement(t, want, "potential_savings_tokens", 520, "hypothesis")
+
+	evidence := func(log string) map[int]map[string]any {
+		items := failureEvidenceJSON(t, log, "next-step")
+		for _, item := range items {
+			item["log"] = filepath.Base(item["log"].(string))
+		}
+		return items
+	}
+	if got, want := evidence(mixed), evidence(baseline); !reflect.DeepEqual(got, want) {
+		t.Errorf("mixed evidence = %+v, want %+v", got, want)
+	}
 }
 
 func TestNextStepIsUnavailableWithoutFailedAttempts(t *testing.T) {

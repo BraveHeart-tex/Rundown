@@ -172,8 +172,8 @@ When `--limit` left rows out, a final `Showing N of M sessions.` line follows.
 | `token-usage` | `input_tokens`, `uncached_input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`; the split between subagent runs and the main thread: `subagent_runs`, `subagent_total_tokens`, `main_thread_total_tokens` (`derived`). |
 | `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log. For Claude Code, use the latest covered `cost-state` total (`recorded`), or sum legacy `costUSD` per distinct response (`derived`) when no snapshot is covered. Codex logs have no cost estimate. |
 | `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed), and `subagent_tool_calls` (derived count of calls in included Codex threads or Claude Code subagent runs, zero when none are included). |
-| `failed-attempts` | `failed_calls`, `failed_calls:<tool>` per tool, `repeated_failure_tools` (tools that failed at least twice in one main-session turn, Codex thread or Claude Code subagent run), `subsequent_attempts`, `total_failure_to_subsequent_attempt_ms`, `longest_failure_to_subsequent_attempt_ms`, all `derived`; `permission_denials` (`recorded`), `permission_retries` (subsequent attempts after a denial, `derived`), `retry_overhead_tokens` (total tokens of the responses that issued subsequent attempts, `hypothesis`; `derived` 0 when no failure has a subsequent attempt). |
-| `next-step` | At most one suggestion, from the tools that failed at least twice in one main-session turn, Codex thread or Claude Code subagent run. A tool denied at least twice in that scope gets a suggestion to pre-approve it (the most denied, if several); otherwise the tool with the most failed calls gets a suggestion to check why it fails. Ties go to the tool whose first failure came first. `potential_savings_tokens`: `retry_overhead_tokens` scoped to that tool's subsequent attempts (`hypothesis`). With no such tool, or with `failed-attempts` unavailable, the summary makes no suggestion and `potential_savings_tokens` is unavailable. Its evidence is that tool's failures and subsequent attempts. |
+| `failed-attempts` | `failed_calls`, `failed_calls:<tool>` per tool, `repeated_failure_tools` (tools that failed at least twice in one main-session turn, Codex thread or Claude Code subagent run), `subsequent_attempts`, `total_failure_to_subsequent_attempt_ms`, `longest_failure_to_subsequent_attempt_ms`, all `derived`; `expected_nonzero_exits` (`hypothesis`, linked shell failures matching the rule below), `permission_denials` (`recorded`), `permission_retries` (subsequent attempts after a denial, `derived`), `retry_overhead_tokens` (total tokens of the responses that issued subsequent attempts, `hypothesis`; `derived` 0 when no failure has a subsequent attempt). |
+| `next-step` | At most one suggestion, from the tools that failed at least twice in one main-session turn, Codex thread or Claude Code subagent run after excluding expected exits. A tool denied at least twice in that scope gets a suggestion to pre-approve it (the most denied, if several); otherwise the tool with the most failed calls gets a suggestion to check why it fails. Ties go to the tool whose first failure came first. `potential_savings_tokens`: `retry_overhead_tokens` scoped to that tool's subsequent attempts (`hypothesis`). With no such tool, or with `failed-attempts` unavailable, the summary makes no suggestion and `potential_savings_tokens` is unavailable. Its evidence and potential savings use that tool's eligible failures and their subsequent attempts. |
 
 Token totals come from the highest cumulative count in the log, which is
 `recorded`. Codex can repeat cumulative events, so Rundown never sums them.
@@ -392,6 +392,17 @@ when the snapshot has none.
 
 Failure items in `failed-attempts` and `next-step` can include the
 optional fields below.
+
+For either source, `expected_exit: true` marks a failure counted by
+`expected_nonzero_exits`. A uniquely linked Claude Code Bash or Codex shell
+failure qualifies when the recorded exit code is 1 and the reader establishes
+that the output is empty, including whitespace-only output. The first command
+word on the captured line, after an optional simple `cd … &&` prefix, must
+be `grep`, `rg`, `diff`, `cmp`, `test`, or `[`. Visible shell control
+operators, command substitutions, and redirects disqualify the line. Permission denials remain eligible for `next-step`.
+The flag is omitted from other failures and subsequent attempt items.
+Classified failures still count in failed-attempts totals and subsequent attempt
+reporting. When `failed-attempts` is unavailable, so is `expected_nonzero_exits`.
 
 **Claude Code**
 

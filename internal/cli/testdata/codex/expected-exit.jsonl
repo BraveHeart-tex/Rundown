@@ -1,0 +1,8 @@
+{"timestamp":"2026-11-01T10:00:00Z","type":"session_meta","payload":{"id":"01a20000-0000-7000-8000-000000000645","cwd":"/work/example"}}
+{"timestamp":"2026-11-01T10:00:00Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-1"}}
+{"timestamp":"2026-11-01T10:00:01Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"rg needle file\"}","call_id":"call_1"}}
+{"timestamp":"2026-11-01T10:00:02Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"turn-1","item":{"type":"CommandExecution","status":"failed"}}}
+{"timestamp":"2026-11-01T10:00:03Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_1","output":"Process exited with code 1\nOutput:\n \t\n"}}
+{"timestamp":"2026-11-01T10:00:06Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"call_2","arguments":"{\"cmd\":\"rg needle file\"}"}}
+{"timestamp":"2026-11-01T10:00:07Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_2","output":"Process exited with code 1\nOutput:\nmatches"}}
+{"timestamp":"2026-11-01T10:00:08Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-1"}}

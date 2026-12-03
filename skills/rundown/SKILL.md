@@ -110,6 +110,11 @@ reason given for the unavailable token and tool findings.
 - `failed-attempts` pairs each failed call with the next call of the same tool in its
   main-session turn, Codex thread or Claude Code subagent run. Call it a
   subsequent attempt. Whether it retries the failure is a hypothesis.
+- Treat `expected_nonzero_exits` and `expected_exit: true` as a hypothesis
+  based on the captured first shell command line, recorded exit code 1, and
+  confirmed empty output. The log cannot establish intent or explain an
+  unclassified exit. Rundown keeps classified exits in `failed-attempts`
+  and excludes them as triggers for `next-step` and its savings estimate.
 - In Claude Code JSON evidence for `failed-attempts` and `next-step`, cite the
   denied result's `denial_source`. The values are `user`, `auto_mode`,
   `safety_check`, and `auto_mode_no_verdict`.

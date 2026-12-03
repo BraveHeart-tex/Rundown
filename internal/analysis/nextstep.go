@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 )
 
@@ -20,6 +21,7 @@ func nextStep(s *Session) Finding {
 		return f
 	}
 
+	failures = slices.DeleteFunc(failures, failure.expectedExit)
 	scope := s.failureScopeLabel()
 	if scope != "turn" {
 		// The reader appends runs by log path. Order their failures with

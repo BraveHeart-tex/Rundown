@@ -50,11 +50,13 @@ func (s *Session) failureScopeLabel() string {
 // in one turn or run, and each failure's subsequent attempt: the next call of the
 // same tool in the same turn or run after the failure was recorded.
 func failedAttempts(s *Session) Finding {
+	const expectedExits = "expected_nonzero_exits"
 	f := Finding{ID: "failed-attempts", Title: "Failed attempts"}
 	allUnavailable := func(reason string) Finding {
 		f.Summary = "Failed attempts are unavailable: " + reason + "."
 		f.Measurements = []Measurement{
 			unavailable("failed_calls", "calls", reason),
+			unavailable(expectedExits, "calls", reason),
 			unavailable("repeated_failure_tools", "tools", reason),
 			unavailable("subsequent_attempts", "calls", reason),
 			unavailable("total_failure_to_subsequent_attempt_ms", "ms", reason),
@@ -73,13 +75,16 @@ func failedAttempts(s *Session) Finding {
 
 	perTool := map[string]int{}
 	attempts := map[*ToolCall]bool{}
-	denials := 0
+	denials, expected := 0, 0
 	permissionRetries := map[*ToolCall]bool{}
 	var total, longest time.Duration
 	timed, untimed := 0, 0
 	for _, fl := range failures {
 		perTool[fl.call.Name]++
 		f.evidence = append(f.evidence, failureEvidence(fl)...)
+		if fl.expectedExit() {
+			expected++
+		}
 		if fl.outcome.DenialSource != "" {
 			denials++
 		}
@@ -114,6 +119,7 @@ func failedAttempts(s *Session) Finding {
 		f.Measurements = append(f.Measurements, Measurement{Name: "failed_calls:" + n, Value: perTool[n], Unit: "calls", Basis: Derived})
 	}
 	f.Measurements = append(f.Measurements,
+		Measurement{Name: expectedExits, Value: expected, Unit: "calls", Basis: Hypothesis},
 		Measurement{Name: "repeated_failure_tools", Value: len(repeated), Unit: "tools", Basis: Derived},
 		Measurement{Name: "subsequent_attempts", Value: len(attempts), Unit: "calls", Basis: Derived},
 	)
@@ -315,6 +321,7 @@ func (fl failure) evidence(detail string) EvidenceItem {
 	item.Error = failureText(source.Error, home)
 	item.ExitCode = source.ExitCode
 	item.OutputEmpty = source.OutputEmpty
+	item.ExpectedExit = fl.expectedExit()
 	item.Input = failureText(fl.call.Input, home)
 	item.DenialSource = fl.outcome.DenialSource
 	return item

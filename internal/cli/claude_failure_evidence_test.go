@@ -72,6 +72,45 @@ func TestClaudeFailureEvidenceRecognizesEmptyOutput(t *testing.T) {
 	})
 }
 
+func TestClaudeOverviewCountsExpectedNonzeroExits(t *testing.T) {
+	for _, tt := range []struct {
+		name, command, output string
+		want                  float64
+	}{
+		{"empty grep", "grep needle file", "Exit code 1\n \t", 1},
+		{"exit 2", "grep needle file", "Exit code 2", 0},
+		{"exit 1 with output", "grep needle file", "Exit code 1\npermission denied", 0},
+		{"single cd prefix", "cd /work/example && rg needle file", "Exit code 1", 1},
+		{"compound after cd", "cd /work/example && rg needle file || false", "Exit code 1", 0},
+		{"second cd", "cd /work && cd example && rg needle file", "Exit code 1", 0},
+		{"redirect", "diff a b >/dev/null", "Exit code 1", 0},
+		{"substitution", "grep needle $(find .)", "Exit code 1", 0},
+		{"substitution in quotes", "grep needle \"$(find .)\"", "Exit code 1", 0},
+		{"quoted operator", "grep 'a|b' file", "Exit code 1", 1},
+		{"test builtin", "[ -f file ]", "Exit code 1", 1},
+		{"unknown command", "false", "Exit code 1", 0},
+		{"missing command", "", "Exit code 1", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			command, err := json.Marshal(tt.command)
+			if err != nil {
+				t.Fatal(err)
+			}
+			output, err := json.Marshal(tt.output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			log := rewriteLog(t, claudeRepeatedLog,
+				`"id":"toolu_2","name":"Bash","input":{}`, `"id":"toolu_2","name":"Bash","input":{"command":`+string(command)+`}`,
+				failedResult("toolu_2"), `"tool_use_id":"toolu_2","type":"tool_result","content":`+string(output)+`,"is_error":true`)
+			f := findFinding(t, overviewJSON(t, nil, log), "failed-attempts")
+			assertMeasurement(t, f, "expected_nonzero_exits", tt.want, "hypothesis")
+			assertMeasurement(t, f, "failed_calls", 5, "derived")
+			assertMeasurement(t, f, "subsequent_attempts", 5, "derived")
+		})
+	}
+}
+
 func TestClaudeFailureEvidenceSummarizesInputs(t *testing.T) {
 	items := failureEvidenceJSON(t, claudeFailureInputsLog, "failed-attempts")
 	assertFailureFields(t, items[3], map[string]any{
@@ -137,7 +176,7 @@ func assertFailureFields(t *testing.T, item, want map[string]any) {
 	if item == nil {
 		t.Fatal("missing evidence item")
 	}
-	for _, key := range []string{"error", "exit_code", "output_empty", "input"} {
+	for _, key := range []string{"error", "exit_code", "output_empty", "input", "expected_exit"} {
 		got, present := item[key]
 		value, expected := want[key]
 		if present != expected || got != value {
