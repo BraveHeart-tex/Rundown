@@ -314,7 +314,19 @@ cache-write values were zero.
   response that issued it, so `permission_denials`, `permission_retries`,
   `retry_overhead_tokens` and `potential_savings_tokens` are unavailable.
 
-### Evidence JSON
+### Evidence
+
+Text evidence shows the available failure fields on one indented line below
+the record, in this order: `exit N`, the input, and the error (or `no output`
+for an empty result). It joins the fields with ` · ` and escapes line breaks
+within fields. Items without any failure fields have no extra line.
+
+```text
+build.jsonl:3  2026-11-03T09:00:05Z  user  Bash call toolu_1 failed
+  exit 2 · go vet ./... · undefined: Foo
+```
+
+#### Evidence JSON
 
 `rundown evidence --json <session> <finding-id>` returns `session_id`, the full
 `finding`, and `evidence[]`. Each evidence item has a `log`, `line` (1-based),

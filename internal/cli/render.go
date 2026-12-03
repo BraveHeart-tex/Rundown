@@ -60,8 +60,24 @@ func writeEvidenceText(w io.Writer, r *analysis.Report, f *analysis.Finding, ite
 	if len(items) == 0 {
 		b.WriteString("No supporting records.\n")
 	}
+	escapeLineBreaks := strings.NewReplacer("\r", `\r`, "\n", `\n`)
 	for _, e := range items {
 		fmt.Fprintf(&b, "%s:%d  %s  %s  %s\n", e.Log, e.Line, e.Timestamp, e.Record, e.Detail)
+		var fields []string
+		if e.ExitCode != nil {
+			fields = append(fields, fmt.Sprintf("exit %d", *e.ExitCode))
+		}
+		if e.Input != "" {
+			fields = append(fields, e.Input)
+		}
+		if e.OutputEmpty {
+			fields = append(fields, "no output")
+		} else if e.Error != "" {
+			fields = append(fields, e.Error)
+		}
+		if len(fields) > 0 {
+			fmt.Fprintf(&b, "  %s\n", escapeLineBreaks.Replace(strings.Join(fields, " · ")))
+		}
 	}
 	fmt.Fprintf(&b, "Showing %d of %d records", len(items), total)
 	if len(items) < total {

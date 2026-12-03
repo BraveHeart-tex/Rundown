@@ -22,6 +22,49 @@ func TestClaudeBashFailureEvidence(t *testing.T) {
 
 const claudeFailureInputsLog = "testdata/claude/failure-inputs.jsonl"
 
+func TestClaudeFailureEvidenceText(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		log  string
+		want string
+	}{
+		{
+			name: "Bash failure fields",
+			log:  claudeFailuresLog,
+			want: "Bash call toolu_1 failed; subsequent attempt toolu_2 at line 4 after 2s\n" +
+				"  exit 2 · go vet ./... · undefined: Foo\n",
+		},
+		{
+			name: "absent exit code",
+			log:  claudeFailureInputsLog,
+			want: "Edit call call_1 failed; no subsequent attempt in its turn\n" +
+				"  /work/example/main.go · File missing: /work/example/main.go\n",
+		},
+		{
+			name: "empty output",
+			log:  claudeFailuresLog,
+			want: "Bash call toolu_2 failed; subsequent attempt toolu_3 at line 6 after 3s\n" +
+				"  exit 1 · Bash · no output\n",
+		},
+		{
+			name: "subsequent attempt has no field line",
+			log:  claudeFailuresLog,
+			want: "subsequent attempt toolu_2 to Bash, 2s after the failure at line 3\n" +
+				claudeFailuresLog + ":5  ",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := run(t, nil, "evidence", tt.log, "failed-attempts")
+			if r.code != 0 || r.stderr != "" {
+				t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+			}
+			if !strings.Contains(r.stdout, tt.want) {
+				t.Errorf("stdout does not contain %q", tt.want)
+			}
+		})
+	}
+}
+
 func TestClaudeFailureEvidenceRecognizesEmptyOutput(t *testing.T) {
 	items := failureEvidenceJSON(t, claudeFailuresLog, "failed-attempts")
 	assertFailureFields(t, items[5], map[string]any{
