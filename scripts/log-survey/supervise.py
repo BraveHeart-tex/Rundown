@@ -1,9 +1,11 @@
-"""Run the serial predicate pass and publish only a validated report."""
+"""Run the predicate pass and publish only a validated report."""
 
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import resource
 import secrets
+import select
 import shutil
 import signal
 import subprocess
@@ -11,6 +13,7 @@ import sys
 import time
 
 POLL_SECONDS = 0.05
+TOKENS = {b"true\n", b"false\n", b"null\n", b"other\n", b"error\n"}
 WORKER_DIR = Path(__file__).resolve().parent
 
 
@@ -25,6 +28,15 @@ def limit(name, default):
     # any attainable CPU time, RSS or pass duration.
     value = os.environ.get(name, str(default)).lstrip("0")
     return int(value) if len(value) <= 18 else 10**18
+
+
+class Worker:
+    def __init__(self, child, tokens, completion, marker):
+        self.child = child
+        self.tokens = tokens
+        self.completion = completion
+        self.marker = marker
+        self.records = 0
 
 
 class Pass:
@@ -80,6 +92,8 @@ class Pass:
                     child.kill()
         for child in self.children:
             child.wait()
+            if child.stdin is not None:
+                child.stdin.close()
 
     def set_cpu_limit(self):
         signal.signal(signal.SIGXCPU, signal.SIG_DFL)
@@ -91,32 +105,53 @@ class Pass:
             resource.RLIMIT_CPU, (min(self.cpu_seconds, requested_hard), requested_hard)
         )
 
-    def wait_worker(self, worker):
-        while True:
-            pid, status, usage = os.wait4(worker.pid, os.WNOHANG)
-            if pid:
-                # Record the status on Popen because wait4 already reaped it.
-                worker.returncode = (
-                    -os.WTERMSIG(status) if os.WIFSIGNALED(status) else os.WEXITSTATUS(status)
+    def start_worker(self, index):
+        nice = shutil.which("nice")
+        if nice is None:
+            raise PassFailure(4, "incomplete worker")
+        tokens = self.directory / f"tokens-{index}"
+        completion = self.directory / f"completion-{index}"
+        # Each worker's trusted jq code writes its own nonce after input ends.
+        marker = "worker-complete:" + secrets.token_hex(32)
+        with tokens.open("wb") as output, completion.open("wb") as diagnostics:
+            try:
+                child = self.start(
+                    [nice, "-n", "10", *self.jq, "-ncr",
+                     "-f", self.directory / "worker.jq", "--arg", "_survey_completion", marker],
+                    stdin=subprocess.PIPE, stdout=output, stderr=diagnostics,
+                    env=self.worker_env, preexec_fn=self.set_cpu_limit,
                 )
-                break
+            except (OSError, subprocess.SubprocessError) as error:
+                raise PassFailure(4, "incomplete worker") from error
+        os.set_blocking(child.stdin.fileno(), False)
+        return Worker(child, tokens, completion, marker.encode("ascii"))
+
+    def poll_worker(self, worker, filter_count):
+        child = worker.child
+        pid, status, usage = os.wait4(child.pid, os.WNOHANG)
+        if not pid:
             try:
                 sample = subprocess.run(
-                    ["ps", "-o", "rss=", "-p", str(worker.pid)],
+                    ["ps", "-o", "rss=", "-p", str(child.pid)],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                     timeout=min(1, self.remaining()),
                     check=False,
                 )
             except subprocess.TimeoutExpired:
-                continue
+                return
             rss = sample.stdout.strip()
             if rss.isdigit() and int(rss) > self.memory_kib:
                 raise PassFailure(4, "resident-memory limit exceeded")
-            time.sleep(min(POLL_SECONDS, self.remaining()))
+            return
+
+        # Record the status on Popen because wait4 already reaped it.
+        child.returncode = (
+            -os.WTERMSIG(status) if os.WIFSIGNALED(status) else os.WEXITSTATUS(status)
+        )
         self.remaining()
-        if worker.returncode == -signal.SIGXCPU or (
-            worker.returncode == -signal.SIGKILL
+        if child.returncode == -signal.SIGXCPU or (
+            child.returncode == -signal.SIGKILL
             and usage.ru_utime + usage.ru_stime >= self.cpu_seconds
         ):
             raise PassFailure(4, "CPU limit exceeded")
@@ -124,10 +159,105 @@ class Pass:
         peak_kib = usage.ru_maxrss / 1024 if sys.platform == "darwin" else usage.ru_maxrss
         if peak_kib > self.memory_kib:
             raise PassFailure(4, "resident-memory limit exceeded")
-        if worker.returncode != 0:
+        if child.returncode != 0 or not child.stdin.closed:
             raise PassFailure(4, "incomplete worker")
+        with worker.completion.open("rb") as completion:
+            if completion.read(len(worker.marker) + 1) != worker.marker:
+                raise PassFailure(4, "incomplete worker")
+        with worker.tokens.open("rb") as tokens:
+            for _ in range(worker.records * filter_count):
+                self.remaining()
+                if tokens.readline(7) not in TOKENS:
+                    raise PassFailure(3, "invalid worker stream")
+            if tokens.read(1):
+                raise PassFailure(3, "invalid worker stream")
 
-    def run(self, agent, vocab, filter_kind, kind_pattern, filter_count, paths):
+    def dispatch(self, source, jobs, filter_count):
+        workers = []
+        next_sample = 0
+
+        def monitor():
+            nonlocal next_sample
+            self.remaining()
+            now = time.monotonic()
+            if now >= next_sample:
+                next_sample = now + POLL_SECONDS
+                for worker in workers:
+                    if worker.child.returncode is None:
+                        self.poll_worker(worker, filter_count)
+
+        def ready(fd, event):
+            poller = select.poll()
+            poller.register(fd, event)
+            while True:
+                monitor()
+                timeout = min(POLL_SECONDS, self.remaining())
+                if poller.poll(max(1, int(timeout * 1000))):
+                    return
+
+        # The selector writes one compact JSON record per line. Retain any
+        # partial record across reads and keep draining pipes under supervision.
+        pending = bytearray()
+        index = 0
+        source_fd = source.fileno()
+        while True:
+            ready(source_fd, select.POLLIN)
+            chunk = os.read(source_fd, 65536)
+            if not chunk:
+                break
+            *records, tail = chunk.split(b"\n")
+            if not records:
+                pending.extend(tail)
+                continue
+            if pending:
+                pending.extend(records[0])
+                records[0] = pending
+            pending = bytearray(tail)
+            for record in records:
+                if index == len(workers):
+                    workers.append(self.start_worker(index))
+                worker = workers[index]
+                fd = worker.child.stdin.fileno()
+                data = memoryview(record + b"\n")
+                while data:
+                    monitor()
+                    try:
+                        data = data[os.write(fd, data):]
+                    except BlockingIOError:
+                        ready(fd, select.POLLOUT)
+                    except BrokenPipeError:
+                        # The reaped status can explain the failure (e.g. CPU limit).
+                        while worker.child.returncode is None:
+                            monitor()
+                            time.sleep(min(POLL_SECONDS, self.remaining()))
+                        raise PassFailure(4, "incomplete worker")
+                worker.records += 1
+                index = (index + 1) % jobs
+
+        if pending:
+            raise PassFailure(1, "could not read logs")
+        for worker in workers:
+            worker.child.stdin.close()
+        while True:
+            monitor()
+            if all(worker.child.returncode is not None for worker in workers):
+                break
+            time.sleep(min(POLL_SECONDS, self.remaining()))
+        return workers
+
+    def merge_tokens(self, workers, filter_count, output):
+        # Round-robin dispatch makes each shard's next token group correspond
+        # to the next rendered kind in the selector's original input order.
+        with ExitStack() as files:
+            streams = [files.enter_context(worker.tokens.open("rb")) for worker in workers]
+            record_count = sum(worker.records for worker in workers)
+            for record in range(record_count):
+                self.remaining()
+                stream = streams[record % len(streams)]
+                for _ in range(filter_count):
+                    output.write(stream.readline(7))
+
+    def run(self, agent, vocab, filter_kind, kind_pattern, filter_count, jobs, paths):
         with (self.directory / "paths").open("w+b") as files:
             self.wait(self.start(
                 ["find", *paths, "-type", "f", "-name", "*.jsonl", "-print0"],
@@ -136,16 +266,11 @@ class Pass:
             if files.tell() == 0:
                 raise PassFailure(1, "no .jsonl logs under: " + " ".join(paths))
             files.seek(0)
-            self.count(files, agent, vocab, filter_kind, kind_pattern, filter_count)
+            self.count(files, agent, vocab, filter_kind, kind_pattern, filter_count, jobs)
 
-    def count(self, files, agent, vocab, filter_kind, kind_pattern, filter_count):
+    def count(self, files, agent, vocab, filter_kind, kind_pattern, filter_count, jobs):
         units = self.directory / "units"
-        # Only this worker has the dedicated completion descriptor. Its
-        # trusted jq code emits the nonce on that descriptor after input ends.
-        marker = "worker-complete:" + secrets.token_hex(32)
-        expected = marker.encode("ascii")
         with (self.directory / "tokens").open("w+b") as tokens, \
-                (self.directory / "completion").open("w+b") as completion, \
                 (self.directory / "report").open("w+b") as report:
             reader = self.start(["xargs", "-0", "cat", "--"], stdin=files, stdout=subprocess.PIPE)
             records = self.start(
@@ -160,30 +285,15 @@ class Pass:
                 stdin=records.stdout, stdout=subprocess.PIPE,
             )
             records.stdout.close()
-            nice = shutil.which("nice")
-            if nice is None:
-                raise PassFailure(4, "incomplete worker")
-            try:
-                worker = self.start(
-                    [nice, "-n", "10", *self.jq, "-ncr",
-                     "-f", self.directory / "worker.jq", "--arg", "_survey_completion", marker],
-                    stdin=selector.stdout, stdout=tokens, stderr=completion,
-                    env=self.worker_env, preexec_fn=self.set_cpu_limit,
-                )
-            except (OSError, subprocess.SubprocessError) as error:
-                raise PassFailure(4, "incomplete worker") from error
-            finally:
-                selector.stdout.close()
-            self.wait_worker(worker)
-            completion.seek(0)
-            if completion.read(len(expected) + 1) != expected:
-                raise PassFailure(4, "incomplete worker")
+            with selector.stdout:
+                workers = self.dispatch(selector.stdout, jobs, filter_count)
             if any(self.wait(child) != 0 for child in (reader, records, selector)):
                 raise PassFailure(1, "could not read logs")
 
+            self.merge_tokens(workers, filter_count, tokens)
             tokens.seek(0)
             renderer = self.start(
-                [*self.jq, "-Rrs", "--argjson", "filters", filter_count,
+                [*self.jq, "-Rrs", "--argjson", "filters", str(filter_count),
                  "--rawfile", "units", units, "-f", WORKER_DIR / "counts.jq"],
                 stdin=tokens, stdout=report, env=self.worker_env,
             )
@@ -194,10 +304,14 @@ class Pass:
             shutil.copyfileobj(report, sys.stdout.buffer)
 
 
-def main(directory, jq, agent, vocab, filter_kind, kind_pattern, filter_count, *paths):
+def main(directory, jq, agent, vocab, filter_kind, kind_pattern, filter_count, jobs, *paths):
     survey = Pass(directory, jq)
     try:
-        survey.run(agent, vocab, filter_kind, kind_pattern, filter_count, paths)
+        # Counts beyond 18 significant digits exceed the number of records
+        # a pass can process, so a practical upper bound preserves behavior.
+        jobs = jobs.lstrip("0")
+        survey.run(agent, vocab, filter_kind, kind_pattern, int(filter_count),
+                   int(jobs) if len(jobs) <= 18 else 10**18, paths)
     except (OSError, subprocess.SubprocessError):
         survey.stop()
         print("log-survey: could not read logs", file=sys.stderr)

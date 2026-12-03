@@ -139,7 +139,7 @@ Use the survey to inspect log structure. Build fixtures by hand from the shapes 
 with sanitized ids, paths and text ([engineering](engineering.md#behavioral-tests)).
 
 ```sh
-scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--recent <n>] [--grep <ERE> | --field <path> | --where <jq filter> ...] [dir|file ...]
+scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--recent <n>] [--grep <ERE> | --field <path> | --where <jq filter> ... [--jobs <n>]] [dir|file ...]
 ```
 
 - The default mode counts records by rendered kind and counts each rendered
@@ -173,6 +173,11 @@ scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--recent <n>] [--grep <ERE>
   One boolean or null result counts as itself. Zero results, multiple results,
   or one result of another type count as other. A runtime error counts as error
   even after partial results.
+- Use `--jobs <n>` in predicate mode to run up to `n` workers. The default
+  is one and `n` must be a positive decimal integer. An invalid invocation
+  exits 2 before opening logs. The survey reads each log once and keeps the
+  same filter order and rendered-kind counts when predicates return the same
+  results, regardless of worker completion order.
 - With no path arguments, the survey uses `$CODEX_HOME/sessions`
   (default `~/.codex/sessions`) or `~/.claude/projects`. Prefix project
   directories starting with `-` with `./`. Non-object and malformed lines
@@ -198,8 +203,8 @@ The inventory is a compatibility check. A mismatch exits 2 with `log-survey: uns
 An invalid predicate exits 2 with `log-survey: invalid jq filter`. These
 failures leave stdout empty.
 
-Predicate mode requires Python 3 for supervision. It runs one worker at a
-time with `nice -n 10`. The worker has a CPU allowance of 300 seconds and a
+Predicate mode requires Python 3 for supervision. Each worker runs with
+`nice -n 10` and has a CPU allowance of 300 seconds and a
 watched resident-memory limit of 1024 MB. After preflight, the pass has 600
 seconds for file discovery, classification, validation and buffered
 rendering. Set `LOG_SURVEY_CPU_SECONDS`, `LOG_SURVEY_MEMORY_MB` or
@@ -207,11 +212,12 @@ rendering. Set `LOG_SURVEY_CPU_SECONDS`, `LOG_SURVEY_MEMORY_MB` or
 corresponding limit. An invalid setting exits 2 with
 `log-survey: invalid <setting name>` before opening logs.
 
-The worker must exit successfully and write exactly one completion marker
-on its dedicated channel. The marker contains a fresh nonce for the pass
-that caller predicates cannot access. The survey stops and reaps supervised
-processes on failure, suppresses raw worker diagnostics and leaves stdout
-empty. Fixed stderr diagnostics for these failures are listed below.
+Each worker must exit successfully and write exactly one completion marker
+on its dedicated channel. The marker contains a fresh nonce that caller
+predicates cannot access. The survey validates each worker's tokens against
+its assigned records. On failure it stops and reaps supervised processes,
+suppresses raw worker diagnostics and leaves stdout empty. Fixed stderr
+diagnostics for these failures are listed below.
 
 | Exit | Diagnostic |
 | --- | --- |

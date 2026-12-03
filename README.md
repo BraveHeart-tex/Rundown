@@ -461,7 +461,8 @@ filter by the rendered kind label. In the default, grep, and field modes,
 use `--recent <n>` to survey up to the newest `n` logs. These modes end with
 a read-count line covering the selected logs before filters.
 
-Predicate mode uses Python 3 to supervise the serial worker and publishes
+Predicate mode accepts `--jobs <n>` to run up to that many workers (default
+one). Python 3 supervises the workers and publishes
 counts after validated completion. A limit breach or incomplete worker exits 4
 with empty stdout.
 [Survey options, limits and output](docs/log-formats.md#surveying-real-logs)

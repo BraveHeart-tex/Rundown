@@ -375,6 +375,186 @@ PROBE
 	check "field and where are mutually exclusive" 2 "$?"
 }
 
+install_parallel_probe() {
+	mkdir "$tmp/parallel-bin"
+	{
+		printf '#!/usr/bin/env bash\nreal_jq=%q\nprobe=%q\npython=%q\n' \
+			"$(command -v jq)" "$tmp/parallel" "$(command -v python3)"
+		cat <<'PROBE'
+if [ "$3" = -ncr ] && [[ $5 = */worker.jq ]]; then
+	exec "$python" "$probe.py" "$probe" "$8"
+fi
+exec "$real_jq" "$@"
+PROBE
+	} >"$tmp/parallel-bin/jq"
+	chmod +x "$tmp/parallel-bin/jq"
+	ln -s "$tmp/probes/cat" "$tmp/parallel-bin/cat"
+
+	cat >"$tmp/parallel.py" <<'PYTHON'
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+directory = Path(sys.argv[1])
+mode, jobs, filter_count = (directory / "settings").read_text().split()
+jobs, filter_count = int(jobs), int(filter_count)
+
+
+def wait_for(ready):
+    deadline = time.monotonic() + 4
+    while not ready():
+        if time.monotonic() >= deadline:
+            sys.exit(1)
+        time.sleep(0.01)
+
+
+records = [json.loads(line) for line in sys.stdin]
+if not records:
+    sys.exit(1)
+index = records[0]["id"]
+(directory / f"{index}.pid").write_text(str(os.getpid()))
+wait_for(lambda: len(list(directory.glob("*.pid"))) >= jobs)
+
+if mode == "failure":
+    if index == 0:
+        print("true", flush=True)
+        (directory / "emitted").touch()
+        time.sleep(30)
+    wait_for((directory / "emitted").exists)
+    sys.exit(1)
+
+if mode == "unbalanced":
+    if index == 0:
+        print("true")
+    else:
+        records.pop()
+
+for record in records:
+    print(json.dumps(record.get("answer")))
+    if filter_count == 2:
+        print(json.dumps("extra" in record))
+if mode == "ordered" and jobs > 1:
+    if index == 0:
+        # The first worker stays live until the last worker has exited.
+        wait_for(lambda: (directory / f"{jobs - 1}.finished").exists())
+        pid = int((directory / f"{jobs - 1}.pid").read_text())
+        def last_worker_exited():
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            return False
+        wait_for(last_worker_exited)
+sys.stderr.write(sys.argv[2])
+(directory / f"{index}.finished").touch()
+PYTHON
+
+	cat >"$tmp/parallel-a.jsonl" <<'LOG'
+{"type":"session_meta","id":0,"answer":true,"extra":0}
+{"type":"event_msg","id":1,"answer":false}
+{"type":"session_meta","id":2,"answer":null}
+LOG
+	cat >"$tmp/parallel-b.jsonl" <<'LOG'
+{"type":"event_msg","id":3,"answer":true,"extra":0}
+{"type":"response_item","id":99,"answer":false}
+{"type":"session_meta","id":4,"answer":false}
+LOG
+	cat >"$tmp/parallel-c.jsonl" <<'LOG'
+{"type":"session_meta","id":5,"answer":true}
+{"type":"event_msg","id":6,"answer":null,"extra":0}
+{"type":"event_msg","id":7,"answer":false}
+LOG
+}
+
+parallel_run() {
+	local mode=$1 jobs=$2 filters=$3
+	shift 3
+	rm -rf "$tmp/parallel"
+	mkdir "$tmp/parallel"
+	printf '%s %s %s\n' "$mode" "$jobs" "$filters" >"$tmp/parallel/settings"
+	rm -f "$survey_reads"
+	PATH="$tmp/parallel-bin:$PATH" LOG_SURVEY_WALL_SECONDS=6 "$survey" codex \
+		--kind '^(session_meta|event_msg)$' "$@" \
+		"$tmp/parallel-a.jsonl" "$tmp/parallel-b.jsonl" "$tmp/parallel-c.jsonl" \
+		>"$tmp/out" 2>"$tmp/err"
+}
+
+worker_counts() {
+	local jobs
+	local args
+	for jobs in 1 2 4; do
+		args=(--where .answer)
+		[ "$jobs" -eq 1 ] || args+=(--jobs "$jobs")
+		parallel_run peak "$jobs" 1 "${args[@]}"
+		check "gated jobs ($jobs) complete" 0 "$?"
+		check "gated jobs ($jobs) start exactly that many workers" "$jobs" \
+			"$(find "$tmp/parallel" -name '*.pid' | wc -l | tr -d ' ')"
+	done
+}
+
+ordered_parallel_counts() {
+	local jobs status expected_reads
+	expected_reads=$(printf '%s\n' "$tmp/parallel-"{a,b,c}.jsonl | sort)
+	for jobs in 1 4; do
+		parallel_run ordered "$jobs" 2 --jobs "$jobs" --where .answer --where 'has("extra")'
+		status=$?
+		check "ordered jobs ($jobs) complete" 0 "$status"
+		check "ordered jobs ($jobs) leave stderr empty" "" "$(cat "$tmp/err")"
+		check "ordered jobs ($jobs) read each log once" "$expected_reads" \
+			"$(sed '/^--$/d' "$survey_reads" 2>/dev/null | sort)"
+		cp "$tmp/out" "$tmp/out-$jobs"
+	done
+	check "out-of-order results match serial counts byte for byte" 0 \
+		"$(cmp -s "$tmp/out-1" "$tmp/out-4"; echo "$?")"
+}
+
+parallel_worker_failure() {
+	parallel_run failure 2 1 --jobs 2 --where .answer
+	check "a failed worker fails the pass" 4 "$?"
+	check "a failed worker leaves stdout empty" "" "$(cat "$tmp/out")"
+	check "a failed worker reports the fixed diagnostic" \
+		"log-survey: incomplete worker" "$(cat "$tmp/err")"
+	check "the sibling emitted a token before the failure" true \
+		"$([ -f "$tmp/parallel/emitted" ] && echo true || echo false)"
+	if [ -s "$tmp/parallel/0.pid" ]; then
+		check "the sibling was reaped before returning" 1 \
+			"$(kill -0 "$(<"$tmp/parallel/0.pid")" 2>/dev/null; echo "$?")"
+	fi
+
+	parallel_run unbalanced 2 1 --jobs 2 --where .answer
+	check "a worker cannot supply another worker's missing token" 3 "$?"
+	check "unbalanced worker streams leave stdout empty" "" "$(cat "$tmp/out")"
+	check "unbalanced streams report the fixed diagnostic" \
+		"log-survey: invalid worker stream" "$(cat "$tmp/err")"
+}
+
+invalid_jobs() {
+	local value status
+	local args
+	mkdir -p "$tmp/codex-home/sessions"
+	cp "$tmp/records.jsonl" "$tmp/codex-home/sessions/"
+	for value in missing 0 -1 1.5; do
+		args=(--jobs "$value" "$tmp/records.jsonl")
+		if [ "$value" = missing ]; then
+			args=(--jobs)
+		fi
+		rm -f "$survey_reads"
+		CODEX_HOME="$tmp/codex-home" PATH="$tmp/probes:$PATH" "$survey" codex \
+			--where true "${args[@]}" >"$tmp/out" 2>"$tmp/err"
+		status=$?
+		check "invalid jobs ($value) exit status" 2 "$status"
+		check "invalid jobs ($value) leave stdout empty" "" "$(cat "$tmp/out")"
+		check "invalid jobs ($value) leave logs unread" false "$([ -e "$survey_reads" ] && echo true || echo false)"
+	done
+}
+
+install_parallel_probe
+worker_counts
+ordered_parallel_counts
+parallel_worker_failure
+invalid_jobs
 one_pass
 classification
 runtime_builtins

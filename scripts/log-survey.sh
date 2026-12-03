@@ -3,7 +3,7 @@
 set -uo pipefail
 
 usage() {
-	echo "usage: scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--recent <n>] [--grep <ERE> | --field <path> | --where <jq filter> ...] [dir|file ...]" >&2
+	echo "usage: scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--recent <n>] [--grep <ERE> | --field <path> | --where <jq filter> ... [--jobs <n>]] [dir|file ...]" >&2
 	exit 2
 }
 
@@ -21,6 +21,7 @@ pattern=
 field=
 recent=
 filters=()
+jobs=
 filter_kind=false
 kind_pattern=
 while [ $# -gt 0 ]; do
@@ -53,11 +54,17 @@ while [ $# -gt 0 ]; do
 		mode=where
 		filters+=("$2")
 		;;
+	--jobs)
+		[ $# -ge 2 ] && [ -z "$jobs" ] && [[ $2 =~ ^0*[1-9][0-9]*$ ]] || usage
+		jobs=$2
+		;;
 	-*) usage ;;
 	*) break ;;
 	esac
 	shift 2
 done
+
+[ -z "$jobs" ] || [ "$mode" = where ] || usage
 
 worker_dir=$(cd "$(dirname -- "$0")" && pwd)/log-survey
 query=$worker_dir/records.jq
@@ -99,7 +106,7 @@ fi
 [ $# -eq 0 ] && set -- "$default"
 if [ "$mode" = where ]; then
 	python3 "$worker_dir/supervise.py" "$survey_tmp" "$survey_jq" "$agent" "$vocab" \
-		"$filter_kind" "$kind_pattern" "${#filters[@]}" "$@"
+		"$filter_kind" "$kind_pattern" "${#filters[@]}" "${jobs:-1}" "$@"
 	exit $?
 fi
 
