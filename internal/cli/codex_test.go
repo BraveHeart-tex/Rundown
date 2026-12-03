@@ -130,6 +130,25 @@ func TestCodexOverviewKeepsUsageAndToolsOfInterruptedFinalTurn(t *testing.T) {
 	timing := findFinding(t, o, "turn-timing")
 	assertMeasurement(t, timing, "timed_turns", 1, "derived")
 	assertMeasurement(t, timing, "total_turn_duration_ms", 19900, "derived")
+	// Turn 1 ends at the post-completion response, and turn 2 at its abort.
+	assertMeasurement(t, timing, "observed_activity_turns", 2, "derived")
+	assertMeasurement(t, timing, "total_observed_activity_ms", 31900, "derived")
+	assertMeasurement(t, timing, "longest_observed_activity_ms", 21900, "derived")
+	if m := findMeasurement(t, timing, "longest_observed_activity_turn_id"); m.Value != "turn-1" || m.Basis != "recorded" {
+		t.Errorf("longest observed activity turn = %+v, want recorded turn-1", m)
+	}
+	assertMeasurement(t, timing, "injected_observed_activity_ms", 0, "derived")
+}
+
+func TestCodexOverviewReportsActivityUnavailableWithoutAStart(t *testing.T) {
+	log := rewriteLog(t, "testdata/codex/sparse.jsonl",
+		`"type":"task_started"`, `"type":"task_complete"`)
+	timing := findFinding(t, overviewJSON(t, nil, log), "turn-timing")
+	assertMeasurement(t, timing, "observed_activity_turns", 0, "derived")
+	assertUnavailable(t, timing, "total_observed_activity_ms")
+	if m := findMeasurement(t, timing, "total_observed_activity_ms"); m.Reason != "a turn is missing a timestamped start" {
+		t.Errorf("observed activity reason = %q, want missing timestamped start", m.Reason)
+	}
 }
 
 func TestCodexOverviewCountsOnlyForkedThreadsOwnRecords(t *testing.T) {
@@ -153,7 +172,10 @@ func TestCodexOverviewCountsOnlyForkedThreadsOwnRecords(t *testing.T) {
 	}
 	assertMeasurement(t, findFinding(t, o, "elapsed-span"), "elapsed_ms", 10000, "derived")
 	assertMeasurement(t, findFinding(t, o, "tool-activity"), "tool_calls", 1, "derived")
-	assertMeasurement(t, findFinding(t, o, "turn-timing"), "total_turn_duration_ms", 9000, "derived")
+	timing := findFinding(t, o, "turn-timing")
+	assertMeasurement(t, timing, "total_turn_duration_ms", 9000, "derived")
+	assertMeasurement(t, timing, "observed_activity_turns", 1, "derived")
+	assertMeasurement(t, timing, "total_observed_activity_ms", 10000, "derived")
 	assertMeasurement(t, findFinding(t, o, "token-usage"), "total_tokens", 1000, "recorded")
 	assertMeasurement(t, findFinding(t, o, "failed-attempts"), "failed_calls", 0, "derived")
 }

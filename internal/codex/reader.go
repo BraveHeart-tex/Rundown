@@ -181,6 +181,7 @@ func read(path string, before int, spawns spawnIndex) (*analysis.Session, error)
 		Logs:                           []string{path},
 		CostUnavailableReason:          costUnavailable,
 		ToolResultsLinked:              true,
+		TracksObservedActivity:         true,
 		DenialsUnavailableReason:       "Codex logs record no permission denial signal",
 		CallResponsesUnavailableReason: "Codex logs do not link tool calls to the response that issued them",
 	}
@@ -192,6 +193,8 @@ func read(path string, before int, spawns spawnIndex) (*analysis.Session, error)
 	// current is the turn in progress; open holds its calls that have no
 	// output yet.
 	var current *analysis.Turn
+	// Activity stays open after the turn's outcome until the next start.
+	var activity *analysis.Turn
 	open := map[string]bool{}
 	turns := map[string]*analysis.Turn{}
 	turn := func(id string) *analysis.Turn {
@@ -260,6 +263,18 @@ func read(path string, before int, spawns spawnIndex) (*analysis.Session, error)
 			s.Last = refPtr(ref)
 		}
 
+		if env.Type == "event_msg" && p.Type == "task_started" {
+			current = turn(p.TurnID)
+			current.Started = refPtr(ref)
+			current.ActivityEnd = nil
+			activity = current
+			clear(open)
+			continue
+		}
+		if activity != nil {
+			activity.ActivityEnd = refPtr(ref)
+		}
+
 		switch env.Type {
 		case "session_meta":
 			identify(p)
@@ -277,10 +292,6 @@ func read(path string, before int, spawns spawnIndex) (*analysis.Session, error)
 			}
 		case "event_msg":
 			switch p.Type {
-			case "task_started":
-				current = turn(p.TurnID)
-				current.Started = refPtr(ref)
-				clear(open)
 			case "task_complete":
 				t := turn(p.TurnID)
 				t.Completed = refPtr(ref)

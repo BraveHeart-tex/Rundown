@@ -25,6 +25,14 @@ Both formats are JSON Lines: one record per line, appended as the session runs. 
 | `response_item` (`function_call_output`, `custom_tool_call_output`) | `call_id`, `output` header | Failed call when the first line is `Script failed` or the header reports a nonzero `Process exited with code N`, linked by `call_id` |
 | `event_msg:item_completed` | `item.type`, `item.status` | Tool outcome (`failed`), linked to the one call awaiting output |
 
+Observed activity uses accepted timestamped records in rollout order, within
+the selected log's own-work segment and before the `current` cutoff. A
+timestamped `event_msg:task_started` opens a window. The last eligible record
+before the next accepted start or covered end of input is the endpoint.
+Completion and interruption markers can be endpoints, and later records in
+the same window can supersede them. A window needs a start and a later
+eligible record.
+
 Gotchas:
 
 - For `current`, the request turn is the last `task_started`; it must have no `task_complete` or `turn_aborted` yet.

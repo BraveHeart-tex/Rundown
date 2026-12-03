@@ -198,8 +198,8 @@ A missing start, a missing later eligible record, or a negative interval makes
 the total, longest duration, and longest turn id unavailable, with a reason.
 The injected subtotal is unavailable if any injected interval is missing and is
 zero for supported logs with no injected turns. All five fields are unavailable
-if own-work coverage is unknown or the source does not track endpoints. Claude
-Code tracks endpoints.
+if own-work coverage is unknown or the source does not track endpoints. Codex
+and Claude Code track endpoints.
 
 ### Claude Code records
 
@@ -276,6 +276,12 @@ Code tracks endpoints.
 
 ### Codex records
 
+- A timestamped `task_started` opens an observed activity window in the selected
+  log. The last timestamped record before the next accepted start or the end of
+  coverage is its endpoint. Records after completion or interruption can extend
+  the window. Inherited fork history and records at or after the `current`
+  cutoff are outside coverage. A root report measures activity from its main
+  log.
 - A thread whose first `session_meta` records
   `subagent_history_start_ordinal`, such as a forked subagent thread, replays
   inherited history before its own work. Rundown reads only the records from

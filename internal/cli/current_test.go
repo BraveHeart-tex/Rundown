@@ -87,6 +87,9 @@ func TestCodexOverviewCurrentCoversTurnsBeforeTheRequestTurn(t *testing.T) {
 	if c := o.Coverage; c.TurnsStarted != 2 || c.TurnsCompleted != 2 || c.TurnsWithoutOutcome != 0 || c.LastEventAt != "2026-11-01T10:05:20.5Z" {
 		t.Errorf("coverage = %+v", c)
 	}
+	timing := findFinding(t, o, "turn-timing")
+	assertMeasurement(t, timing, "observed_activity_turns", 2, "derived")
+	assertMeasurement(t, timing, "total_observed_activity_ms", 60400, "derived")
 	assertMeasurement(t, findFinding(t, o, "tool-activity"), "tool_calls", 3, "derived")
 	usage := findFinding(t, o, "token-usage")
 	assertMeasurement(t, usage, "responses", 3, "derived")
