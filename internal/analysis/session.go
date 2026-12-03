@@ -115,8 +115,8 @@ type ToolOutcome struct {
 	// FromOutput marks a failure read from the tool's output text rather
 	// than a recorded status. It counts as a failed call, not a failed item.
 	FromOutput bool
-	// Denied marks a failure the source records as a permission denial.
-	Denied bool
+	// DenialSource names who or what refused the call, when recorded.
+	DenialSource string
 	// Error, ExitCode, and OutputEmpty describe recorded failure output.
 	Error       string
 	ExitCode    *int

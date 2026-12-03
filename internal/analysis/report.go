@@ -53,10 +53,11 @@ type EvidenceItem struct {
 	Record    string `json:"record"`
 	Detail    string `json:"detail"`
 
-	Error       string `json:"error,omitempty"`
-	ExitCode    *int   `json:"exit_code,omitempty"`
-	OutputEmpty bool   `json:"output_empty,omitempty"`
-	Input       string `json:"input,omitempty"`
+	Error        string `json:"error,omitempty"`
+	ExitCode     *int   `json:"exit_code,omitempty"`
+	OutputEmpty  bool   `json:"output_empty,omitempty"`
+	Input        string `json:"input,omitempty"`
+	DenialSource string `json:"denial_source,omitempty"`
 
 	// weight orders items of a ranked finding for limiting; higher is kept.
 	weight int64

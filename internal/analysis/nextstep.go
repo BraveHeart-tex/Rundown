@@ -37,7 +37,7 @@ func nextStep(s *Session) Finding {
 			first[name] = i
 		}
 		failedCalls[name]++
-		if fl.outcome.Denied {
+		if fl.outcome.DenialSource != "" {
 			denials[name]++
 		}
 	}

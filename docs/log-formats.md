@@ -78,7 +78,7 @@ Gotchas:
 | `user`, turn start with `origin.kind` present and not `human`, or with no `origin` and text starting `<task-notification>` | `origin.kind` | Injected turn start |
 | `user`, text starting `[Request interrupted by user` | none | Interrupted turn |
 | `user`, `tool_result` block | `is_error`, `tool_use_id` | Tool outcome, linked to its call |
-| `user`, `tool_result` block with `is_error: true` | `content` starting `The user doesn't want to proceed with this tool use.` (a string in local logs) | Permission denial |
+| `user`, `tool_result` block with `is_error: true` | `content` text starting with a refusal prefix below | Permission denial and its source |
 | `user`, `tool_result` block with `is_error: true` | `content` text, optionally starting with a line `Exit code N` | Failure error line, exit code, empty-output indicator |
 | `assistant` | `message.id`, or `requestId`, plus `message.usage` | Usage for one response |
 | `assistant` | `costUSD` (older versions) | Source-reported cost estimate |
@@ -92,6 +92,17 @@ A failed Bash result often records a string such as
 `"Exit code 2\n\nundefined: Foo"`. The first non-empty line after the exit code
 is the error summary. A result can end on the exit-code line itself. Failure text
 can also appear in text blocks inside a content array.
+
+For a failed result (`is_error: true`), trim the decoded content string or
+the text blocks joined with newlines. The following prefixes identify
+permission denials and supply `denial_source` on denied result evidence.
+
+| Prefix | Denial source |
+| --- | --- |
+| `The user doesn't want to proceed with this tool use.` | `user` |
+| `Permission for this action was denied by the Claude Code auto mode classifier` | `auto_mode` |
+| `Permission for this command was denied by a built-in Claude Code safety check` | `safety_check` |
+| `The server-side auto mode classifier gave no verdict` | `auto_mode_no_verdict` |
 
 A `user` record is not a turn start when any of these hold:
 

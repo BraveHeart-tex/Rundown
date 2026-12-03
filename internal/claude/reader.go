@@ -75,15 +75,21 @@ type contentBlock struct {
 	Content   json.RawMessage `json:"content"`
 }
 
-// deniedPrefix opens the tool_result Claude Code records when the developer
-// rejects a tool use.
-const deniedPrefix = "The user doesn't want to proceed with this tool use."
-
-// denied reports whether a tool_result's content, a string or an array of
-// text blocks, records a permission denial.
-func (b contentBlock) denied() bool {
-	text, _ := message{Content: b.Content}.parts()
-	return strings.HasPrefix(strings.TrimSpace(text), deniedPrefix)
+// denialSource classifies the decoded text of a failed tool result.
+func denialSource(text string) string {
+	text = strings.TrimSpace(text)
+	switch {
+	case strings.HasPrefix(text, "The user doesn't want to proceed with this tool use."):
+		return "user"
+	case strings.HasPrefix(text, "Permission for this action was denied by the Claude Code auto mode classifier"):
+		return "auto_mode"
+	case strings.HasPrefix(text, "Permission for this command was denied by a built-in Claude Code safety check"):
+		return "safety_check"
+	case strings.HasPrefix(text, "The server-side auto mode classifier gave no verdict"):
+		return "auto_mode_no_verdict"
+	default:
+		return ""
+	}
 }
 
 func (b contentBlock) inputSummary(name string) string {
@@ -111,7 +117,7 @@ func (b contentBlock) inputSummary(name string) string {
 	return summary
 }
 
-func (b contentBlock) failureOutput() (errorLine string, exitCode *int, outputEmpty bool) {
+func (b contentBlock) failureOutput() (errorLine string, exitCode *int, outputEmpty bool, deniedBy string) {
 	text, blocks := message{Content: b.Content}.parts()
 	hasNonText := false
 	if len(blocks) > 0 {
@@ -125,6 +131,7 @@ func (b contentBlock) failureOutput() (errorLine string, exitCode *int, outputEm
 		}
 		text = strings.Join(parts, "\n")
 	}
+	deniedBy = denialSource(text)
 	if len(blocks) == 0 || blocks[0].Type == "text" {
 		line, rest, _ := strings.Cut(text, "\n")
 		if raw, ok := strings.CutPrefix(strings.TrimRight(line, "\r \t"), "Exit code "); ok {
@@ -136,10 +143,10 @@ func (b contentBlock) failureOutput() (errorLine string, exitCode *int, outputEm
 	}
 	for line := range strings.SplitSeq(text, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
-			return line, exitCode, false
+			return line, exitCode, false, deniedBy
 		}
 	}
-	return "", exitCode, exitCode != nil && !hasNonText
+	return "", exitCode, exitCode != nil && !hasNonText, deniedBy
 }
 
 // parts returns the message's content as plain text and its content blocks.
@@ -533,11 +540,14 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 				hasToolResult = true
 				o := analysis.ToolOutcome{Ref: ref, Kind: "tool_result", Failed: b.IsError != nil && *b.IsError, CallID: b.ToolUseID}
 				if o.Failed {
-					o.Error, o.ExitCode, o.OutputEmpty = b.failureOutput()
+					o.Error, o.ExitCode, o.OutputEmpty, o.DenialSource = b.failureOutput()
 					o.Detail = "tool_result " + b.ToolUseID + " recorded is_error"
-					if b.denied() {
-						o.Denied = true
+					switch o.DenialSource {
+					case "":
+					case "user":
 						o.Detail += "; the user denied the tool use"
+					default:
+						o.Detail += "; permission to use the tool was denied"
 					}
 				}
 				s.ToolOutcomes = append(s.ToolOutcomes, o)

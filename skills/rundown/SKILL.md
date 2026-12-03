@@ -93,6 +93,9 @@ reason given for the unavailable token and tool findings.
 - `failed-attempts` pairs each failed call with the next call of the same tool in its
   turn or Claude Code subagent run. Call it a subsequent attempt. Whether it retries
   the failure is a hypothesis.
+- In Claude Code JSON evidence for `failed-attempts` and `next-step`, cite the
+  denied result's `denial_source`. The values are `user`, `auto_mode`,
+  `safety_check`, and `auto_mode_no_verdict`.
 - `retry_overhead_tokens` has basis `hypothesis`: it counts the responses that issued
   subsequent attempts, assuming they were spent on retries. Report it as an estimate.
 

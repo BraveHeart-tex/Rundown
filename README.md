@@ -265,10 +265,11 @@ and Claude Code track endpoints.
   `rundown evidence <session> failed-attempts` lists each failure and its
   subsequent attempt with their log paths and lines. If any failed result
   links to no recorded `tool_use` in its log, the finding is unavailable.
-- A permission denial is a failed `tool_result` whose content starts with
-  `The user doesn't want to proceed with this tool use.` A subsequent attempt
-  after a denial is a permission-related retry; `permission_retries` counts
-  distinct calls.
+- A permission denial is a failed `tool_result` whose decoded, trimmed text
+  starts with a [Claude Code refusal prefix](docs/log-formats.md#claude-code).
+  `permission_denials` counts linked denials. A subsequent attempt after a
+  denial is a permission-related retry. `permission_retries` counts distinct
+  attempts.
 - `retry_overhead_tokens` sums `total_tokens` once per distinct message that
   issued a subsequent attempt, even when it issued several. It assumes those
   messages were spent on retries, so it is a `hypothesis`. When any of those
@@ -364,6 +365,9 @@ optional fields below.
 
 **Claude Code**
 
+- `denial_source` appears on denied result items and is one of `user`,
+  `auto_mode`, `safety_check`, or `auto_mode_no_verdict`. Ordinary failures
+  and subsequent attempts omit it.
 - `error` is the first non-empty line of the result text after any leading
   `Exit code N` line.
 - `exit_code` is the number from a leading `Exit code N` line.

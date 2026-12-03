@@ -69,14 +69,14 @@ func failedAttempts(s *Session) Finding {
 	for _, fl := range failures {
 		perTool[fl.call.Name]++
 		f.evidence = append(f.evidence, failureEvidence(fl)...)
-		if fl.outcome.Denied {
+		if fl.outcome.DenialSource != "" {
 			denials++
 		}
 		if fl.attempt == nil {
 			continue
 		}
 		attempts[fl.attempt] = true
-		if fl.outcome.Denied {
+		if fl.outcome.DenialSource != "" {
 			permissionRetries[fl.attempt] = true
 		}
 		if fl.outcome.Timestamp.IsZero() || fl.attempt.Timestamp.IsZero() {
@@ -232,7 +232,7 @@ func repeatedTools(failures []failure, deniedOnly bool) map[string]int {
 	perScope := map[failureScope]map[string]int{}
 	for _, fl := range failures {
 		scope := fl.call.failureScope()
-		if scope == (failureScope{}) || (deniedOnly && !fl.outcome.Denied) {
+		if scope == (failureScope{}) || (deniedOnly && fl.outcome.DenialSource == "") {
 			continue
 		}
 		if perScope[scope] == nil {
@@ -254,7 +254,7 @@ func repeatedTools(failures []failure, deniedOnly bool) map[string]int {
 // failureEvidence is the evidence for one failure and its subsequent attempt.
 func failureEvidence(fl failure) []EvidenceItem {
 	failedAs := "failed"
-	if fl.outcome.Denied {
+	if fl.outcome.DenialSource != "" {
 		failedAs = "was denied"
 	}
 	if fl.attempt == nil {
@@ -292,6 +292,7 @@ func (fl failure) evidence(detail string) EvidenceItem {
 	item.ExitCode = source.ExitCode
 	item.OutputEmpty = source.OutputEmpty
 	item.Input = failureText(fl.call.Input, home)
+	item.DenialSource = fl.outcome.DenialSource
 	return item
 }
 
