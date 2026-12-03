@@ -57,6 +57,7 @@ func (r record) injected(text string) bool {
 }
 
 type message struct {
+	Model      string          `json:"model"`
 	ID         string          `json:"id"`
 	StopReason string          `json:"stop_reason"`
 	Content    json.RawMessage `json:"content"`
@@ -211,6 +212,7 @@ func Recognizes(line []byte) bool {
 
 // response collects every record Claude Code wrote for one model response.
 type response struct {
+	main             int // index in Session.MainThreadResponses, or -1
 	usage            int // index in Session.Responses, or -1
 	cost             int // index in Session.Costs, or -1
 	thinkingRecorded bool
@@ -549,10 +551,14 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 			}
 			resp, ok := responses[id]
 			if !ok {
-				resp = &response{usage: -1, cost: -1}
+				resp = &response{main: -1, usage: -1, cost: -1}
 				responses[id] = resp
 			}
+			var main *analysis.ModelResponse
 			if !r.IsSidechain {
+				if m.Model != "<synthetic>" && (hasResponseID || m.Model != "" || m.Usage != nil) {
+					main = resp.trackMainResponse(s, ref, id, current)
+				}
 				completion = nil
 				// A known response returning after another response makes
 				// the final response ambiguous until a new response starts.
@@ -569,6 +575,9 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 
 			if m.Usage != nil {
 				rec := analysis.UsageRecord{Ref: ref, ResponseID: id, Usage: m.Usage.toAnalysis()}
+				if main != nil {
+					main.Usage = &rec
+				}
 				if resp.usage < 0 {
 					resp.usage = len(s.Responses)
 					s.Responses = append(s.Responses, rec)
@@ -698,6 +707,23 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 	}
 	s.CostSnapshot = costs.latest
 	return s, thinking, nil
+}
+
+func (r *response) trackMainResponse(s *analysis.Session, ref analysis.Ref, id string, turn *analysis.Turn) *analysis.ModelResponse {
+	// A standalone duration marker may create a turn without a start.
+	if turn != nil && turn.Started == nil {
+		turn = nil
+	}
+	if r.main < 0 {
+		r.main = len(s.MainThreadResponses)
+		s.MainThreadResponses = append(s.MainThreadResponses, analysis.ModelResponse{Ref: ref, ResponseID: id, Turn: turn})
+	}
+	main := &s.MainThreadResponses[r.main]
+	if main.TurnUnlinkedReason == "" && main.Turn != turn {
+		main.Turn = nil
+		main.TurnUnlinkedReason = "response blocks cross a turn start"
+	}
+	return main
 }
 
 // completeFromResponse runs at a turn boundary, when later activity can no

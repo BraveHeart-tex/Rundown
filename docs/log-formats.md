@@ -81,7 +81,7 @@ Gotchas:
 | `user`, `tool_result` block | `is_error`, `tool_use_id` | Tool outcome, linked to its call |
 | `user`, `tool_result` block with `is_error: true` | `content` text starting with a refusal prefix below | Permission denial and its source |
 | `user`, `tool_result` block with `is_error: true` | `content` text, optionally starting with a line `Exit code N` | Failure error line, exit code, empty-output indicator |
-| `assistant` | `message.id`, or `requestId`, plus `message.usage` | Usage for one response |
+| `assistant` | `message.id` or `requestId`, `message.model`, `message.usage` | Per-response usage and main-thread model-response evidence |
 | `cost-state`, main log | `totalCostUSD`, `hasUnknownModelCost`, `startTime` | Recorded source-reported cost estimate |
 | `cost-state`, main log | `totalAPIDuration`, `totalAPIDurationWithoutRetries`, `totalToolDuration`, `startTime` | Source-reported API and tool time and derived API retry duration |
 | `assistant` | `costUSD` (older versions) | Derived source-reported cost estimate when no snapshot is covered |
@@ -132,6 +132,18 @@ eligible record before that start, the `current` cutoff, or end of input is the
 preceding turn's activity endpoint. Completion and interruption records can be
 endpoints, and later eligible records in the same window can supersede them.
 The start itself cannot be its own endpoint.
+
+For per-turn analysis the reader retains one response per `message.id`, falling
+back to `requestId` and then the log line. A covered, timestamped main-thread
+assistant record supplies model-response evidence through an identity, a model
+name, or reported usage. Records with `message.model: "<synthetic>"` are excluded.
+The first qualifying block locates the response. The last qualifying block with
+`message.usage` supplies usage, which is unavailable when no block reports it.
+
+Each response follows the latest covered developer or injected start in file
+order. Before any start, it retains its location with no turn link. When blocks
+of the same response have different owners, including pre-turn and turn
+ownership, the response carries an unresolved attribution reason.
 
 Gotchas:
 

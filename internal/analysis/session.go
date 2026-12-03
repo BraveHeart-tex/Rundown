@@ -65,6 +65,18 @@ type UsageRecord struct {
 	Run *SubagentRun
 }
 
+// ModelResponse is evidence of one model response, even when usage is absent.
+type ModelResponse struct {
+	// Ref locates the first covered block of the response.
+	Ref
+	ResponseID string
+	// Usage locates the last block with reported usage, or is nil when absent.
+	Usage *UsageRecord
+	// A nil Turn with no unlinked reason denotes pre-turn work.
+	Turn               *Turn
+	TurnUnlinkedReason string
+}
+
 // SubagentRun is one subagent's work that the source logs apart from the
 // main thread, such as a Claude Code subagent log.
 type SubagentRun struct {
@@ -174,6 +186,8 @@ type Session struct {
 	Turns []*Turn
 	// Responses holds per-response usage, one entry per distinct response.
 	Responses []UsageRecord
+	// MainThreadResponses holds distinct model responses in first-block order.
+	MainThreadResponses []ModelResponse
 	// Cumulative is the highest running total for the selected log.
 	Cumulative *UsageRecord
 	// UsageUnavailableReason explains why the session's token usage cannot
