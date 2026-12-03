@@ -74,23 +74,39 @@ func ReadThreads(s *analysis.Session, logs []string) {
 		call, reason := parents[parent].match(thread.meta)
 		links[thread.meta.ID] = spawnLink{parent, call, reason}
 	}
+	// Resolve to the selected session's covered turns. The full root reread
+	// can identify a spawn output after the cutoff but does not own the turn.
+	rootTurns := map[int]*analysis.Turn{}
+	for _, call := range s.ToolCalls {
+		if call.Name == "spawn_agent" && call.Turn != nil && call.Turn.ID != "" &&
+			call.Turn.Started != nil && call.Turn.Started.Line < call.Line {
+			rootTurns[call.Line] = call.Turn
+		}
+	}
 	for _, thread := range threads {
 		link := links[thread.meta.ID]
+		rootCall, rootReason := rootSpawn(links, s.ID, thread.meta.ID)
 		if s.Cutoff != nil {
-			rootCall, reason := rootSpawn(links, s.ID, thread.meta.ID)
 			if rootCall == nil {
 				s.Logs = append(s.Logs, thread.path)
-				threadCoverageGap(s, fmt.Sprintf("Codex thread %s cannot be placed before the request turn: %s", thread.meta.ID, reason))
+				threadCoverageGap(s, fmt.Sprintf("Codex thread %s cannot be placed before the request turn: %s", thread.meta.ID, rootReason))
 				continue
 			}
 			if rootCall.Line >= s.Cutoff.Line {
 				continue
 			}
 		}
+		var rootTurn *analysis.Turn
+		if rootCall != nil {
+			rootTurn = rootTurns[rootCall.Line]
+			if rootTurn == nil {
+				rootReason = "root spawn call has no covered turn"
+			}
+		}
 		s.Logs = append(s.Logs, thread.path)
 		err := thread.err
 		if err == nil {
-			err = addRun(s, thread.session, thread.path, thread.meta, link.call, link.reason)
+			err = addRun(s, thread.session, thread.path, thread.meta, link, rootTurn, rootReason)
 		}
 		if err != nil {
 			threadCoverageGap(s, fmt.Sprintf("Codex thread %s cannot be included: %v", thread.path, err))
@@ -160,7 +176,7 @@ func firstMeta(path string) (payload, error) {
 	return payload{}, errors.New("no readable session_meta record")
 }
 
-func addRun(s, thread *analysis.Session, path string, meta payload, call *analysis.ToolCall, reason string) error {
+func addRun(s, thread *analysis.Session, path string, meta payload, link spawnLink, rootTurn *analysis.Turn, rootReason string) error {
 	switch {
 	case thread.ID == "" || thread.ID != meta.ID || !thread.Thread:
 		return fmt.Errorf("thread identity could not be verified")
@@ -171,23 +187,24 @@ func addRun(s, thread *analysis.Session, path string, meta payload, call *analys
 	}
 	run := &analysis.SubagentRun{
 		ID: thread.ID, Log: path, Source: meta.ThreadSource, Cumulative: thread.Cumulative,
-		SpawnTool: "spawn_agent", UnlinkedReason: reason,
+		SpawnTool: "spawn_agent", UnlinkedReason: link.reason,
+		RootTurn: rootTurn, RootTurnUnavailableReason: rootReason,
 	}
-	if call != nil {
-		run.CallID, run.Turn = call.ID, call.Turn
+	if link.call != nil {
+		run.CallID, run.Turn = link.call.ID, link.call.Turn
 	}
 	for _, toolCall := range thread.ToolCalls {
 		toolCall.Run = run
 		s.ToolCalls = append(s.ToolCalls, toolCall)
 	}
 	s.ToolOutcomes = append(s.ToolOutcomes, thread.ToolOutcomes...)
+	s.SubagentRuns = append(s.SubagentRuns, run)
 	if thread.Cumulative == nil && len(thread.Responses) == 0 {
 		if s.UsageUnavailableReason == "" {
 			s.UsageUnavailableReason = fmt.Sprintf("Codex thread %s cannot be included: no token usage recorded", path)
 		}
 		return nil
 	}
-	s.SubagentRuns = append(s.SubagentRuns, run)
 	for _, response := range thread.Responses {
 		response.Run = run
 		s.Responses = append(s.Responses, response)

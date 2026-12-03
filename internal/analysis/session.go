@@ -60,6 +60,11 @@ type UsageRecord struct {
 	Ref
 	ResponseID string
 	Usage      TokenUsage
+	// RecordedTurnID is the explicit turn ID, when the response records one
+	// consistently. Turn is the resolved turn in this record's own log.
+	RecordedTurnID        string
+	Turn                  *Turn
+	TurnUnavailableReason string
 	// Run is the subagent run that made the response, or nil for the main
 	// thread.
 	Run *SubagentRun
@@ -95,6 +100,10 @@ type SubagentRun struct {
 	SpawnTool string
 	// UnlinkedReason explains why the run has no spawning call.
 	UnlinkedReason string
+	// RootTurn is the spawning turn in the selected Codex root session.
+	// RootTurnUnavailableReason explains an unresolved root attribution.
+	RootTurn                  *Turn
+	RootTurnUnavailableReason string
 }
 
 // ToolCall is a tool invocation recorded by the source.
@@ -193,7 +202,7 @@ type Session struct {
 	// UsageUnavailableReason explains why the session's token usage cannot
 	// be totaled, such as a subagent log that cannot be read.
 	UsageUnavailableReason string
-	// SubagentRuns holds the runs whose usage contributes to this session.
+	// SubagentRuns holds attached runs and their usage evidence.
 	SubagentRuns []*SubagentRun
 	// ReasoningUnavailableReason explains why reasoning output token counts
 	// are missing even though other usage is recorded.

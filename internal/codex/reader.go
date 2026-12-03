@@ -244,7 +244,8 @@ func read(path string, before int, spawns spawnIndex) (*analysis.Session, error)
 		}
 		return t
 	}
-	seenResponses := map[string]bool{}
+	startCounts := map[string]int{}
+	responses := responseUsageReader{byID: map[string]*responseUsage{}}
 	// Only the first session_meta describes this log; a fork repeats its
 	// parent's after it.
 	seenMeta := false
@@ -302,6 +303,7 @@ func read(path string, before int, spawns spawnIndex) (*analysis.Session, error)
 		}
 
 		if env.Type == "event_msg" && p.Type == "task_started" {
+			startCounts[p.TurnID]++
 			current = turn(p.TurnID)
 			current.Started = refPtr(ref)
 			current.ActivityEnd = nil
@@ -317,14 +319,7 @@ func read(path string, before int, spawns spawnIndex) (*analysis.Session, error)
 		case "session_meta":
 			identify(p)
 		case "token_usage_record":
-			// One record per model response: usage is that response's
-			// counts, thread_token_usage the session's running total.
-			if p.Usage != nil && !seenResponses[p.ResponseID] {
-				if p.ResponseID != "" {
-					seenResponses[p.ResponseID] = true
-				}
-				s.Responses = append(s.Responses, analysis.UsageRecord{Ref: ref, ResponseID: p.ResponseID, Usage: p.Usage.toAnalysis()})
-			}
+			responses.record(p, ref, activity)
 			if p.ThreadTokenUsage != nil {
 				recordCumulative(s, ref, *p.ThreadTokenUsage)
 			}
@@ -389,6 +384,9 @@ func read(path string, before int, spawns spawnIndex) (*analysis.Session, error)
 	}
 	if s.Thread && s.RecordsSkipped > 0 {
 		s.ToolActivityUnavailableReason = fmt.Sprintf("%d records could not be read", s.RecordsSkipped)
+	}
+	for _, response := range responses.ordered {
+		s.Responses = append(s.Responses, response.resolve(turns, startCounts, s.OwnWorkUnavailableReason))
 	}
 	return s, nil
 }
