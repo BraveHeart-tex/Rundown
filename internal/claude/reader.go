@@ -395,7 +395,7 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 	}
 	defer f.Close()
 
-	s := &analysis.Session{Agent: "claude-code", Logs: []string{path}, ToolResultsLinked: true}
+	s := &analysis.Session{Agent: "claude-code", Logs: []string{path}, ToolResultsLinked: true, TracksObservedActivity: true}
 	var current *analysis.Turn
 	var lastMainResponse *response
 	var completion *analysis.Ref
@@ -562,6 +562,7 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 				completion, lastMainResponse = nil, nil
 				current = &analysis.Turn{ID: id, Started: refPtr(ref), Injected: r.injected(text)}
 				s.Turns = append(s.Turns, current)
+				continue
 			}
 		case "queue-operation":
 			var queued string
@@ -573,18 +574,20 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 			if r.IsSidechain || r.Subtype != "turn_duration" || r.DurationMS == nil || *r.DurationMS < 0 {
 				break
 			}
-			switch {
-			case current == nil:
+			if current == nil {
 				// A duration with no recorded prompt, as Codex reports a
 				// task_complete without a task_started.
 				current = &analysis.Turn{ID: r.UUID}
 				s.Turns = append(s.Turns, current)
-			case current.Completed != nil || current.Aborted != nil:
-				continue
 			}
-			current.Completed = refPtr(ref)
-			current.DurationMS = r.DurationMS
-			current.DurationBasis = analysis.Recorded
+			if current.Completed == nil && current.Aborted == nil {
+				current.Completed = refPtr(ref)
+				current.DurationMS = r.DurationMS
+				current.DurationBasis = analysis.Recorded
+			}
+		}
+		if current != nil && !r.IsSidechain {
+			current.ActivityEnd = refPtr(ref)
 		}
 	}
 	if err := sc.Err(); err != nil {

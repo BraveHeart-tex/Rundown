@@ -1,0 +1,9 @@
+{"type":"user","sessionId":"7c1a0000-0000-4000-8000-000000000013","promptId":"p1","timestamp":"2026-11-02T09:00:00Z","message":{"content":"Look into this."}}
+{"type":"assistant","timestamp":"2026-11-02T09:00:02Z","message":{"id":"msg_1","stop_reason":"tool_use"}}
+{"type":"assistant","isSidechain":true,"timestamp":"2026-11-02T09:00:30Z"}
+{"type":"user","promptId":"pn1","timestamp":"2026-11-02T09:01:00Z","origin":{"kind":"task-notification"},"message":{"content":"<task-notification>Ready</task-notification>"}}
+{"type":"assistant","timestamp":"2026-11-02T09:01:03Z","message":{"id":"msg_2","stop_reason":"end_turn"}}
+{"type":"system","subtype":"stop_hook_summary","timestamp":"2026-11-02T09:01:10Z"}
+{"type":"user","promptId":"p2","timestamp":"2026-11-02T09:02:00Z","message":{"content":"Run a check."}}
+{"type":"user","timestamp":"2026-11-02T09:02:04Z","message":{"content":"[Request interrupted by user]"}}
+{"type":"file-history-snapshot"}

@@ -94,6 +94,13 @@ interleaved response blocks that obscure the final response, a missing final sto
 reason, or later tool use leaves this fallback unavailable. An interruption defeats
 the fallback. An applicable `turn_duration` supplies the recorded duration.
 
+Observed activity uses accepted timestamped records in main-log order, excluding
+sidechains. A developer or injected start opens a new activity window. The final
+eligible record before that start, the `current` cutoff, or end of input is the
+preceding turn's activity endpoint. Completion and interruption records can be
+endpoints, and later eligible records in the same window can supersede them.
+The start itself cannot be its own endpoint.
+
 Gotchas:
 
 - **One record per content block.** An assistant response with thinking, text and two tool calls is written as four records with the same `message.id`, and each repeats the full `usage` and `costUSD`. Count each response once, keeping its last record.

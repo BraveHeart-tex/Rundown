@@ -166,7 +166,7 @@ func Build(s *Session, ref string) *Report {
 	}
 	r.Findings = []Finding{
 		elapsedSpan(s),
-		turnTiming(s),
+		withObservedActivity(s, turnTiming(s)),
 		tokenUsage(s),
 		costEstimate(s),
 		toolActivity(s),

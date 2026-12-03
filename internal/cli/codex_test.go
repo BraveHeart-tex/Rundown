@@ -176,6 +176,11 @@ func TestCodexOverviewMakesOwnWorkUnavailableWhenMarkerMatchesNoRecord(t *testin
 	assertMeasurement(t, findFinding(t, o, "elapsed-span"), "elapsed_ms", 6000, "derived")
 	for _, c := range []struct{ finding, name string }{
 		{"turn-timing", "total_turn_duration_ms"},
+		{"turn-timing", "observed_activity_turns"},
+		{"turn-timing", "total_observed_activity_ms"},
+		{"turn-timing", "longest_observed_activity_ms"},
+		{"turn-timing", "longest_observed_activity_turn_id"},
+		{"turn-timing", "injected_observed_activity_ms"},
 		{"tool-activity", "tool_calls"},
 		{"failed-attempts", "failed_calls"},
 		{"token-usage", "total_tokens"},

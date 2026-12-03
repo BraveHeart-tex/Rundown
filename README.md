@@ -168,7 +168,7 @@ When `--limit` left rows out, a final `Showing N of M sessions.` line follows.
 | Id | Measurements |
 | --- | --- |
 | `elapsed-span` | `elapsed_ms`: first to last recorded event, including gaps between turns. The summary names injected turns that start before the first developer turn or after the last one starts, since they extend the span. |
-| `turn-timing` | `timed_turns`, `total_turn_duration_ms`, `longest_turn_duration_ms`, `longest_turn_id`, from completed turns with available durations. The count and total are `derived`. The longest duration carries the winning turn’s `recorded` or `derived` basis. |
+| `turn-timing` | `timed_turns`, `total_turn_duration_ms`, `longest_turn_duration_ms`, `longest_turn_id`, from completed turns with available durations. The count and total are `derived`. The longest duration carries the winning turn’s `recorded` or `derived` basis. Observed activity adds `observed_activity_turns`, `total_observed_activity_ms`, `longest_observed_activity_ms`, `longest_observed_activity_turn_id`, and `injected_observed_activity_ms`. |
 | `token-usage` | `input_tokens`, `uncached_input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`; the split between subagent runs and the main thread: `subagent_runs`, `subagent_total_tokens`, `main_thread_total_tokens` (`derived`). |
 | `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log, summed per distinct response (`derived`). Codex logs and current Claude Code logs record none, so it is unavailable. |
 | `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed), and `subagent_tool_calls` (Claude Code only, derived count of calls in subagent runs, zero when there are no run logs). |
@@ -186,6 +186,20 @@ reason if a usage total or response contributing to the report omits
 `cache_write_input_tokens`. An explicit zero counts. Whether Codex includes
 cache writes in `input_tokens` remains unverified because all surveyed
 cache-write values were zero.
+
+Observed activity measures from a turn's start to its last eligible timestamped
+record before the next turn starts or the covered log ends. It includes interrupted
+turns, turns without an outcome, and gaps between logged records within a turn.
+`observed_activity_turns` counts measurable developer turns. The total and longest
+include measurable developer and injected turns. These counts and durations are
+`derived`, and the longest turn's log id is `recorded`.
+
+A missing start, a missing later eligible record, or a negative interval makes
+the total, longest duration, and longest turn id unavailable, with a reason.
+The injected subtotal is unavailable if any injected interval is missing and is
+zero for supported logs with no injected turns. All five fields are unavailable
+if own-work coverage is unknown or the source does not track endpoints. Claude
+Code tracks endpoints.
 
 ### Claude Code records
 
@@ -336,7 +350,8 @@ short `detail` of at most 300 characters; a longer one is cut to end in `…`.
 
 For `turn-timing`, recorded duration evidence cites the completion marker.
 Derived duration evidence cites both the turn start and the final response
-record and identifies the `end_turn` signal.
+record and identifies the `end_turn` signal. Observed activity evidence cites
+the turn start and the last eligible timestamped record.
 
 Claude Code failure records in `failed-attempts` and `next-step` can include
 these optional fields:

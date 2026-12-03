@@ -117,7 +117,7 @@ func TestClaudeOverviewCurrentCoversTurnsBeforeTheRequestPrompt(t *testing.T) {
 	assertMeasurement(t, timing, "timed_turns", 2, "derived")
 	assertMeasurement(t, timing, "total_turn_duration_ms", 35500, "derived")
 	assertMeasurement(t, timing, "longest_turn_duration_ms", 25500, "recorded")
-	if got, want := currentEvidenceLines(t, env, log, "turn-timing"), []int{9, 10, 15}; !equalInts(got, want) {
+	if got, want := currentEvidenceLines(t, env, log, "turn-timing"), []int{9, 10, 15, 2, 9, 10, 15}; !equalInts(got, want) {
 		t.Errorf("current timing evidence = %v, want %v", got, want)
 	}
 	tools := findFinding(t, o, "tool-activity")
@@ -146,6 +146,9 @@ func TestEvidenceCurrentReturnsOnlyRecordsBeforeTheCutoff(t *testing.T) {
 				t.Errorf("%s: evidence line %d is at or after the cutoff", id, l)
 			}
 		}
+	}
+	if got, want := currentEvidenceLines(t, env, log, "turn-timing"), []int{9, 2, 9, 10, 15}; !equalInts(got, want) {
+		t.Errorf("current timing evidence = %v, want %v", got, want)
 	}
 }
 

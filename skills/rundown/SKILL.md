@@ -81,6 +81,14 @@ reason given for the unavailable token and tool findings.
   derive a duration from the turn start and the final main-thread `end_turn` response
   when the log establishes completion without a duration marker. The longest
   duration carries its own basis. Cite both endpoints for a derived duration.
+- `turn-timing` also reports observed activity from each turn start to its last
+  eligible timestamped record. It can include gaps between records and covers
+  interrupted turns and turns without an outcome. Cite both endpoint records.
+  `observed_activity_turns` counts measurable developer turns.
+  `total_observed_activity_ms`, `longest_observed_activity_ms`, and
+  `longest_observed_activity_turn_id` include injected turns.
+  `injected_observed_activity_ms` gives their subtotal. Report unavailable
+  aggregates with their reasons.
 - `cost-estimate` is only what the log itself reported; unavailable is the normal case.
 - `failed-attempts` pairs each failed call with the next call of the same tool in its
   turn or Claude Code subagent run. Call it a subsequent attempt. Whether it retries

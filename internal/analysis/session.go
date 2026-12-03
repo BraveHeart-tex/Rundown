@@ -25,6 +25,8 @@ type Turn struct {
 	Started   *Ref
 	Completed *Ref
 	Aborted   *Ref
+	// ActivityEnd is the last eligible record after the start in log order.
+	ActivityEnd *Ref
 	// DurationMS is the recorded or derived duration of a completed turn.
 	DurationMS    *int64
 	DurationBasis Basis
@@ -144,6 +146,9 @@ type Session struct {
 	// calls, failures and tokens cannot be separated from inherited history.
 	// When set, those findings and the coverage turn counts are unavailable.
 	OwnWorkUnavailableReason string
+
+	// TracksObservedActivity reports whether the reader tracks turn endpoints.
+	TracksObservedActivity bool
 
 	RecordsRead    int
 	RecordsSkipped int

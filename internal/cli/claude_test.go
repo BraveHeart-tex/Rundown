@@ -188,15 +188,24 @@ func TestClaudeOverviewUsesTerminalResponseForTurnTiming(t *testing.T) {
 
 			assertMeasurement(t, f, "total_turn_duration_ms", float64(tt.duration), "derived")
 			assertMeasurement(t, f, "longest_turn_duration_ms", float64(tt.duration), tt.basis)
-			if got := evidenceLines(t, nil, log, "turn-timing"); !equalInts(got, tt.evidence) {
-				t.Errorf("turn-timing evidence lines = %v, want %v", got, tt.evidence)
+			r := run(t, nil, "evidence", "--json", log, "turn-timing")
+			var e evidenceResult
+			if r.code != 0 || r.stderr != "" || json.Unmarshal([]byte(r.stdout), &e) != nil {
+				t.Fatalf("evidence: %+v", r)
+			}
+			var lines []int
+			for _, item := range e.Evidence {
+				if !strings.Contains(item.Detail, "observed activity") {
+					lines = append(lines, item.Line)
+				}
+			}
+			if !equalInts(lines, tt.evidence) {
+				t.Fatalf("completed timing evidence lines = %v, want %v", lines, tt.evidence)
 			}
 			if tt.basis == "derived" {
-				r := run(t, nil, "evidence", "--json", log, "turn-timing")
-				items := evidenceItemsByLine(t, r.stdout)
-				detail, _ := items[3]["detail"].(string)
-				if items[1]["record"] != "user" || items[3]["record"] != "assistant" || !strings.Contains(detail, "end_turn") {
-					t.Errorf("derived duration evidence = %v", items)
+				if start, end := e.Evidence[0], e.Evidence[1]; start.Record != "user" ||
+					end.Record != "assistant" || !strings.Contains(end.Detail, "end_turn") {
+					t.Errorf("derived duration evidence = %+v", e.Evidence)
 				}
 			}
 		})
@@ -290,16 +299,16 @@ func evidenceLines(t *testing.T, env map[string]string, ref, id string) []int {
 }
 
 func TestClaudeEvidenceReturnsTimingAndUsageRecords(t *testing.T) {
-	// Recorded durations on the two system:turn_duration records.
-	if got, want := evidenceLines(t, nil, claudeFinishedLog, "turn-timing"), []int{9, 16}; !equalInts(got, want) {
+	// Two recorded durations followed by both turns’ activity endpoints.
+	if got, want := evidenceLines(t, nil, claudeFinishedLog, "turn-timing"), []int{9, 16, 2, 9, 10, 16}; !equalInts(got, want) {
 		t.Errorf("turn-timing evidence lines = %v, want %v", got, want)
 	}
 	// The last record of each of the five responses.
 	if got, want := evidenceLines(t, nil, claudeFinishedLog, "token-usage"), []int{4, 6, 8, 12, 15}; !equalInts(got, want) {
 		t.Errorf("token-usage evidence lines = %v, want %v", got, want)
 	}
-	// Only turn 1 of the uneven log records a duration.
-	if got, want := evidenceLines(t, nil, claudeUnevenLog, "turn-timing"), []int{5}; !equalInts(got, want) {
+	// Only turn 1 records a duration. All three turns have activity endpoints.
+	if got, want := evidenceLines(t, nil, claudeUnevenLog, "turn-timing"), []int{5, 1, 5, 6, 10, 11, 13}; !equalInts(got, want) {
 		t.Errorf("uneven turn-timing evidence lines = %v, want %v", got, want)
 	}
 }
@@ -516,7 +525,7 @@ func TestClaudeOverviewSeparatesInjectedTurns(t *testing.T) {
 	}
 	timing := findFinding(t, o, "turn-timing")
 	assertMeasurement(t, timing, "total_turn_duration_ms", 35500, "derived")
-	if got, want := evidenceLines(t, nil, log, "turn-timing"), []int{9, 10, 15}; !equalInts(got, want) {
+	if got, want := evidenceLines(t, nil, log, "turn-timing"), []int{9, 10, 15, 2, 9, 10, 18, 19, 22}; !equalInts(got, want) {
 		t.Errorf("timing evidence at injected boundary = %v, want %v", got, want)
 	}
 	// The injected turn's responses and calls stay in every total.
@@ -622,5 +631,89 @@ func TestClaudeOverviewShowsTokensUnavailableWhenASubagentLogCannotBeRead(t *tes
 	}
 	if len(o.Session.Logs) != 1 {
 		t.Errorf("logs = %v, want only the main log", o.Session.Logs)
+	}
+}
+
+const claudeActivityLog = "testdata/claude/activity.jsonl"
+
+func TestClaudeOverviewMeasuresObservedActivityAcrossTurnBoundaries(t *testing.T) {
+	o := overviewJSON(t, nil, claudeActivityLog)
+	if c := o.Coverage; c.TurnsWithoutOutcome != 1 || c.TurnsInterrupted != 1 || c.InjectedTurns != 1 {
+		t.Errorf("coverage = %+v", c)
+	}
+	f := findFinding(t, o, "turn-timing")
+	assertMeasurement(t, f, "timed_turns", 1, "derived")
+	assertMeasurement(t, f, "total_turn_duration_ms", 3000, "derived")
+	assertMeasurement(t, f, "observed_activity_turns", 2, "derived")
+	assertMeasurement(t, f, "total_observed_activity_ms", 16000, "derived")
+	assertMeasurement(t, f, "longest_observed_activity_ms", 10000, "derived")
+	assertMeasurement(t, f, "injected_observed_activity_ms", 10000, "derived")
+	if m := findMeasurement(t, f, "longest_observed_activity_turn_id"); m.Value != "pn1" || m.Basis != "recorded" {
+		t.Errorf("longest activity turn id = %+v", m)
+	}
+
+	r := run(t, nil, "evidence", "--json", claudeActivityLog, "turn-timing")
+	var e evidenceResult
+	if r.code != 0 || r.stderr != "" || json.Unmarshal([]byte(r.stdout), &e) != nil {
+		t.Fatalf("evidence: %+v", r)
+	}
+	var activityLines []int
+	for _, item := range e.Evidence {
+		if strings.Contains(item.Detail, "observed activity") {
+			activityLines = append(activityLines, item.Line)
+			if item.Line == 2 && !strings.Contains(item.Detail, "2s") {
+				t.Errorf("turn without outcome evidence = %+v", item)
+			}
+		}
+	}
+	if want := []int{1, 2, 4, 6, 7, 8}; !equalInts(activityLines, want) {
+		t.Errorf("activity evidence lines = %v, want %v", activityLines, want)
+	}
+}
+
+func TestClaudeOverviewWithholdsIncompleteObservedActivity(t *testing.T) {
+	const start = `{"type":"user","sessionId":"7c1a0000-0000-4000-8000-000000000014","promptId":"p1","timestamp":"2026-11-02T09:00:00Z","message":{"content":"Look into this."}}`
+	const event = `{"type":"system","timestamp":"2026-11-02T09:00:02Z"}`
+	const next = `{"type":"user","promptId":"p2","timestamp":"2026-11-02T09:01:00Z","message":{"content":"Continue."}}`
+	const injected = `{"type":"user","promptId":"pn1","timestamp":"2026-11-02T09:01:00Z","origin":{"kind":"task-notification"},"message":{"content":"Ready"}}`
+	for _, tt := range []struct {
+		name     string
+		records  []string
+		measured float64
+		injected bool
+		reason   string
+	}{
+		{"start only", []string{start}, 0, false, "missing a later eligible"},
+		{"no partial totals", []string{start, event, next}, 1, false, "missing a later eligible"},
+		{"missing injected endpoint", []string{start, event, injected}, 1, true, "missing a later eligible"},
+		{"last record in log order is earlier than start", []string{start, event, strings.Replace(event, "09:00:02", "08:59:59", 1)}, 0, false, "before its start"},
+		{"duration marker without a start", []string{`{"type":"system","subtype":"turn_duration","sessionId":"7c1a0000-0000-4000-8000-000000000014","timestamp":"2026-11-02T09:00:02Z","durationMs":2000}`}, 0, false, "missing a timestamped start"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			log := filepath.Join(t.TempDir(), "sparse-activity.jsonl")
+			if err := os.WriteFile(log, []byte(strings.Join(tt.records, "\n")+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			f := findFinding(t, overviewJSON(t, nil, log), "turn-timing")
+			assertMeasurement(t, f, "observed_activity_turns", tt.measured, "derived")
+			for _, name := range []string{"total_observed_activity_ms", "longest_observed_activity_ms", "longest_observed_activity_turn_id"} {
+				assertUnavailable(t, f, name)
+				if m := findMeasurement(t, f, name); !strings.Contains(m.Reason, tt.reason) {
+					t.Errorf("%s reason = %q, want %q", name, m.Reason, tt.reason)
+				}
+			}
+			if tt.injected {
+				assertUnavailable(t, f, "injected_observed_activity_ms")
+			} else {
+				assertMeasurement(t, f, "injected_observed_activity_ms", 0, "derived")
+			}
+		})
+	}
+}
+
+func TestClaudeOverviewTextNamesObservedActivity(t *testing.T) {
+	r := run(t, nil, "overview", claudeActivityLog)
+	if r.code != 0 || r.stderr != "" || !strings.Contains(r.stdout, "Total observed activity was 16s.") {
+		t.Errorf("overview: %+v", r)
 	}
 }

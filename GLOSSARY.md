@@ -57,5 +57,10 @@ An outcome established by an explicit completion record or, in Claude Code, by t
 terminal main-thread response. A recorded duration comes from the completion marker.
 A derived duration measures from the turn start to the final response record.
 
+**Observed activity**:
+The elapsed time from a turn's start to the last eligible timestamped record
+before the next turn starts or the covered log ends. It can include gaps between
+records and can be measured regardless of the turn's outcome.
+
 **Cutoff**:
 The start record of the turn that requested a current-conversation analysis. The report covers only records before it, and is unavailable when the logs cannot establish it.
