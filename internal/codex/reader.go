@@ -113,17 +113,16 @@ var toolOutputTypes = map[string]bool{
 
 var exitCodePattern = regexp.MustCompile(`(?m)^Process exited with code (-?\d+)\s*$`)
 
-// exitCode returns the code a tool output reports in its header, the text
-// before the "Output:" line, so command output cannot be mistaken for it.
+// outputFailure returns the failure signal in a tool output's header.
 // The output is a string or a list of text items.
-func exitCode(raw json.RawMessage) (int, bool) {
+func outputFailure(raw json.RawMessage) string {
 	var text string
 	if json.Unmarshal(raw, &text) != nil {
 		var parts []struct {
 			Text string `json:"text"`
 		}
 		if json.Unmarshal(raw, &parts) != nil {
-			return 0, false
+			return ""
 		}
 		var b strings.Builder
 		for _, p := range parts {
@@ -134,12 +133,19 @@ func exitCode(raw json.RawMessage) (int, bool) {
 	if i := strings.Index(text, "\nOutput:"); i >= 0 {
 		text = text[:i]
 	}
+	firstLine, _, _ := strings.Cut(text, "\n")
+	if strings.TrimSuffix(firstLine, "\r") == "Script failed" {
+		return "Script failed"
+	}
 	m := exitCodePattern.FindStringSubmatch(text)
 	if m == nil {
-		return 0, false
+		return ""
 	}
 	n, err := strconv.Atoi(m[1])
-	return n, err == nil
+	if err != nil || n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Process exited with code %d", n)
 }
 
 // Read parses one Codex rollout log. Records that cannot be parsed are
@@ -320,10 +326,10 @@ func read(path string, before int, spawns spawnIndex) (*analysis.Session, error)
 			}
 			if toolOutputTypes[p.Type] {
 				delete(open, p.CallID)
-				if code, ok := exitCode(p.Output); ok && code != 0 {
+				if signal := outputFailure(p.Output); signal != "" {
 					s.ToolOutcomes = append(s.ToolOutcomes, analysis.ToolOutcome{
 						Ref: ref, Kind: p.Type, Failed: true, CallID: p.CallID, FromOutput: true,
-						Detail: fmt.Sprintf("%s %s reported Process exited with code %d", p.Type, p.CallID, code),
+						Detail: fmt.Sprintf("%s %s reported %s", p.Type, p.CallID, signal),
 					})
 				}
 			}

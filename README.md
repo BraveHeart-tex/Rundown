@@ -298,18 +298,18 @@ cache-write values were zero.
   a reason if any run cannot be placed, including a review thread with no
   recorded spawn link.
 - A failed call is a tool item with `item.status: "failed"`, or a
-  `function_call_output` or `custom_tool_call_output` whose header reports
-  `Process exited with code N` with N not 0. An output links to its call by
-  `call_id`. An item records no `call_id`, so it links to the one call in its
-  turn still awaiting output; with none or several, it links to none and the
-  finding is unavailable. A call with both signals counts once, from the
-  first.
-- Exit codes feed only `failed-attempts`. `failed_tool_items` counts items
+  `function_call_output` or `custom_tool_call_output` whose header begins
+  with the line `Script failed` or reports a nonzero
+  `Process exited with code N`. Rundown checks string and text-list outputs
+  ahead of `Output:`. An output links to its call by `call_id`. A failed item
+  links to the single call in its turn still awaiting output. If a failure
+  cannot be linked to a call, the finding is unavailable. When a call records
+  both signals, it counts once and timing starts at the first failure.
+- Output failures feed `failed-attempts`. `failed_tool_items` counts items
   recorded as failed.
 - Subsequent attempts, timing and evidence follow the Claude Code rules
   above, with turns bounded by `task_started` and `task_complete` or
-  `turn_aborted`. Outputs that report an exit code another way are not read
-  as failures.
+  `turn_aborted`.
 - Codex records no permission denial signal and does not link a call to the
   response that issued it, so `permission_denials`, `permission_retries`,
   `retry_overhead_tokens` and `potential_savings_tokens` are unavailable.

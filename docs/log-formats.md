@@ -22,7 +22,7 @@ Both formats are JSON Lines: one record per line, appended as the session runs. 
 | `token_usage_record` | `response_id`, `usage`, `thread_token_usage` | Usage for one response, plus the running total |
 | `event_msg:token_count` | `info.total_token_usage` | Running total |
 | `response_item` (`function_call`, `custom_tool_call`, `local_shell_call`, `web_search_call`) | `name`, `call_id` | Tool call, in the current turn |
-| `response_item` (`function_call_output`, `custom_tool_call_output`) | `call_id`, `output` header `Process exited with code N` | Failed call when N is not 0, linked to its call |
+| `response_item` (`function_call_output`, `custom_tool_call_output`) | `call_id`, `output` header | Failed call when the first line is `Script failed` or the header reports a nonzero `Process exited with code N`, linked by `call_id` |
 | `event_msg:item_completed` | `item.type`, `item.status` | Tool outcome (`failed`), linked to the one call awaiting output |
 
 Gotchas:
@@ -41,7 +41,7 @@ Gotchas:
 - A thread is a log Codex started on another session's behalf. Its first `session_meta` has an object `source` with a `subagent` key: `{"subagent":{"other":"guardian"}}` with `thread_source` `guardian_review`, or `{"subagent":{"thread_spawn":{...}}}` with `thread_source` `subagent`; both record `parent_thread_id` (the immediate parent) and `session_id` (the root session). The root includes both kinds of threads at any depth and uses `thread_source` in token evidence. Main sessions record a string `source` (`vscode`, `exec`) and `thread_source` `user`, or neither field. Only the first `session_meta`'s `source` classifies, never a fork's embedded parent `session_meta`; `sessions` and `last` skip threads.
 - For run attribution, match the first `session_meta.source.subagent.thread_spawn.agent_path` to the decoded `task_name` in a `function_call_output` string. The output and a `function_call` named `spawn_agent` must share a `call_id` in the immediate parent named by `parent_thread_id`. Ignore replayed history. Only a unique match establishes a spawning call. The call's line places a direct run against the `current` cutoff, even if its output is later. A nested run uses the root call reached through its immediate-parent links.
 - `item_completed` carries an item id, not a `call_id`. A failed item is recorded between its call and that call's output.
-- `output` is a string or a list of `{"type":"input_text","text"}` items. Newer `exec` outputs report `exit_code` in JSON instead of the `Process exited with code` header; the reader does not parse that yet.
+- `output` is a string or a list of `{"type":"input_text","text"}` items. The header ends at the `Output:` line. Newer `exec` outputs report `exit_code` in JSON instead of the `Process exited with code` header; the reader does not parse that yet.
 
 ## Claude Code
 

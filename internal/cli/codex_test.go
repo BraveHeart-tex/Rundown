@@ -70,6 +70,32 @@ func TestCodexOverviewReportsFailedAttemptsUnavailableForAmbiguousItem(t *testin
 	assertUnavailable(t, f, "subsequent_attempts")
 }
 
+func TestCodexOverviewCountsScriptFailuresAndSubsequentAttempts(t *testing.T) {
+	o := overviewJSON(t, nil, "testdata/codex/script-failures.jsonl")
+	f := findFinding(t, o, "failed-attempts")
+	// Two output-only failures and one with a failed item. The last
+	// call succeeds despite printing "Script failed" in its output body.
+	assertMeasurement(t, f, "failed_calls", 3, "derived")
+	assertMeasurement(t, f, "failed_calls:exec", 3, "derived")
+	assertMeasurement(t, f, "subsequent_attempts", 3, "derived")
+	// The third failure is timed from the item at second 7 to the
+	// subsequent call at second 10. The first two waits are 1s and 2s.
+	assertMeasurement(t, f, "total_failure_to_subsequent_attempt_ms", 6000, "derived")
+	assertMeasurement(t, f, "longest_failure_to_subsequent_attempt_ms", 3000, "derived")
+	assertMeasurement(t, findFinding(t, o, "tool-activity"), "failed_tool_items", 1, "derived")
+}
+
+func TestCodexOverviewReportsFailedAttemptsUnavailableForUnmatchedScriptFailure(t *testing.T) {
+	o := overviewJSON(t, nil, "testdata/codex/unmatched-script-failure.jsonl")
+	f := findFinding(t, o, "failed-attempts")
+	assertUnavailable(t, f, "failed_calls")
+	assertUnavailable(t, f, "subsequent_attempts")
+	const want = "1 of 1 failed tool results link to no recorded tool call"
+	if got := findMeasurement(t, f, "failed_calls").Reason; got != want {
+		t.Errorf("failed_calls reason = %q, want %q", got, want)
+	}
+}
+
 func TestCodexOverviewShowsDenialsAndRetryOverheadUnavailable(t *testing.T) {
 	f := findFinding(t, overviewJSON(t, nil, codexFailuresLog), "failed-attempts")
 	for _, name := range []string{"permission_denials", "permission_retries", "retry_overhead_tokens"} {
