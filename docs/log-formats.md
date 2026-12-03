@@ -21,8 +21,8 @@ Both formats are JSON Lines: one record per line, appended as the session runs. 
 | `event_msg:turn_aborted` | `turn_id` | Interrupted turn |
 | `token_usage_record` | `response_id`, `usage`, `thread_token_usage` | Usage for one response, plus the running total |
 | `event_msg:token_count` | `info.total_token_usage` | Running total |
-| `response_item` (`function_call`, `custom_tool_call`, `local_shell_call`, `web_search_call`) | `name`, `call_id` | Tool call, in the current turn |
-| `response_item` (`function_call_output`, `custom_tool_call_output`) | `call_id`, `output` header | Failed call when the first line is `Script failed` or the header reports a nonzero `Process exited with code N`, linked by `call_id` |
+| `response_item` (`function_call`, `custom_tool_call`, `local_shell_call`, `web_search_call`) | `name`, `call_id`, `arguments` (decoded string `cmd`), `input` (custom call) | Tool call in the current turn and failure input summary |
+| `response_item` (`function_call_output`, `custom_tool_call_output`) | `call_id`, `output` | Failed call when the first header line is `Script failed` or the header reports a nonzero `Process exited with code N`, linked by `call_id`. Supplies the diagnostic output fields and their citation. |
 | `event_msg:item_completed` | `item.type`, `item.status` | Tool outcome (`failed`), linked to the one call awaiting output |
 
 Observed activity uses accepted timestamped records in rollout order, within
@@ -32,6 +32,16 @@ before the next accepted start or covered end of input is the endpoint.
 Completion and interruption markers can be endpoints, and later records in
 the same window can supersede them. A window needs a start and a later
 eligible record.
+
+For failure diagnostics, the reader decodes string output or concatenates the
+text from a list of output items. A numeric `Process exited with code N` line
+before `Output:` supplies the exit code. The first non-blank line after
+`Output:` supplies the error, and a whitespace-only body marks the output
+empty. An absent boundary leaves both body fields absent. The input summary
+uses the first non-blank line of the decoded `cmd` or custom `input`, with the
+tool name as fallback. If an item records failure before the linked output,
+the item determines the failure's timing and the output supplies its
+diagnostic citation when it records those fields.
 
 Gotchas:
 

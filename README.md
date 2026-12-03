@@ -359,8 +359,10 @@ Derived duration evidence cites both the turn start and the final response
 record and identifies the `end_turn` signal. Observed activity evidence cites
 the turn start and the last eligible timestamped record.
 
-Claude Code failure records in `failed-attempts` and `next-step` can include
-these optional fields:
+Failure items in `failed-attempts` and `next-step` can include the
+optional fields below.
+
+**Claude Code**
 
 - `error` is the first non-empty line of the result text after any leading
   `Exit code N` line.
@@ -369,6 +371,19 @@ these optional fields:
   or the end of the result.
 - `input` is the first line of a Bash command, the path passed to a file tool,
   or the tool name if neither is available.
+
+**Codex**
+
+- `error` is the first non-blank line after `Output:` in linked output
+  with a recognized failure header.
+- `exit_code` is the number from a recorded `Process exited with code N` line.
+- `output_empty` is true when `Output:` is present and only whitespace or the
+  end of the result follows.
+- `input` is the first non-blank line of the decoded command or custom input,
+  with the tool name as fallback.
+
+The evidence item cites the output record when it supplies any of the output
+fields. Timing and subsequent attempts still use the first failure record.
 
 In `error` and `input`, the current home directory appears as `~`. Each field
 is limited to 160 runes, including the final `…` when truncated.

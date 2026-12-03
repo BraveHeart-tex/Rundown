@@ -50,10 +50,12 @@ type payload struct {
 	Info             *tokenInfo  `json:"info"`
 
 	// response_item tool calls and their outputs, and item_completed
-	Name   string          `json:"name"`
-	CallID string          `json:"call_id"`
-	Output json.RawMessage `json:"output"`
-	Item   *item           `json:"item"`
+	Name      string          `json:"name"`
+	CallID    string          `json:"call_id"`
+	Arguments json.RawMessage `json:"arguments"`
+	Input     json.RawMessage `json:"input"`
+	Output    json.RawMessage `json:"output"`
+	Item      *item           `json:"item"`
 }
 
 type tokenInfo struct {
@@ -113,39 +115,76 @@ var toolOutputTypes = map[string]bool{
 
 var exitCodePattern = regexp.MustCompile(`(?m)^Process exited with code (-?\d+)\s*$`)
 
-// outputFailure returns the failure signal in a tool output's header.
-// The output is a string or a list of text items.
-func outputFailure(raw json.RawMessage) string {
+func (p payload) inputSummary(name string) string {
+	var input string
+	switch p.Type {
+	case "function_call":
+		var arguments string
+		var command struct {
+			Cmd string `json:"cmd"`
+		}
+		if json.Unmarshal(p.Arguments, &arguments) == nil && json.Unmarshal([]byte(arguments), &command) == nil {
+			input = command.Cmd
+		}
+	case "custom_tool_call":
+		if json.Unmarshal(p.Input, &input) != nil {
+			input = ""
+		}
+	}
+	if line := firstNonblankLine(input); line != "" {
+		return line
+	}
+	return name
+}
+
+func firstNonblankLine(text string) string {
+	for line := range strings.SplitSeq(text, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			return line
+		}
+	}
+	return ""
+}
+
+// outputFailure reads a failure signal and its diagnostics from a string or
+// a list of text items.
+func (p payload) outputFailure(ref analysis.Ref) (analysis.ToolOutcome, bool) {
 	var text string
-	if json.Unmarshal(raw, &text) != nil {
+	if json.Unmarshal(p.Output, &text) != nil {
 		var parts []struct {
 			Text string `json:"text"`
 		}
-		if json.Unmarshal(raw, &parts) != nil {
-			return ""
+		if json.Unmarshal(p.Output, &parts) != nil {
+			return analysis.ToolOutcome{}, false
 		}
 		var b strings.Builder
-		for _, p := range parts {
-			b.WriteString(p.Text)
+		for _, part := range parts {
+			b.WriteString(part.Text)
 		}
 		text = b.String()
 	}
-	if i := strings.Index(text, "\nOutput:"); i >= 0 {
-		text = text[:i]
+
+	header, body, hasBody := strings.Cut(text, "\nOutput:")
+	var exitCode *int
+	if m := exitCodePattern.FindStringSubmatch(header); m != nil {
+		if n, err := strconv.Atoi(m[1]); err == nil {
+			exitCode = &n
+		}
 	}
-	firstLine, _, _ := strings.Cut(text, "\n")
-	if strings.TrimSuffix(firstLine, "\r") == "Script failed" {
-		return "Script failed"
+	firstLine, _, _ := strings.Cut(header, "\n")
+	signal := "Script failed"
+	if strings.TrimSuffix(firstLine, "\r") != signal {
+		if exitCode == nil || *exitCode == 0 {
+			return analysis.ToolOutcome{}, false
+		}
+		signal = fmt.Sprintf("Process exited with code %d", *exitCode)
 	}
-	m := exitCodePattern.FindStringSubmatch(text)
-	if m == nil {
-		return ""
-	}
-	n, err := strconv.Atoi(m[1])
-	if err != nil || n == 0 {
-		return ""
-	}
-	return fmt.Sprintf("Process exited with code %d", n)
+	errorLine := firstNonblankLine(body)
+	return analysis.ToolOutcome{
+		Ref: ref, Kind: p.Type, Failed: true, CallID: p.CallID, FromOutput: true,
+		Detail: fmt.Sprintf("%s %s reported %s", p.Type, p.CallID, signal),
+		Error:  errorLine, ExitCode: exitCode, OutputEmpty: hasBody && errorLine == "",
+	}, true
 }
 
 // Read parses one Codex rollout log. Records that cannot be parsed are
@@ -330,18 +369,15 @@ func read(path string, before int, spawns spawnIndex) (*analysis.Session, error)
 				if name == "" {
 					name = p.Type
 				}
-				s.ToolCalls = append(s.ToolCalls, analysis.ToolCall{Ref: ref, Name: name, ID: p.CallID, Turn: current})
+				s.ToolCalls = append(s.ToolCalls, analysis.ToolCall{Ref: ref, Name: name, ID: p.CallID, Turn: current, Input: p.inputSummary(name)})
 				if p.CallID != "" {
 					open[p.CallID] = true
 				}
 			}
 			if toolOutputTypes[p.Type] {
 				delete(open, p.CallID)
-				if signal := outputFailure(p.Output); signal != "" {
-					s.ToolOutcomes = append(s.ToolOutcomes, analysis.ToolOutcome{
-						Ref: ref, Kind: p.Type, Failed: true, CallID: p.CallID, FromOutput: true,
-						Detail: fmt.Sprintf("%s %s reported %s", p.Type, p.CallID, signal),
-					})
+				if outcome, failed := p.outputFailure(ref); failed {
+					s.ToolOutcomes = append(s.ToolOutcomes, outcome)
 				}
 			}
 		}

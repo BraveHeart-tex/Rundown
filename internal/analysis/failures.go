@@ -11,9 +11,10 @@ import (
 // failure is a failed tool outcome linked to its call, with the call's
 // subsequent attempt when the turn or subagent run has one.
 type failure struct {
-	outcome ToolOutcome
-	call    ToolCall
-	attempt *ToolCall
+	outcome     ToolOutcome
+	diagnostics *ToolOutcome
+	call        ToolCall
+	attempt     *ToolCall
 }
 
 type failureScope struct {
@@ -177,22 +178,35 @@ func linkFailures(s *Session) ([]failure, string) {
 	failed, unlinked := 0, 0
 	// A call can record more than one failure, such as a failed item and a
 	// non-zero exit code; it counts once, from its first.
-	seen := map[callKey]bool{}
-	for _, o := range s.ToolOutcomes {
-		key := callKey{o.Log, o.CallID}
-		if !o.Failed || (o.CallID != "" && seen[key]) {
+	const unlinkedFailure = -1
+	seen := map[callKey]int{}
+	for i := range s.ToolOutcomes {
+		o := &s.ToolOutcomes[i]
+		if !o.Failed {
 			continue
 		}
-		if o.CallID != "" {
-			seen[key] = true
+		key := callKey{o.Log, o.CallID}
+		hasDiagnostics := o.Error != "" || o.ExitCode != nil || o.OutputEmpty
+		if index, ok := seen[key]; ok {
+			if index != unlinkedFailure && o.FromOutput && hasDiagnostics && failures[index].diagnostics == nil {
+				failures[index].diagnostics = o
+			}
+			continue
 		}
 		failed++
-		i, ok := calls[key]
+		callIndex, ok := calls[key]
 		if o.CallID == "" || !ok {
+			if o.CallID != "" {
+				seen[key] = unlinkedFailure
+			}
 			unlinked++
 			continue
 		}
-		fl := failure{outcome: o, call: s.ToolCalls[i]}
+		seen[key] = len(failures)
+		fl := failure{outcome: *o, call: s.ToolCalls[callIndex]}
+		if hasDiagnostics {
+			fl.diagnostics = o
+		}
 		scope := fl.call.failureScope()
 		for j := range s.ToolCalls {
 			c := &s.ToolCalls[j]
@@ -267,12 +281,16 @@ func failureEvidence(fl failure) []EvidenceItem {
 const maxFailureText = 160
 
 func (fl failure) evidence(detail string) EvidenceItem {
-	item := evidence(fl.outcome.Ref, detail)
+	source := &fl.outcome
+	if fl.diagnostics != nil {
+		source = fl.diagnostics
+	}
+	item := evidence(source.Ref, detail)
 	home, _ := os.UserHomeDir()
 	home = strings.TrimRight(home, string(os.PathSeparator))
-	item.Error = failureText(fl.outcome.Error, home)
-	item.ExitCode = fl.outcome.ExitCode
-	item.OutputEmpty = fl.outcome.OutputEmpty
+	item.Error = failureText(source.Error, home)
+	item.ExitCode = source.ExitCode
+	item.OutputEmpty = source.OutputEmpty
 	item.Input = failureText(fl.call.Input, home)
 	return item
 }

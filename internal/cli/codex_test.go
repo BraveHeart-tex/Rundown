@@ -2,6 +2,8 @@ package cli_test
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -47,7 +49,7 @@ func TestCodexEvidenceReturnsFailuresWithSubsequentAttempts(t *testing.T) {
 	want := []item{
 		{4, "response_item:function_call_output", "exec_command call call_1 failed; subsequent attempt call_2 at line 5 after 2s"},
 		{5, "response_item:function_call", "subsequent attempt call_2 to exec_command, 2s after the failure at line 4"},
-		{8, "event_msg:item_completed", "apply_patch call call_3 failed; no subsequent attempt in its turn"},
+		{9, "response_item:custom_tool_call_output", "apply_patch call call_3 failed; no subsequent attempt in its turn"},
 		{11, "response_item:function_call_output", "exec_command call call_4 failed; subsequent attempt call_5 at line 12 after 3s"},
 		{12, "response_item:function_call", "subsequent attempt call_5 to exec_command, 3s after the failure at line 11"},
 	}
@@ -60,6 +62,96 @@ func TestCodexEvidenceReturnsFailuresWithSubsequentAttempts(t *testing.T) {
 			t.Errorf("evidence[%d] = %+v, want %+v", i, got, w)
 		}
 	}
+
+	items := evidenceItemsByLine(t, r.stdout)
+	assertFailureFields(t, items[4], map[string]any{
+		"error": "FAIL", "exit_code": float64(1), "input": "go test ./...",
+	})
+	assertFailureFields(t, items[9], map[string]any{
+		"error": "patch rejected", "exit_code": float64(2), "input": "*** Begin Patch",
+	})
+	assertFailureFields(t, items[11], map[string]any{
+		"error": "command not found", "exit_code": float64(127), "input": "exec_command",
+	})
+
+	script := failureEvidenceJSON(t, codexScriptFailuresLog, "failed-attempts")
+	assertFailureFields(t, script[4], map[string]any{
+		"error": "missing dependency", "input": "exec",
+	})
+	assertFailureFields(t, script[10], map[string]any{
+		"error": "operation failed", "input": "exec",
+	})
+	if got := script[10]["record"]; got != "response_item:custom_tool_call_output" {
+		t.Errorf("script failure record = %q, want custom tool output", got)
+	}
+	if got := script[9]["detail"]; got != "subsequent attempt call_4 to exec, 3s after the failure at line 8" {
+		t.Errorf("subsequent attempt detail = %q, want timing and line from the failed item", got)
+	}
+}
+
+func TestCodexFailureEvidenceDistinguishesEmptyAndMissingOutput(t *testing.T) {
+	items := failureEvidenceJSON(t, "testdata/codex/failure-missing-data.jsonl", "failed-attempts")
+	assertFailureFields(t, items[4], map[string]any{
+		"exit_code": float64(9), "output_empty": true, "input": "exec_command",
+	})
+	assertFailureFields(t, items[6], map[string]any{"input": "apply_patch"})
+	assertFailureFields(t, items[9], map[string]any{
+		"exit_code": float64(3), "input": "exec_command",
+	})
+	if got := items[6]["record"]; got != "event_msg:item_completed" {
+		t.Errorf("failed item record = %q, want event_msg:item_completed", got)
+	}
+}
+
+func TestCodexFailureEvidenceCapsAndRedactsText(t *testing.T) {
+	home := "/fictional/" + strings.Repeat("h", 170)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	fixture, err := os.ReadFile(codexFailuresLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	longPath := home + "/" + strings.Repeat("界", 165)
+	log := strings.NewReplacer("go test ./...", longPath, "patch rejected", longPath).Replace(string(fixture))
+	path := filepath.Join(t.TempDir(), "failures.jsonl")
+	if err := os.WriteFile(path, []byte(log), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	items := failureEvidenceJSON(t, path, "failed-attempts")
+	want := "~/" + strings.Repeat("界", 157) + "…"
+	assertFailureFields(t, items[4], map[string]any{
+		"error": "FAIL", "exit_code": float64(1), "input": want,
+	})
+	assertFailureFields(t, items[9], map[string]any{
+		"error": want, "exit_code": float64(2), "input": "*** Begin Patch",
+	})
+}
+
+func TestCodexFailureEvidenceScopesDiagnosticsToFailureItems(t *testing.T) {
+	for _, finding := range []string{"failed-attempts", "next-step"} {
+		t.Run(finding, func(t *testing.T) {
+			items := failureEvidenceJSON(t, codexFailuresLog, finding)
+			assertFailureFields(t, items[4], map[string]any{
+				"error": "FAIL", "exit_code": float64(1), "input": "go test ./...",
+			})
+			assertFailureFields(t, items[5], nil)
+			assertFailureFields(t, items[11], map[string]any{
+				"error": "command not found", "exit_code": float64(127), "input": "exec_command",
+			})
+			assertFailureFields(t, items[12], nil)
+		})
+	}
+	t.Run("tool-activity", func(t *testing.T) {
+		items := failureEvidenceJSON(t, codexFailuresLog, "tool-activity")
+		if len(items) == 0 {
+			t.Fatal("missing tool activity evidence")
+		}
+		for _, item := range items {
+			assertFailureFields(t, item, nil)
+		}
+	})
 }
 
 func TestCodexOverviewReportsFailedAttemptsUnavailableForAmbiguousItem(t *testing.T) {
@@ -70,8 +162,10 @@ func TestCodexOverviewReportsFailedAttemptsUnavailableForAmbiguousItem(t *testin
 	assertUnavailable(t, f, "subsequent_attempts")
 }
 
+const codexScriptFailuresLog = "testdata/codex/script-failures.jsonl"
+
 func TestCodexOverviewCountsScriptFailuresAndSubsequentAttempts(t *testing.T) {
-	o := overviewJSON(t, nil, "testdata/codex/script-failures.jsonl")
+	o := overviewJSON(t, nil, codexScriptFailuresLog)
 	f := findFinding(t, o, "failed-attempts")
 	// Two output-only failures and one with a failed item. The last
 	// call succeeds despite printing "Script failed" in its output body.
