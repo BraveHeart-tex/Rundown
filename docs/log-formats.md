@@ -150,7 +150,7 @@ Use the survey to inspect log structure. Build fixtures by hand from the shapes 
 with sanitized ids, paths and text ([engineering](engineering.md#behavioral-tests)).
 
 ```sh
-scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--recent <n>] [--grep <ERE> | --field <path> | --where <jq filter> ... [--jobs <n>]] [dir|file ...]
+scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--recent <n>] [--grep <ERE> | --field <path> | --where <jq filter> ... [--block <type>] [--jobs <n>]] [dir|file ...]
 ```
 
 - The default mode counts records by rendered kind and counts each rendered
@@ -180,10 +180,21 @@ scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--recent <n>] [--grep <ERE>
   one pass. Predicates run on each record selected by `--kind`. Each group
   starts with `--where <number>` in argument order and reports
   `<true> of <records> <kind> (false <n>, null <n>, other <n>, error <n>)`
-  for each rendered kind. With zero selected records, stdout is empty.
+  for each rendered kind. With zero selected records or blocks, stdout is empty.
   One boolean or null result counts as itself. Zero results, multiple results,
   or one result of another type count as other. A runtime error counts as error
   even after partial results.
+- Add `--block <type>` to evaluate each object with that exact type in
+  Claude Code `message.content[]` or Codex `payload.content[]` and
+  array-valued `payload.output[]`. Each selected block contributes one
+  outcome per predicate and contributes to the count denominator. The
+  containing record's rendered kind determines
+  `--kind` selection and the count label. In a predicate, `.` is the selected
+  block and `text` returns its normalized text. Claude Code uses a string
+  `content` or joins the array's text parts with newlines, falling back to
+  direct `text` when there is no supported content. Codex uses direct
+  `text`. When no supported text is present, `text` returns an empty string.
+  Using `--block` without `--where` exits 2 with empty stdout.
 - Use `--jobs <n>` in predicate mode to run up to `n` workers. The default
   is one and `n` must be a positive decimal integer. An invalid invocation
   exits 2 before opening logs. The survey reads each log once and keeps the
@@ -226,9 +237,9 @@ corresponding limit. An invalid setting exits 2 with
 Each worker must exit successfully and write exactly one completion marker
 on its dedicated channel. The marker contains a fresh nonce that caller
 predicates cannot access. The survey validates each worker's tokens against
-its assigned records. On failure it stops and reaps supervised processes,
-suppresses raw worker diagnostics and leaves stdout empty. Fixed stderr
-diagnostics for these failures are listed below.
+its assigned records or blocks. On failure it stops and reaps supervised
+processes, suppresses raw worker diagnostics and leaves stdout empty. Fixed
+stderr diagnostics for these failures are listed below.
 
 | Exit | Diagnostic |
 | --- | --- |

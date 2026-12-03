@@ -47,6 +47,15 @@ def kind($agent; $values):
     end)]
   | join(":");
 
+def predicate_units($agent; $block):
+  if $block == "" then .
+  else
+    (if $agent == "claude" then .message | objects | .content
+     else .payload | objects | (.content, .output)
+     end)
+    | arrays | .[] | objects | select(.type == $block)
+  end;
+
 def render_path($paths):
   reduce .[] as $step ({prefix: [], label: ""};
     if .prefix == null then .
@@ -96,7 +105,9 @@ $ARGS.named as $options
     $options.vocabulary | vocabulary($options.agent)
   elif $options.mode == "where" then
     inputs | fromjson? | objects
-    | kind($options.agent; $options.vocab.values) + "\t" + tojson
+    | kind($options.agent; $options.vocab.values) as $kind
+    | predicate_units($options.agent; $options.block)
+    | $kind + "\t" + tojson
   elif $options.mode == "grep" then
     [inputs | fromjson? | objects | record_result($options)] | render_groups("grep")
   else

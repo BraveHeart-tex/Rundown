@@ -1,5 +1,5 @@
 # Record predicates. The runner processes kinds and units, and jq workers
-# receive individual records with no caller or runner environment.
+# receive individual records or blocks with no caller or runner environment.
 isolated_jq() {
 	env -i HOME="$survey_tmp/home" LC_ALL=C TZ=UTC0 "$survey_jq" -L "$survey_tmp/lib" "$@"
 }
@@ -24,6 +24,10 @@ where_preflight() {
 		printf '%s\n' 'def _survey_inputs: inputs;' \
 			'def _survey_finish: $_survey_completion | stderr | empty;' \
 			"$(<"$worker_dir/predicate-builtins.jq")"
+		if [ -n "$block" ]; then
+			printf '%s\n' "$(<"$worker_dir/block-text.jq")"
+			printf 'def text: _survey_block_text("%s");\n' "$agent"
+		fi
 		for i in "${!filters[@]}"; do
 			printf 'def _survey_filter_%d: null as $ARGS | null as $ENV | (\n%s\n);\n' \
 				"$i" "${filters[$i]}"
@@ -39,12 +43,12 @@ where_preflight() {
 	isolated_jq -c -f "$survey_tmp/worker.jq" --arg _survey_completion '' </dev/null >/dev/null || return 1
 }
 
-selected_records() {
-	local kind record
-	while IFS=$'\t' read -r kind record; do
+selected_units() {
+	local kind unit
+	while IFS=$'\t' read -r kind unit; do
 		if [ "$filter_kind" = false ] || [[ $kind =~ $kind_pattern ]]; then
 			printf '%s\n' "$kind" >&3 || return 1
-			printf '%s\n' "$record" || return 1
+			printf '%s\n' "$unit" || return 1
 		fi
 	done
 }

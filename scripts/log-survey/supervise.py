@@ -36,7 +36,7 @@ class Worker:
         self.tokens = tokens
         self.completion = completion
         self.marker = marker
-        self.records = 0
+        self.units = 0
 
 
 class Pass:
@@ -165,7 +165,7 @@ class Pass:
             if completion.read(len(worker.marker) + 1) != worker.marker:
                 raise PassFailure(4, "incomplete worker")
         with worker.tokens.open("rb") as tokens:
-            for _ in range(worker.records * filter_count):
+            for _ in range(worker.units * filter_count):
                 self.remaining()
                 if tokens.readline(7) not in TOKENS:
                     raise PassFailure(3, "invalid worker stream")
@@ -195,8 +195,8 @@ class Pass:
                 if poller.poll(max(1, int(timeout * 1000))):
                     return
 
-        # The selector writes one compact JSON record per line. Retain any
-        # partial record across reads and keep draining pipes under supervision.
+        # The selector writes one compact JSON unit per line. Retain any
+        # partial unit across reads and keep draining pipes under supervision.
         pending = bytearray()
         index = 0
         source_fd = source.fileno()
@@ -205,20 +205,20 @@ class Pass:
             chunk = os.read(source_fd, 65536)
             if not chunk:
                 break
-            *records, tail = chunk.split(b"\n")
-            if not records:
+            *units, tail = chunk.split(b"\n")
+            if not units:
                 pending.extend(tail)
                 continue
             if pending:
-                pending.extend(records[0])
-                records[0] = pending
+                pending.extend(units[0])
+                units[0] = pending
             pending = bytearray(tail)
-            for record in records:
+            for unit in units:
                 if index == len(workers):
                     workers.append(self.start_worker(index))
                 worker = workers[index]
                 fd = worker.child.stdin.fileno()
-                data = memoryview(record + b"\n")
+                data = memoryview(unit + b"\n")
                 while data:
                     monitor()
                     try:
@@ -231,7 +231,7 @@ class Pass:
                             monitor()
                             time.sleep(min(POLL_SECONDS, self.remaining()))
                         raise PassFailure(4, "incomplete worker")
-                worker.records += 1
+                worker.units += 1
                 index = (index + 1) % jobs
 
         if pending:
@@ -250,14 +250,14 @@ class Pass:
         # to the next rendered kind in the selector's original input order.
         with ExitStack() as files:
             streams = [files.enter_context(worker.tokens.open("rb")) for worker in workers]
-            record_count = sum(worker.records for worker in workers)
-            for record in range(record_count):
+            unit_count = sum(worker.units for worker in workers)
+            for unit in range(unit_count):
                 self.remaining()
-                stream = streams[record % len(streams)]
+                stream = streams[unit % len(streams)]
                 for _ in range(filter_count):
                     output.write(stream.readline(7))
 
-    def run(self, agent, vocab, filter_kind, kind_pattern, filter_count, jobs, paths):
+    def run(self, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, paths):
         with (self.directory / "paths").open("w+b") as files:
             self.wait(self.start(
                 ["find", *paths, "-type", "f", "-name", "*.jsonl", "-print0"],
@@ -266,22 +266,22 @@ class Pass:
             if files.tell() == 0:
                 raise PassFailure(1, "no .jsonl logs under: " + " ".join(paths))
             files.seek(0)
-            self.count(files, agent, vocab, filter_kind, kind_pattern, filter_count, jobs)
+            self.count(files, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs)
 
-    def count(self, files, agent, vocab, filter_kind, kind_pattern, filter_count, jobs):
+    def count(self, files, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs):
         units = self.directory / "units"
         with (self.directory / "tokens").open("w+b") as tokens, \
                 (self.directory / "report").open("w+b") as report:
             reader = self.start(["xargs", "-0", "cat", "--"], stdin=files, stdout=subprocess.PIPE)
             records = self.start(
                 [*self.jq, "-Rnr", "--arg", "mode", "where", "--arg", "agent", agent,
-                 "--argjson", "vocab", vocab, "-f", WORKER_DIR / "records.jq"],
+                 "--arg", "block", block, "--argjson", "vocab", vocab, "-f", WORKER_DIR / "records.jq"],
                 stdin=reader.stdout, stdout=subprocess.PIPE, env=self.worker_env,
             )
             reader.stdout.close()
             selector = self.start(
-                ["bash", "-c", 'source "$1"; filter_kind=$2; kind_pattern=$3; selected_records 3>"$4"',
-                 "select-records", WORKER_DIR / "where.sh", filter_kind, kind_pattern, units],
+                ["bash", "-c", 'source "$1"; filter_kind=$2; kind_pattern=$3; selected_units 3>"$4"',
+                 "select-units", WORKER_DIR / "where.sh", filter_kind, kind_pattern, units],
                 stdin=records.stdout, stdout=subprocess.PIPE,
             )
             records.stdout.close()
@@ -304,13 +304,13 @@ class Pass:
             shutil.copyfileobj(report, sys.stdout.buffer)
 
 
-def main(directory, jq, agent, vocab, filter_kind, kind_pattern, filter_count, jobs, *paths):
+def main(directory, jq, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, *paths):
     survey = Pass(directory, jq)
     try:
-        # Counts beyond 18 significant digits exceed the number of records
+        # Counts beyond 18 significant digits exceed the number of units
         # a pass can process, so a practical upper bound preserves behavior.
         jobs = jobs.lstrip("0")
-        survey.run(agent, vocab, filter_kind, kind_pattern, int(filter_count),
+        survey.run(agent, vocab, filter_kind, kind_pattern, block, int(filter_count),
                    int(jobs) if len(jobs) <= 18 else 10**18, paths)
     except (OSError, subprocess.SubprocessError):
         survey.stop()

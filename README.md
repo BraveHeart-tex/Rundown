@@ -465,6 +465,11 @@ filter by the rendered kind label. In the default, grep, and field modes,
 use `--recent <n>` to survey up to the newest `n` logs. These modes end with
 a read-count line covering the selected logs before filters.
 
+Add `--block <type>` to evaluate individual content blocks of that exact type.
+In block mode, `.` is the block, `text` returns its normalized text, and counts
+are grouped by the containing record's rendered kind. Using `--block` without
+`--where` exits 2 with empty stdout.
+
 Predicate mode accepts `--jobs <n>` to run up to that many workers (default
 one). Python 3 supervises the workers and publishes
 counts after validated completion. A limit breach or incomplete worker exits 4

@@ -20,6 +20,73 @@ not JSON
 []
 LOG
 
+block_counts() {
+	cat >"$tmp/claude-blocks.jsonl" <<'LOG'
+{"type":"user","message":{"content":[{"content":"Exit code 1 BLOCK_SENTINEL","type":"tool_result","is_error":true},{"type":"text","text":"BLOCK_SENTINEL"},{"type":"tool_result","is_error":true,"content":[{"type":"image"},{"type":"text","text":"Exit code 2"},{"type":"text","text":"BLOCK_SENTINEL"}]},{"type":"tool_result","is_error":false,"content":"Exit code 0"},{"type":"tool_result","is_error":true,"content":"BLOCK_SENTINEL"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_result","is_error":true,"content":"Exit code 3 BLOCK_SENTINEL"}]}}
+LOG
+	"$survey" claude --kind '^user:text\+tool_result$' --block tool_result --jobs 2 \
+		--where '.is_error == true and (text | test("^Exit code [0-9]+"))' \
+		--where 'text == "Exit code 2\nBLOCK_SENTINEL"' \
+		"$tmp/claude-blocks.jsonl" >"$tmp/out" 2>"$tmp/err"
+	check "Claude block predicates exit successfully" 0 "$?"
+	check "Claude counts adjacent results by containing kind in predicate order" \
+		$'--where 1\n2 of 4 user:text+tool_result (false 2, null 0, other 0, error 0)\n--where 2\n1 of 4 user:text+tool_result (false 3, null 0, other 0, error 0)' \
+		"$(cat "$tmp/out")"
+	check "Claude block predicates have empty stderr" "" "$(cat "$tmp/err")"
+	check "Claude block results hide fixture text" "" "$(grep -h 'BLOCK_SENTINEL' "$tmp/out" "$tmp/err")"
+
+	cat >"$tmp/absent-blocks.jsonl" <<'LOG'
+{"type":"user","message":{"content":[{"type":"text","text":"BLOCK_SENTINEL"}]}}
+{"type":"user","message":{"content":"BLOCK_SENTINEL"}}
+{"type":"user","message":{}}
+LOG
+	"$survey" claude --block tool_result --where true "$tmp/absent-blocks.jsonl" >"$tmp/out" 2>"$tmp/err"
+	check "absent block type exits successfully" 0 "$?"
+	check "absent block type produces no groups" 0 "$(wc -c <"$tmp/out" | tr -d ' ')"
+	check "absent block type has empty stderr" "" "$(cat "$tmp/err")"
+
+	"$survey" claude --block tool_result "$tmp/claude-blocks.jsonl" >"$tmp/out" 2>"$tmp/err"
+	check "block without a predicate is invalid" 2 "$?"
+	check "block without a predicate leaves stdout empty" 0 "$(wc -c <"$tmp/out" | tr -d ' ')"
+	check "block without a predicate hides fixture text" "" "$(grep -h 'BLOCK_SENTINEL' "$tmp/out" "$tmp/err")"
+}
+
+codex_block_text() {
+	cat >"$tmp/codex-blocks.jsonl" <<'LOG'
+{"type":"response_item","payload":{"type":"message","content":[{"text":"match BLOCK_SENTINEL","type":"input_text"},{"type":"input_text","text":"other BLOCK_SENTINEL"},{"type":"input_text_extra","text":"match BLOCK_SENTINEL"},"input_text"]}}
+{"type":"response_item","payload":{"type":"function_call_output","output":[{"type":"input_text","text":"match BLOCK_SENTINEL"},{"type":"input_text","content":"match BLOCK_SENTINEL","text":"other BLOCK_SENTINEL"},{"type":"image","text":"match BLOCK_SENTINEL"}]}}
+{"type":"response_item","payload":{"type":"function_call_output","output":"match BLOCK_SENTINEL"}}
+LOG
+	"$survey" codex --where '(text | startswith("match")) and .type == "input_text"' \
+		--where 'error(text)' --block input_text --jobs 2 "$tmp/codex-blocks.jsonl" >"$tmp/out" 2>"$tmp/err"
+	check "Codex block predicates exit successfully" 0 "$?"
+	check "Codex counts content and output items by their containing kinds" "$(cat <<'WANT'
+--where 1
+1 of 2 response_item:function_call_output (false 1, null 0, other 0, error 0)
+1 of 2 response_item:message (false 1, null 0, other 0, error 0)
+--where 2
+0 of 2 response_item:function_call_output (false 0, null 0, other 0, error 2)
+0 of 2 response_item:message (false 0, null 0, other 0, error 2)
+WANT
+)" "$(cat "$tmp/out")"
+	check "Codex predicate errors have empty stderr" "" "$(cat "$tmp/err")"
+	check "Codex block results hide fixture text" "" "$(grep -h 'BLOCK_SENTINEL' "$tmp/out" "$tmp/err")"
+}
+
+missing_block_text() {
+	cat >"$tmp/missing-block-text.jsonl" <<'LOG'
+{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"image","text":"ignored"}],"text":"fallback"},{"type":"tool_result","content":42,"text":"fallback"},{"type":"tool_result","content":false,"text":42}]}}
+LOG
+	"$survey" claude --block tool_result --where 'text | startswith("fallback")' \
+		--where 'text == ""' "$tmp/missing-block-text.jsonl" >"$tmp/out" 2>"$tmp/err"
+	check "missing block text exits successfully" 0 "$?"
+	check "Claude falls back to direct text or an empty string" \
+		$'--where 1\n2 of 3 user:tool_result (false 1, null 0, other 0, error 0)\n--where 2\n1 of 3 user:tool_result (false 2, null 0, other 0, error 0)' \
+		"$(cat "$tmp/out")"
+	check "missing block text has empty stderr" "" "$(cat "$tmp/err")"
+}
+
 one_pass() {
 	PATH="$tmp/probes:$PATH" "$survey" codex --kind '^(session_meta|<unlisted>)$' \
 		--where .answer --where 'has("value")' "$tmp/records.jsonl" >"$tmp/out" 2>"$tmp/err"
@@ -550,6 +617,9 @@ invalid_jobs() {
 	done
 }
 
+block_counts
+codex_block_text
+missing_block_text
 install_parallel_probe
 worker_counts
 ordered_parallel_counts

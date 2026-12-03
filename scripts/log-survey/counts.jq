@@ -1,5 +1,5 @@
-# Trusted units are one rendered kind per record. The worker sends one of five
-# tokens per unit and filter in record-major order. It cannot supply kind labels
+# Each trusted unit has the rendered kind of its record. The worker sends one
+# of five tokens per unit and filter, grouped by unit. It cannot supply kind labels
 # or counts. Validate the entire stream before emitting the first line.
 def lines:
   if . == "" then []
