@@ -91,6 +91,7 @@ codex path payload.usage.reasoning_output_tokens
 codex path payload.usage.total_tokens
 codex path timestamp
 codex path type
+codex value payload.item.status failed
 codex value payload.item.type CommandExecution
 codex value payload.item.type FileChange
 codex value payload.item.type McpToolCall
@@ -167,6 +168,7 @@ claude value message.content[].type text
 claude value message.content[].type thinking
 claude value message.content[].type tool_result
 claude value message.content[].type tool_use
+claude value message.stop_reason end_turn
 claude value subtype api_error
 claude value subtype local_command
 claude value subtype stop_hook_summary
