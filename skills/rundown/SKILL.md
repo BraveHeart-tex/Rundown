@@ -94,6 +94,13 @@ reason given for the unavailable token and tool findings.
   `longest_observed_activity_turn_id` include injected turns.
   `injected_observed_activity_ms` gives their subtotal. Report unavailable
   aggregates with their reasons.
+- Claude Code session-level `turn-timing` uses the latest covered main-log
+  `cost-state`. `model_time_ms` and `tool_time_ms` are recorded source-reported
+  API and tool totals. `model_retry_time_ms` is the derived API retry duration
+  from the same snapshot. Cite the snapshot line. In `current`, only snapshots
+  strictly before the cutoff count. The counters can overlap and need not sum to
+  elapsed span. Subagent inclusion is unverified. Report unavailable
+  measurements with their reasons.
 - For Claude Code, `cost-estimate` uses the latest covered main-log
   `cost-state` total (`recorded`), including subagent usage. In `current`,
   only snapshots before the cutoff count. Evidence cites the snapshot line

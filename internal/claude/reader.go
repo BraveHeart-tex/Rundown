@@ -406,6 +406,9 @@ func (c *costSnapshots) record(data []byte, ref analysis.Ref) {
 		StartTime           *json.RawMessage `json:"startTime"`
 		TotalCostUSD        *float64         `json:"totalCostUSD"`
 		HasUnknownModelCost *bool            `json:"hasUnknownModelCost"`
+		API                 *json.RawMessage `json:"totalAPIDuration"`
+		APIWithoutRetries   *json.RawMessage `json:"totalAPIDurationWithoutRetries"`
+		Tool                *json.RawMessage `json:"totalToolDuration"`
 	}
 	costErr := json.Unmarshal(data, &fields)
 	if c.startReason == "" {
@@ -422,7 +425,13 @@ func (c *costSnapshots) record(data []byte, ref analysis.Ref) {
 		}
 	}
 
-	c.latest = &analysis.CostSnapshot{Ref: ref}
+	c.latest = &analysis.CostSnapshot{
+		Ref:                ref,
+		ProcessStartReason: c.startReason,
+		API:                snapshotDuration(fields.API, "totalAPIDuration"),
+		APIWithoutRetries:  snapshotDuration(fields.APIWithoutRetries, "totalAPIDurationWithoutRetries"),
+		Tool:               snapshotDuration(fields.Tool, "totalToolDuration"),
+	}
 	switch {
 	case c.startReason != "":
 		c.latest.UnavailableReason = c.startReason
@@ -436,6 +445,18 @@ func (c *costSnapshots) record(data []byte, ref analysis.Ref) {
 		c.latest.UnavailableReason = "latest cost-state reports unknown model pricing"
 	default:
 		c.latest.USD = *fields.TotalCostUSD
+	}
+}
+
+func snapshotDuration(raw *json.RawMessage, field string) analysis.SnapshotDuration {
+	var ms int64
+	switch {
+	case raw == nil:
+		return analysis.SnapshotDuration{Reason: "latest cost-state records no " + field}
+	case json.Unmarshal(*raw, &ms) != nil || ms < 0:
+		return analysis.SnapshotDuration{Reason: "latest cost-state has an invalid " + field}
+	default:
+		return analysis.SnapshotDuration{MS: ms}
 	}
 }
 

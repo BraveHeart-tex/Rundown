@@ -168,7 +168,7 @@ When `--limit` left rows out, a final `Showing N of M sessions.` line follows.
 | Id | Measurements |
 | --- | --- |
 | `elapsed-span` | `elapsed_ms`: first to last recorded event, including gaps between turns. The summary names injected turns that start before the first developer turn or after the last one starts, since they extend the span. |
-| `turn-timing` | `timed_turns`, `total_turn_duration_ms`, `longest_turn_duration_ms`, `longest_turn_id`, from completed turns with available durations. The count and total are `derived`. The longest duration carries the winning turn’s `recorded` or `derived` basis. Observed activity adds `observed_activity_turns`, `total_observed_activity_ms`, `longest_observed_activity_ms`, `longest_observed_activity_turn_id`, and `injected_observed_activity_ms`. |
+| `turn-timing` | `timed_turns`, `total_turn_duration_ms`, `longest_turn_duration_ms`, `longest_turn_id`, from completed turns with available durations. The count and total are `derived`. The longest duration carries the winning turn’s `recorded` or `derived` basis. Observed activity adds `observed_activity_turns`, `total_observed_activity_ms`, `longest_observed_activity_ms`, `longest_observed_activity_turn_id`, and `injected_observed_activity_ms`. Claude Code session totals add `model_time_ms` and `tool_time_ms` (source-reported API and tool time, both `recorded`) and `model_retry_time_ms` (API retry duration, `derived`). These counters can overlap and need not sum to elapsed span. Subagent inclusion is unverified. |
 | `token-usage` | `input_tokens`, `uncached_input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`; the split between subagent runs and the main thread: `subagent_runs`, `subagent_total_tokens`, `main_thread_total_tokens` (`derived`). |
 | `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log. For Claude Code, use the latest covered `cost-state` total (`recorded`), or sum legacy `costUSD` per distinct response (`derived`) when no snapshot is covered. Codex logs have no cost estimate. |
 | `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed), and `subagent_tool_calls` (derived count of calls in included Codex threads or Claude Code subagent runs, zero when none are included). |
@@ -249,6 +249,14 @@ and Claude Code track endpoints.
   snapshot lacks `totalCostUSD` or `hasUnknownModelCost`, if it reports unknown
   model pricing, or if any covered snapshot lacks `startTime` or the covered
   snapshots disagree on it.
+- Session timing uses that same snapshot. Every covered snapshot must share
+  one valid integer `startTime`. `model_time_ms` uses `totalAPIDuration`,
+  `tool_time_ms` uses `totalToolDuration`, and `model_retry_time_ms` subtracts
+  `totalAPIDurationWithoutRetries` from `totalAPIDuration`. A missing or invalid
+  input makes its dependent measurements unavailable with a reason. Zero is
+  valid. Negative inputs and negative retry differences are invalid. Pricing
+  flags affect the cost estimate independently. Codex and Claude Code sessions
+  without a covered snapshot report these timing measurements as unavailable.
 - With no covered snapshot, the estimate sums legacy assistant `costUSD`
   once per distinct response. Every counted response must record a cost for
   the estimate to be available.
@@ -378,7 +386,9 @@ For `cost-estimate`, snapshot evidence cites the latest covered main-log
 For `turn-timing`, recorded duration evidence cites the completion marker.
 Derived duration evidence cites both the turn start and the final response
 record and identifies the `end_turn` signal. Observed activity evidence cites
-the turn start and the last eligible timestamped record.
+the turn start and the last eligible timestamped record. Session timing evidence
+cites the latest covered main-log `cost-state` line once, with an empty timestamp
+when the snapshot has none.
 
 Failure items in `failed-attempts` and `next-step` can include the
 optional fields below.

@@ -167,7 +167,7 @@ func Build(s *Session, ref string) *Report {
 	}
 	r.Findings = []Finding{
 		elapsedSpan(s),
-		withObservedActivity(s, turnTiming(s)),
+		withSnapshotTiming(s, withObservedActivity(s, turnTiming(s))),
 		tokenUsage(s),
 		costEstimate(s),
 		toolActivity(s),
@@ -352,6 +352,60 @@ func turnTiming(s *Session) Finding {
 		{Name: "total_turn_duration_ms", Value: total, Unit: "ms", Basis: Derived},
 		{Name: "longest_turn_duration_ms", Value: *longest.DurationMS, Unit: "ms", Basis: longest.DurationBasis},
 		{Name: "longest_turn_id", Value: longest.ID, Unit: "", Basis: Recorded},
+	}
+	return f
+}
+
+func withSnapshotTiming(s *Session, f Finding) Finding {
+	snapshot := s.CostSnapshot
+	var reason string
+	switch {
+	case s.Agent == "codex":
+		reason = "Codex logs record no session API or tool timing totals"
+	case snapshot == nil:
+		reason = "no covered Claude Code main-log cost-state snapshot"
+	default:
+		reason = snapshot.ProcessStartReason
+	}
+	if reason != "" {
+		for _, name := range []string{"model_time_ms", "tool_time_ms", "model_retry_time_ms"} {
+			f.Measurements = append(f.Measurements, unavailable(name, "ms", reason))
+		}
+		return f
+	}
+
+	retry := snapshot.API
+	switch {
+	case retry.Reason != "":
+	case snapshot.APIWithoutRetries.Reason != "":
+		retry.Reason = snapshot.APIWithoutRetries.Reason
+	case snapshot.APIWithoutRetries.MS > retry.MS:
+		retry.Reason = "latest cost-state reports API time without retries greater than total API time"
+	default:
+		retry.MS -= snapshot.APIWithoutRetries.MS
+	}
+
+	var supported []string
+	for _, timing := range []struct {
+		name     string
+		duration SnapshotDuration
+		basis    Basis
+	}{
+		{"model_time_ms", snapshot.API, Recorded},
+		{"tool_time_ms", snapshot.Tool, Recorded},
+		{"model_retry_time_ms", retry, Derived},
+	} {
+		if timing.duration.Reason != "" {
+			f.Measurements = append(f.Measurements, unavailable(timing.name, "ms", timing.duration.Reason))
+			continue
+		}
+		f.Measurements = append(f.Measurements, Measurement{
+			Name: timing.name, Value: timing.duration.MS, Unit: "ms", Basis: timing.basis,
+		})
+		supported = append(supported, timing.name)
+	}
+	if len(supported) > 0 {
+		f.evidence = append(f.evidence, evidence(snapshot.Ref, "snapshot timing supports "+strings.Join(supported, ", ")))
 	}
 	return f
 }

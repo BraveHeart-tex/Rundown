@@ -130,11 +130,21 @@ type CostRecord struct {
 	USD float64
 }
 
-// CostSnapshot is the latest covered source-reported aggregate cost.
+// CostSnapshot is the latest covered source snapshot of aggregate cost and timing.
 type CostSnapshot struct {
 	Ref
-	USD               float64
-	UnavailableReason string
+	USD                float64
+	UnavailableReason  string
+	ProcessStartReason string
+	API                SnapshotDuration
+	APIWithoutRetries  SnapshotDuration
+	Tool               SnapshotDuration
+}
+
+// SnapshotDuration is a source-reported duration or the reason it is unavailable.
+type SnapshotDuration struct {
+	MS     int64
+	Reason string
 }
 
 // Session is everything a provider reader extracted from a session's logs.

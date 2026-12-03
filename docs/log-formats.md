@@ -83,6 +83,7 @@ Gotchas:
 | `user`, `tool_result` block with `is_error: true` | `content` text, optionally starting with a line `Exit code N` | Failure error line, exit code, empty-output indicator |
 | `assistant` | `message.id`, or `requestId`, plus `message.usage` | Usage for one response |
 | `cost-state`, main log | `totalCostUSD`, `hasUnknownModelCost`, `startTime` | Recorded source-reported cost estimate |
+| `cost-state`, main log | `totalAPIDuration`, `totalAPIDurationWithoutRetries`, `totalToolDuration`, `startTime` | Source-reported API and tool time and derived API retry duration |
 | `assistant` | `costUSD` (older versions) | Derived source-reported cost estimate when no snapshot is covered |
 | `assistant`, `tool_use` block | `id`, `name`, plus the record's response id | Tool call, in the current turn or subagent run, issued by that response |
 | `assistant`, `tool_use` block | `input.command` (Bash), `input.file_path` (Read, Edit, Write, MultiEdit), `input.notebook_path` (NotebookEdit) | Failure input summary |
@@ -140,13 +141,19 @@ Gotchas:
   - Cached input (`cached_input_tokens`) is `usage.cache_read_input_tokens`.
   - Cache writes (`cache_write_input_tokens`) come from `usage.cache_creation_input_tokens`. A missing field in any counted message makes the cache-write measurement unavailable. An explicit zero counts.
   - Thinking tokens are `usage.output_tokens_details.thinking_tokens`. Older versions omit `output_tokens_details`.
-- **Cost snapshots.** The last covered main-log `cost-state` supplies
-  `totalCostUSD`, including subagent usage. For `current`, coverage stops
-  strictly before the cutoff line. Snapshots without timestamps leave the
-  elapsed span unchanged and have an empty evidence `timestamp`. Cost is
-  unavailable if the last snapshot lacks a total or pricing flag, reports
-  unknown model pricing, or the covered snapshots have missing or differing
-  `startTime` values.
+- **Cost and timing snapshots.** The last covered main-log `cost-state` in file
+  order supplies the totals. For `current`, coverage stops strictly before the
+  cutoff line. Snapshots without timestamps leave the elapsed span unchanged and
+  have an empty evidence `timestamp`. Covered snapshots must share one valid
+  integer `startTime` for the totals to be available.
+  - `totalCostUSD` includes subagent usage. Cost is unavailable if the last
+    snapshot lacks a total or pricing flag or reports unknown model pricing.
+  - `totalAPIDuration` and `totalToolDuration` are source-reported milliseconds.
+    Subtract `totalAPIDurationWithoutRetries` from `totalAPIDuration` for derived
+    API retry time. Each duration depends on its own inputs, independently of
+    pricing. Zero is valid. A missing or invalid input or a negative retry
+    difference makes the dependent measurement unavailable. These counters can
+    overlap and need not sum to elapsed span. Subagent inclusion is unverified.
 - **Legacy cost.** With no covered snapshot, sum older assistant `costUSD`
   values once per distinct response. A missing response cost makes the
   estimate unavailable.
