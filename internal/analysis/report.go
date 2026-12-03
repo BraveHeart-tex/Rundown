@@ -480,42 +480,10 @@ func tokenUsage(s *Session) Finding {
 		basis = Derived
 	}
 
-	tokenCount := func(name string, v int64) Measurement {
-		if basis == Unavailable {
-			return unavailable(name, "tokens", unavailableReason)
-		}
-		return Measurement{Name: name, Value: v, Unit: "tokens", Basis: basis}
-	}
-	uncached := tokenCount("uncached_input_tokens", totals.UncachedInput)
-	cacheWrite := tokenCount("cache_write_input_tokens", totals.CacheWriteInput)
-	if basis != Unavailable {
-		if s.Agent == "codex" {
-			uncached.Basis = Derived
-			if totals.CacheWriteMissing {
-				const reason = "cache_write_input_tokens is missing from at least one usage record"
-				uncached = unavailable("uncached_input_tokens", "tokens", reason)
-				cacheWrite = unavailable("cache_write_input_tokens", "tokens", reason)
-			}
-		} else if s.Agent != "claude-code" {
-			const reason = "the input token split is not supported for this source"
-			uncached = unavailable("uncached_input_tokens", "tokens", reason)
-			cacheWrite = unavailable("cache_write_input_tokens", "tokens", reason)
-		} else if totals.CacheWriteMissing {
-			cacheWrite = unavailable("cache_write_input_tokens", "tokens", "cache_creation_input_tokens is missing from at least one message")
-		}
-	}
-	reasoning := tokenCount("reasoning_output_tokens", totals.ReasoningOutput)
-	if basis != Unavailable && s.ReasoningUnavailableReason != "" {
-		reasoning = unavailable("reasoning_output_tokens", "tokens", s.ReasoningUnavailableReason)
-	}
+	tokens := tokenMeasurements(s.Agent, totals, basis, unavailableReason, s.ReasoningUnavailableReason)
 	f.Measurements = []Measurement{
-		tokenCount("input_tokens", totals.Input),
-		uncached,
-		tokenCount("cached_input_tokens", totals.CachedInput),
-		cacheWrite,
-		tokenCount("output_tokens", totals.Output),
-		reasoning,
-		tokenCount("total_tokens", totals.Total),
+		tokens.Input, tokens.UncachedInput, tokens.CachedInput, tokens.CacheWriteInput,
+		tokens.Output, tokens.ReasoningOutput, tokens.Total,
 	}
 	switch {
 	case s.UsageUnavailableReason != "":

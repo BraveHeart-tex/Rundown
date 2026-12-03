@@ -178,6 +178,24 @@ func failedAttempts(s *Session) Finding {
 // the next call of the same tool in the same turn or run after the failure was
 // recorded. A non-empty reason says why failures cannot be linked.
 func linkFailures(s *Session) ([]failure, string) {
+	failures, reason := linkedFailures(s)
+	for i := range failures {
+		fl := &failures[i]
+		o := &fl.outcome
+		fl.scope = s.failureScope(fl.call)
+		for j := range s.ToolCalls {
+			c := &s.ToolCalls[j]
+			if c.Log == o.Log && c.Line > o.Line && c.Name == fl.call.Name &&
+				fl.scope != (failureScope{}) && s.failureScope(*c) == fl.scope {
+				fl.attempt = c
+				break
+			}
+		}
+	}
+	return failures, reason
+}
+
+func linkedFailures(s *Session) ([]failure, string) {
 	if reason := s.toolActivityUnavailableReason(); reason != "" {
 		return nil, reason
 	}
@@ -231,15 +249,6 @@ func linkFailures(s *Session) ([]failure, string) {
 		fl := failure{outcome: *o, call: s.ToolCalls[callIndex]}
 		if hasDiagnostics {
 			fl.diagnostics = o
-		}
-		fl.scope = s.failureScope(fl.call)
-		for j := range s.ToolCalls {
-			c := &s.ToolCalls[j]
-			if c.Log == o.Log && c.Line > o.Line && c.Name == fl.call.Name &&
-				fl.scope != (failureScope{}) && s.failureScope(*c) == fl.scope {
-				fl.attempt = c
-				break
-			}
 		}
 		failures = append(failures, fl)
 	}

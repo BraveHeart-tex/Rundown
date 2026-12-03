@@ -106,7 +106,7 @@ func ReadThreads(s *analysis.Session, logs []string) {
 		s.Logs = append(s.Logs, thread.path)
 		err := thread.err
 		if err == nil {
-			err = addRun(s, thread.session, thread.path, thread.meta, link, rootTurn, rootReason)
+			err = addRun(s, thread.session, thread.path, thread.meta, link, rootCall, rootTurn, rootReason)
 		}
 		if err != nil {
 			threadCoverageGap(s, fmt.Sprintf("Codex thread %s cannot be included: %v", thread.path, err))
@@ -176,7 +176,7 @@ func firstMeta(path string) (payload, error) {
 	return payload{}, errors.New("no readable session_meta record")
 }
 
-func addRun(s, thread *analysis.Session, path string, meta payload, link spawnLink, rootTurn *analysis.Turn, rootReason string) error {
+func addRun(s, thread *analysis.Session, path string, meta payload, link spawnLink, rootCall *analysis.ToolCall, rootTurn *analysis.Turn, rootReason string) error {
 	switch {
 	case thread.ID == "" || thread.ID != meta.ID || !thread.Thread:
 		return fmt.Errorf("thread identity could not be verified")
@@ -189,6 +189,9 @@ func addRun(s, thread *analysis.Session, path string, meta payload, link spawnLi
 		ID: thread.ID, Log: path, Source: meta.ThreadSource, Cumulative: thread.Cumulative,
 		SpawnTool: "spawn_agent", UnlinkedReason: link.reason,
 		RootTurn: rootTurn, RootTurnUnavailableReason: rootReason,
+	}
+	if rootCall != nil {
+		run.RootSpawn = &rootCall.Ref
 	}
 	if link.call != nil {
 		run.CallID, run.Turn = link.call.ID, link.call.Turn

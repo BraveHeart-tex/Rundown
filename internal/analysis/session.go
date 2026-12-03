@@ -72,10 +72,10 @@ type UsageRecord struct {
 
 // ModelResponse is evidence of one model response, even when usage is absent.
 type ModelResponse struct {
-	// Ref locates the first covered block of the response.
+	// Ref locates the covered evidence used to place the response.
 	Ref
 	ResponseID string
-	// Usage locates the last block with reported usage, or is nil when absent.
+	// Usage is the source's retained usage record, or nil when absent.
 	Usage *UsageRecord
 	// A nil Turn with no unlinked reason denotes pre-turn work.
 	Turn               *Turn
@@ -100,6 +100,8 @@ type SubagentRun struct {
 	SpawnTool string
 	// UnlinkedReason explains why the run has no spawning call.
 	UnlinkedReason string
+	// RootSpawn locates the verified spawning call in the selected root log.
+	RootSpawn *Ref
 	// RootTurn is the spawning turn in the selected Codex root session.
 	// RootTurnUnavailableReason explains an unresolved root attribution.
 	RootTurn                  *Turn
@@ -195,7 +197,7 @@ type Session struct {
 	Turns []*Turn
 	// Responses holds per-response usage, one entry per distinct response.
 	Responses []UsageRecord
-	// MainThreadResponses holds distinct model responses in first-block order.
+	// MainThreadResponses holds distinct model responses from the selected log.
 	MainThreadResponses []ModelResponse
 	// Cumulative is the highest running total for the selected log.
 	Cumulative *UsageRecord

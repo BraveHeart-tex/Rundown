@@ -388,6 +388,9 @@ func read(path string, before int, spawns spawnIndex) (*analysis.Session, error)
 	for _, response := range responses.ordered {
 		s.Responses = append(s.Responses, response.resolve(turns, startCounts, s.OwnWorkUnavailableReason))
 	}
+	for _, response := range responses.models {
+		s.MainThreadResponses = append(s.MainThreadResponses, response.modelResponse(turns, startCounts, s.OwnWorkUnavailableReason))
+	}
 	return s, nil
 }
 
