@@ -140,22 +140,30 @@ file_isolation() {
 }
 
 worker_protocol() {
-	local name contents status expected
+	local name contents status expected diagnostic
 	mkdir "$tmp/worker-bin"
 	{
 		printf '#!/usr/bin/env bash\nreal_jq=%q\nprotocol=%q\n' "$(command -v jq)" "$tmp/protocol"
 		cat <<'PROBE'
-if [ "$3" = -cr ] && [[ $5 = */worker.jq ]]; then
+if [ "$3" = -ncr ] && [[ $5 = */worker.jq ]]; then
 	cat >/dev/null
-	exec cat "$protocol"
+	IFS= read -r ending <"$protocol"
+	tail -n +2 "$protocol"
+	case $ending in
+	complete) printf '%s' "$8" >&2 ;;
+	early) echo LOG_VALUE_SENTINEL >&2; exit 1 ;;
+	wrong) printf '%s' 'worker-complete:wrong' >&2 ;;
+	duplicate) printf '%s' "$8" "$8" >&2 ;;
+	esac
+	exit 0
 fi
 exec "$real_jq" "$@"
 PROBE
 	} >"$tmp/worker-bin/jq"
 	chmod +x "$tmp/worker-bin/jq"
 
-	while IFS='|' read -r name contents status; do
-		printf '%b' "$contents" >"$tmp/protocol"
+	while IFS='|' read -r name contents status ending; do
+		printf '%s\n%b' "$ending" "$contents" >"$tmp/protocol"
 		PATH="$tmp/worker-bin:$PATH" "$survey" codex --kind '^session_meta$' \
 			--where false --where true "$tmp/records.jsonl" >"$tmp/out" 2>"$tmp/err"
 		check "$name exit status" "$status" "$?"
@@ -164,19 +172,172 @@ PROBE
 			check "$name renders only trusted units and kind" "$expected" "$(cat "$tmp/out")"
 			check "$name has empty stderr" "" "$(cat "$tmp/err")"
 		else
-			check "$name leaves stdout empty" "" "$(cat "$tmp/out")"
-			check "$name has a fixed diagnostic" 'log-survey: invalid worker stream' "$(cat "$tmp/err")"
+			check "$name leaves stdout empty" 0 "$(wc -c <"$tmp/out" | tr -d ' ')"
+			diagnostic='log-survey: invalid worker stream'
+			[ "$status" != 4 ] || diagnostic='log-survey: incomplete worker'
+			check "$name has a fixed diagnostic" "$diagnostic" "$(cat "$tmp/err")"
 		fi
 	done <<'PROTOCOL'
-valid stream|true\nfalse\nother\nnull\n|0
-injected total|900\nfalse\nother\nnull\n|3
-injected kind|true\nunknown_kind\nother\nnull\n|3
-invalid token|true\nFALSE\nother\nnull\n|3
-missing token|true\nfalse\nother\n|3
-extra token|true\nfalse\nother\nnull\nerror\n|3
-unterminated token|true\nfalse\nother\nnull|3
-invalid byte|true\nfalse\nother\nnull\000\n|3
+valid stream|true\nfalse\nother\nnull\n|0|complete
+early termination|true\nfalse\nother\nnull\n|4|early
+absent marker|true\nfalse\nother\nnull\n|4|absent
+wrong marker|true\nfalse\nother\nnull\n|4|wrong
+duplicate marker|true\nfalse\nother\nnull\n|4|duplicate
+injected total|900\nfalse\nother\nnull\n|3|complete
+injected kind|true\nunknown_kind\nother\nnull\n|3|complete
+invalid token|true\nFALSE\nother\nnull\n|3|complete
+missing token|true\nfalse\nother\n|3|complete
+extra token|true\nfalse\nother\nnull\nerror\n|3|complete
+invalid byte|true\nfalse\nother\nnull\000\n|3|complete
 PROTOCOL
+
+	local reserved
+	for reserved in '$_survey_completion' '_survey_finish'; do
+		"$survey" codex --where "$reserved" "$tmp/records.jsonl" >"$tmp/out" 2>"$tmp/err"
+		check "predicate cannot access $reserved" 2 "$?"
+		check "reserved name leaves stdout empty" '' "$(cat "$tmp/out")"
+		check "reserved name has a fixed diagnostic" 'log-survey: invalid jq filter' "$(cat "$tmp/err")"
+	done
+}
+
+start_limit_probe() {
+	local mode=$1 cpu=$2 memory=$3 wall=$4
+	rm -f "$tmp/active-worker" "$tmp/emitted-token" "$tmp/release-worker"
+	printf '%s\n' "$mode" >"$tmp/probe-mode"
+	PATH="$tmp/limit-bin:$PATH" LOG_SURVEY_CPU_SECONDS=$cpu LOG_SURVEY_MEMORY_MB=$memory \
+		LOG_SURVEY_WALL_SECONDS=$wall python3 - "$survey" "$tmp/records.jsonl" <<'PYTHON'
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+
+survey, fixture = sys.argv[1:]
+try:
+    result = subprocess.run([survey, "codex", "--where", "true", fixture], timeout=8)
+except subprocess.TimeoutExpired:
+    pid_file = Path(fixture).with_name("active-worker")
+    if pid_file.exists():
+        try:
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    sys.exit(124)
+sys.exit(result.returncode)
+PYTHON
+}
+
+install_limit_probe() {
+	mkdir "$tmp/limit-bin"
+	{
+		printf '#!/usr/bin/env bash\nreal_jq=%q\nprobe=%q\npython=%q\n' \
+			"$(command -v jq)" "$tmp" "$(command -v python3)"
+		cat <<'PROBE'
+mode=$(<"$probe/probe-mode")
+if [ "$mode" = render ] && [ "$3" = -Rrs ]; then
+	echo 'partial report'
+	exec "$python" "$probe/hold.py" "$mode" "$probe"
+fi
+if [ "$3" != -ncr ] || [[ $5 != */worker.jq ]]; then
+	exec "$real_jq" "$@"
+fi
+if [ "$mode" = memory ] || [ "$mode" = wall ]; then
+	exec "$python" "$probe/hold.py" "$mode" "$probe"
+fi
+printf '%s\n' "$$" >"$probe/active-worker"
+if [ "$mode" = cpu ]; then
+	IFS= read -r record
+	printf 'true\n'
+	printf 'true\n' >"$probe/emitted-token"
+	printf '%s\n' "$record" >&2
+	while :; do :; done
+fi
+while [ ! -f "$probe/release-worker" ]; do sleep .02; done
+exec "$real_jq" "$@"
+PROBE
+	} >"$tmp/limit-bin/jq"
+	{
+		printf '#!/usr/bin/env bash\nreal_find=%q\nprobe=%q\npython=%q\n' \
+			"$(command -v find)" "$tmp" "$(command -v python3)"
+		cat <<'PROBE'
+if [ "$(<"$probe/probe-mode")" = discovery ]; then
+	exec "$python" "$probe/hold.py" discovery "$probe"
+fi
+exec "$real_find" "$@"
+PROBE
+	} >"$tmp/limit-bin/find"
+	chmod +x "$tmp/limit-bin/jq" "$tmp/limit-bin/find"
+	cat >"$tmp/hold.py" <<'PYTHON'
+import os
+from pathlib import Path
+import sys
+import time
+
+mode, directory = sys.argv[1:]
+if mode in ("memory", "wall"):
+    print(sys.stdin.readline(), file=sys.stderr, flush=True)
+if mode == "memory":
+    allocation = bytearray(64 * 1024 * 1024)
+    for page in range(0, len(allocation), 4096):
+        allocation[page] = 1
+(Path(directory) / "active-worker").write_text(str(os.getpid()))
+time.sleep(30)
+PYTHON
+}
+
+worker_niceness() {
+	local caller_nice worker_nice attempt run_pid
+	caller_nice=$(ps -o nice= -p "$$" | tr -d ' ')
+	check "niceness test starts from a baseline of zero" 0 "$caller_nice"
+	start_limit_probe nice 20 1024 6 >"$tmp/out" 2>"$tmp/err" &
+	run_pid=$!
+	for ((attempt = 0; attempt < 200; attempt++)); do
+		[ ! -s "$tmp/active-worker" ] || break
+		sleep .02
+	done
+	worker_nice=
+	if [ -s "$tmp/active-worker" ]; then
+		worker_nice=$(ps -o nice= -p "$(<"$tmp/active-worker")" | tr -d ' ')
+	fi
+	touch "$tmp/release-worker"
+	wait "$run_pid"
+	check "released worker completes" 0 "$?"
+	check "held worker runs at niceness ten" 10 "$worker_nice"
+}
+
+worker_limits() {
+	local mode=$1 cpu=$2 memory=$3 wall=$4 diagnostic=$5 status
+	start_limit_probe "$mode" "$cpu" "$memory" "$wall" >"$tmp/out" 2>"$tmp/err"
+	status=$?
+	check "$mode worker exits before the outer deadline with status 4" 4 "$status"
+	check "$mode worker leaves stdout empty" 0 "$(wc -c <"$tmp/out" | tr -d ' ')"
+	check "$mode worker has a fixed, sentinel-free diagnostic" "log-survey: $diagnostic" "$(cat "$tmp/err")"
+	if [ "$mode" = cpu ]; then
+		check "CPU worker emitted a valid token before breaching its allowance" true "$(cat "$tmp/emitted-token" 2>/dev/null)"
+	fi
+	if [ "$wall" -eq 1 ]; then
+		if [ -s "$tmp/active-worker" ]; then
+			check "deadline reaps the process held during $mode" 1 "$(kill -0 "$(<"$tmp/active-worker")" 2>/dev/null; echo "$?")"
+		else
+			check "deadline test observed the process held during $mode" present missing
+		fi
+	fi
+}
+
+limit_settings() {
+	local setting value
+	for setting in LOG_SURVEY_CPU_SECONDS LOG_SURVEY_MEMORY_MB LOG_SURVEY_WALL_SECONDS; do
+		for value in 0 -1 1.5 text ''; do
+			rm -f "$survey_reads"
+			env "$setting=$value" PATH="$tmp/probes:$PATH" "$survey" codex --where true \
+				"$tmp/records.jsonl" >"$tmp/out" 2>"$tmp/err"
+			check "$setting='$value' has usage exit" 2 "$?"
+			check "$setting='$value' leaves stdout empty" 0 "$(wc -c <"$tmp/out" | tr -d ' ')"
+			check "$setting='$value' has a fixed diagnostic" "log-survey: invalid $setting" "$(cat "$tmp/err")"
+			check "$setting='$value' never reads the fixture" false \
+				"$([ -e "$survey_reads" ] && echo true || echo false)"
+		done
+	done
 }
 
 preflight() {
@@ -220,6 +381,14 @@ runtime_builtins
 file_isolation
 worker_protocol
 preflight
+limit_settings
+install_limit_probe
+worker_niceness
+worker_limits cpu 1 1024 7 'CPU limit exceeded'
+worker_limits memory 20 32 7 'resident-memory limit exceeded'
+worker_limits wall 20 1024 1 'wall-clock limit exceeded'
+worker_limits discovery 20 1024 1 'wall-clock limit exceeded'
+worker_limits render 20 1024 1 'wall-clock limit exceeded'
 
 [ "$failures" -eq 0 ] && echo "ok  scripts/test/log-survey-where.sh"
 exit $((failures > 0))

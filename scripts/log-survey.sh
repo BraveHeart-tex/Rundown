@@ -59,6 +59,16 @@ vocab_file=${LOG_SURVEY_VOCAB-$worker_dir/vocabulary}
 source "$worker_dir/where.sh"
 
 if [ "$mode" = where ]; then
+	for setting in LOG_SURVEY_CPU_SECONDS LOG_SURVEY_MEMORY_MB LOG_SURVEY_WALL_SECONDS; do
+		if [[ ${!setting+x} && ! ${!setting} =~ ^0*[1-9][0-9]*$ ]]; then
+			echo "log-survey: invalid $setting" >&2
+			exit 2
+		fi
+	done
+	if ! command -v python3 >/dev/null; then
+		echo 'log-survey: predicate supervision requires python3' >&2
+		exit 2
+	fi
 	survey_tmp=$(mktemp -d) || exit 1
 	trap 'rm -rf -- "$survey_tmp"' EXIT
 	mkdir "$survey_tmp/home" "$survey_tmp/lib" || exit 1
@@ -80,6 +90,12 @@ if ! vocab=$("$jq_command" -nc --arg mode vocabulary --arg agent "$agent" \
 fi
 
 [ $# -eq 0 ] && set -- "$default"
+if [ "$mode" = where ]; then
+	python3 "$worker_dir/supervise.py" "$survey_tmp" "$survey_jq" "$agent" "$vocab" \
+		"$filter_kind" "$kind_pattern" "${#filters[@]}" "$@"
+	exit $?
+fi
+
 files=()
 while IFS= read -r -d '' file; do
 	files+=("$file")
@@ -104,17 +120,6 @@ read_lines() {
 		printf '%s\0' "${files[@]}" | xargs -0 cat --
 	fi
 }
-
-if [ "$mode" = where ]; then
-	result=$(where_results 2>/dev/null)
-	case $? in
-	0) ;;
-	1) echo 'log-survey: could not read logs' >&2; exit 1 ;;
-	*) echo 'log-survey: invalid worker stream' >&2; exit 3 ;;
-	esac
-	[ -z "$result" ] || printf '%s\n' "$result"
-	exit 0
-fi
 
 if ! result=$(read_lines 2>/dev/null | jq -Rnr --arg mode "$mode" --arg agent "$agent" \
 	--arg field "$field" --argjson vocab "$vocab" -f "$query" 2>/dev/null); then

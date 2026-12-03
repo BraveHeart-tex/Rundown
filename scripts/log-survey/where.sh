@@ -20,19 +20,23 @@ where_preflight() {
 	{
 		# Read trusted fragments directly. Only the caller expression occupies
 		# the balanced parentheses, and generated names are reserved.
-		printf '%s\n' "$(<"$worker_dir/predicate-builtins.jq")"
+		# Save trusted I/O before shadowing it in caller filters.
+		printf '%s\n' 'def _survey_inputs: inputs;' \
+			'def _survey_finish: $_survey_completion | stderr | empty;' \
+			"$(<"$worker_dir/predicate-builtins.jq")"
 		for i in "${!filters[@]}"; do
 			printf 'def _survey_filter_%d: null as $ARGS | null as $ENV | (\n%s\n);\n' \
 				"$i" "${filters[$i]}"
 		done
 		printf '%s\n' "$(<"$worker_dir/classify.jq")"
+		printf '(_survey_inputs | (\n'
 		for i in "${!filters[@]}"; do
 			[ "$i" -eq 0 ] || printf ',\n'
 			printf 'classify(_survey_filter_%d)' "$i"
 		done
-		printf '\n'
+		printf '\n)), _survey_finish\n'
 	} >"$survey_tmp/worker.jq"
-	isolated_jq -c -f "$survey_tmp/worker.jq" </dev/null >/dev/null || return 1
+	isolated_jq -c -f "$survey_tmp/worker.jq" --arg _survey_completion '' </dev/null >/dev/null || return 1
 }
 
 selected_records() {
@@ -43,18 +47,4 @@ selected_records() {
 			printf '%s\n' "$record" || return 1
 		fi
 	done
-}
-
-where_results() {
-	local stages
-	read_lines | isolated_jq -Rnr --arg mode where --arg agent "$agent" \
-		--argjson vocab "$vocab" -f "$query" |
-		selected_records 3>"$survey_tmp/units" |
-		isolated_jq -cr -f "$survey_tmp/worker.jq" >"$survey_tmp/tokens"
-	stages=("${PIPESTATUS[@]}")
-	[ "${stages[3]}" -eq 0 ] && [ "${stages[2]}" -eq 0 ] || return 3
-	[ "${stages[0]}" -eq 0 ] && [ "${stages[1]}" -eq 0 ] || return 1
-	isolated_jq -Rrs --argjson filters "${#filters[@]}" \
-		--rawfile units "$survey_tmp/units" -f "$worker_dir/counts.jq" \
-		<"$survey_tmp/tokens" || return 3
 }

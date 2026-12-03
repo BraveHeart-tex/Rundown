@@ -436,4 +436,7 @@ cutoff-unavailable and duplicate-session outcomes.
 reviewed schema vocabulary. Use `--grep <ERE>` to count line matches,
 `--field <path>` to count field presence, or repeated `--where <jq filter>`
 to count predicate outcomes in one pass. Use `--kind <ERE>` in any mode to
-filter by the rendered kind label. [Survey options and output](docs/log-formats.md#surveying-real-logs)
+filter by the rendered kind label. Predicate mode uses Python 3 to supervise
+the serial worker and publishes counts after validated completion. A limit
+breach or incomplete worker exits 4 with empty stdout.
+[Survey options, limits and output](docs/log-formats.md#surveying-real-logs)

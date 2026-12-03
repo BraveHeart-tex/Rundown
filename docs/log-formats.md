@@ -167,6 +167,28 @@ reach the count renderer. Counts still reveal whether records match a predicate.
 Before opening logs, the survey compares jq's builtins with the
 [reviewed jq 1.7.1 inventory](../scripts/log-survey/builtins.jq-1.7.1).
 The inventory is a compatibility check. A mismatch exits 2 with `log-survey: unsupported jq builtin inventory` on stderr.
-An invalid predicate exits 2 with `log-survey: invalid jq filter`.
-An invalid or incomplete worker stream exits 3 with
-`log-survey: invalid worker stream`. All three leave stdout empty.
+An invalid predicate exits 2 with `log-survey: invalid jq filter`. These
+failures leave stdout empty.
+
+Predicate mode requires Python 3 for supervision. It runs one worker at a
+time with `nice -n 10`. The worker has a CPU allowance of 300 seconds and a
+watched resident-memory limit of 1024 MB. After preflight, the pass has 600
+seconds for file discovery, classification, validation and buffered
+rendering. Set `LOG_SURVEY_CPU_SECONDS`, `LOG_SURVEY_MEMORY_MB` or
+`LOG_SURVEY_WALL_SECONDS` to a positive decimal integer to override the
+corresponding limit. An invalid setting exits 2 with
+`log-survey: invalid <setting name>` before opening logs.
+
+The worker must exit successfully and write exactly one completion marker
+on its dedicated channel. The marker contains a fresh nonce for the pass
+that caller predicates cannot access. The survey stops and reaps supervised
+processes on failure, suppresses raw worker diagnostics and leaves stdout
+empty. Fixed stderr diagnostics for these failures are listed below.
+
+| Exit | Diagnostic |
+| --- | --- |
+| 3 | `log-survey: invalid worker stream` for invalid classification tokens in a completed stream |
+| 4 | `log-survey: incomplete worker` for early termination or an absent, wrong or duplicate marker |
+| 4 | `log-survey: CPU limit exceeded` |
+| 4 | `log-survey: resident-memory limit exceeded` |
+| 4 | `log-survey: wall-clock limit exceeded` |

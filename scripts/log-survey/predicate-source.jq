@@ -25,7 +25,7 @@ def safe_source($rest; $stack):
         if $token == $stack[0:1] then $stack[1:] else null end
       # Directives can load files at compile time. Internal jq names are
       # reserved because builtins does not enumerate them.
-      elif ($token | test("^(import|include|module|\\$__loc__)$|^_|::")) and
+      elif ($token | test("^(import|include|module|\\$(__loc__|_survey_completion))$|^_|::")) and
            ($token | startswith("#") | not) then null
       else $stack
       end) as $next
