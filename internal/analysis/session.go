@@ -130,6 +130,13 @@ type CostRecord struct {
 	USD float64
 }
 
+// CostSnapshot is the latest covered source-reported aggregate cost.
+type CostSnapshot struct {
+	Ref
+	USD               float64
+	UnavailableReason string
+}
+
 // Session is everything a provider reader extracted from a session's logs.
 type Session struct {
 	ID           string
@@ -184,6 +191,8 @@ type Session struct {
 
 	// Costs holds source-reported cost estimates, one per distinct response.
 	Costs []CostRecord
+	// CostSnapshot takes precedence over per-response costs when present.
+	CostSnapshot *CostSnapshot
 	// CostUnavailableReason explains why the source records no cost estimate.
 	CostUnavailableReason string
 

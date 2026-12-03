@@ -89,7 +89,12 @@ reason given for the unavailable token and tool findings.
   `longest_observed_activity_turn_id` include injected turns.
   `injected_observed_activity_ms` gives their subtotal. Report unavailable
   aggregates with their reasons.
-- `cost-estimate` is only what the log itself reported; unavailable is the normal case.
+- For Claude Code, `cost-estimate` uses the latest covered main-log
+  `cost-state` total (`recorded`), including subagent usage. In `current`,
+  only snapshots before the cutoff count. Evidence cites the snapshot line
+  with an empty timestamp when the record has none. If no snapshot is
+  covered, older logs can supply a sum of assistant `costUSD` values
+  (`derived`). Use the reported reason when the estimate is unavailable.
 - `failed-attempts` pairs each failed call with the next call of the same tool in its
   turn or Claude Code subagent run. Call it a subsequent attempt. Whether it retries
   the failure is a hypothesis.

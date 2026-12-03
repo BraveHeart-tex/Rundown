@@ -170,7 +170,7 @@ When `--limit` left rows out, a final `Showing N of M sessions.` line follows.
 | `elapsed-span` | `elapsed_ms`: first to last recorded event, including gaps between turns. The summary names injected turns that start before the first developer turn or after the last one starts, since they extend the span. |
 | `turn-timing` | `timed_turns`, `total_turn_duration_ms`, `longest_turn_duration_ms`, `longest_turn_id`, from completed turns with available durations. The count and total are `derived`. The longest duration carries the winning turn’s `recorded` or `derived` basis. Observed activity adds `observed_activity_turns`, `total_observed_activity_ms`, `longest_observed_activity_ms`, `longest_observed_activity_turn_id`, and `injected_observed_activity_ms`. |
 | `token-usage` | `input_tokens`, `uncached_input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`; the split between subagent runs and the main thread: `subagent_runs`, `subagent_total_tokens`, `main_thread_total_tokens` (`derived`). |
-| `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log, summed per distinct response (`derived`). Codex logs and current Claude Code logs record none, so it is unavailable. |
+| `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log. For Claude Code, use the latest covered `cost-state` total (`recorded`), or sum legacy `costUSD` per distinct response (`derived`) when no snapshot is covered. Codex logs have no cost estimate. |
 | `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed), and `subagent_tool_calls` (Claude Code only, derived count of calls in subagent runs, zero when there are no run logs). |
 | `failed-attempts` | `failed_calls`, `failed_calls:<tool>` per tool, `repeated_failure_tools` (tools that failed at least twice in one turn or Claude Code subagent run), `subsequent_attempts`, `total_failure_to_subsequent_attempt_ms`, `longest_failure_to_subsequent_attempt_ms`, all `derived`; `permission_denials` (`recorded`), `permission_retries` (subsequent attempts after a denial, `derived`), `retry_overhead_tokens` (total tokens of the responses that issued subsequent attempts, `hypothesis`; `derived` 0 when no failure has a subsequent attempt). |
 | `next-step` | At most one suggestion, from the tools that failed at least twice in one turn or Claude Code subagent run. A tool denied at least twice in that scope gets a suggestion to pre-approve it (the most denied, if several); otherwise the tool with the most failed calls gets a suggestion to check why it fails. Ties go to the tool whose first failure came first. `potential_savings_tokens`: `retry_overhead_tokens` scoped to that tool's subsequent attempts (`hypothesis`). With no such tool, or with `failed-attempts` unavailable, the summary makes no suggestion and `potential_savings_tokens` is unavailable. Its evidence is that tool's failures and subsequent attempts. |
@@ -242,9 +242,16 @@ and Claude Code track endpoints.
 - `reasoning_output_tokens` is `output_tokens_details.thinking_tokens`, and
   `total_tokens` is input plus output. When some messages lack a thinking
   token count, `reasoning_output_tokens` is unavailable.
-- Older Claude Code versions record `costUSD` on assistant records; those
-  become the source-reported cost estimate. When only some messages record
-  it, the estimate is unavailable rather than understated.
+- The last covered `cost-state` snapshot in the main log supplies the recorded
+  `totalCostUSD`, which already includes subagent usage. For `current`, only
+  snapshots strictly before the cutoff line count. Untimestamped snapshots
+  leave the elapsed span unchanged. The estimate is unavailable if the latest
+  snapshot lacks `totalCostUSD` or `hasUnknownModelCost`, if it reports unknown
+  model pricing, or if any covered snapshot lacks `startTime` or the covered
+  snapshots disagree on it.
+- With no covered snapshot, the estimate sums legacy assistant `costUSD`
+  once per distinct response. Every counted response must record a cost for
+  the estimate to be available.
 - `tool_calls` counts assistant `tool_use` blocks in the main log and
   included subagent logs. `subagent_tool_calls` counts just the calls from
   those runs. `failed_tool_items` counts user `tool_result` blocks with
@@ -352,8 +359,12 @@ build.jsonl:3  2026-11-03T09:00:05Z  user  Bash call toolu_1 failed
 `rundown evidence --json <session> <finding-id>` returns `session_id`, the full
 `finding`, and `evidence[]`. Each evidence item has a `log`, `line` (1-based),
 `timestamp`, `record` (record type such as `event_msg:task_complete` or
-`system:turn_duration`), and a
-short `detail` of at most 300 characters; a longer one is cut to end in `…`.
+`system:turn_duration`), and a short `detail` of at most 300 characters.
+Longer details are cut to end in `…`. An untimestamped record has an empty
+`timestamp` string.
+
+For `cost-estimate`, snapshot evidence cites the latest covered main-log
+`cost-state` line. A legacy estimate cites the records used in the sum.
 
 For `turn-timing`, recorded duration evidence cites the completion marker.
 Derived duration evidence cites both the turn start and the final response

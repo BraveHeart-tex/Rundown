@@ -65,7 +65,7 @@ Gotchas:
 
 - **Location**: `$CLAUDE_CONFIG_DIR/projects/<encoded-cwd>/<id>.jsonl`. When `CLAUDE_CONFIG_DIR` is unset, the root is `~/.claude/projects`. `<encoded-cwd>` is the working directory with `/` replaced by `-`, so it starts with `-`.
 - **Subagent logs**: newer versions write each subagent's records to `<encoded-cwd>/<id>/subagents/agent-<agentId>.jsonl`. The adjacent `agent-<agentId>.meta.json` has a `toolUseId` that names the spawning Agent (or legacy Task) call in the main log. Run records carry `isSidechain: true`, the parent's `sessionId` and `agentId`. Main logs carry no inline sidechain records in surveyed versions. Older versions wrote records with `isSidechain: true` into the main log.
-- Each run's assistant `tool_use` blocks and user `tool_result` blocks contribute to session tool activity, including results beside text in a content array. A result's `tool_use_id` links to a call in the same run log. One run is one scope for repeated failures and subsequent attempts. Evidence uses the run's log path and line. Run work contributes no turns or `costUSD`. Usage counts each response once across the session, while retry overhead uses usage from the run that issued the attempt.
+- Each run's assistant `tool_use` blocks and user `tool_result` blocks contribute to session tool activity, including results beside text in a content array. A result's `tool_use_id` links to a call in the same run log. One run is one scope for repeated failures and subsequent attempts. Evidence uses the run's log path and line. Run work contributes no turns. The main log supplies the cost estimate. Usage counts each response once across the session, while retry overhead uses usage from the run that issued the attempt.
 - For a finished report, a readable run counts even if its spawning call is unknown. For `current`, the spawning call's line places the run before or after the request turn. Only runs spawned before the cutoff count. Tool and token findings are unavailable if relevant run logs cannot be listed or read, or if a run cannot be placed against the cutoff. `sessions` lists main logs.
 - **Shape**: flat records with `type`, `sessionId`, `timestamp`, `uuid`, `parentUuid`, `cwd` and `version`. Rundown recognizes a Claude Code log by a `type` plus a `sessionId`, with no `payload`. Evidence names a record as `type`, or `type:subtype` for `system` records.
 - **Metadata records**: some records carry no `timestamp`, such as `file-history-snapshot`, `last-prompt`, `ai-title` and `session-owner`. The reader counts them as read, but they do not move the coverage span.
@@ -81,7 +81,8 @@ Gotchas:
 | `user`, `tool_result` block with `is_error: true` | `content` text starting with a refusal prefix below | Permission denial and its source |
 | `user`, `tool_result` block with `is_error: true` | `content` text, optionally starting with a line `Exit code N` | Failure error line, exit code, empty-output indicator |
 | `assistant` | `message.id`, or `requestId`, plus `message.usage` | Usage for one response |
-| `assistant` | `costUSD` (older versions) | Source-reported cost estimate |
+| `cost-state`, main log | `totalCostUSD`, `hasUnknownModelCost`, `startTime` | Recorded source-reported cost estimate |
+| `assistant` | `costUSD` (older versions) | Derived source-reported cost estimate when no snapshot is covered |
 | `assistant`, `tool_use` block | `id`, `name`, plus the record's response id | Tool call, in the current turn or subagent run, issued by that response |
 | `assistant`, `tool_use` block | `input.command` (Bash), `input.file_path` (Read, Edit, Write, MultiEdit), `input.notebook_path` (NotebookEdit) | Failure input summary |
 | `assistant`, final main-thread response record | `message.id` or `requestId`, `message.stop_reason`, `timestamp` | Turn completion and derived duration when the final stop reason is `end_turn` |
@@ -138,7 +139,16 @@ Gotchas:
   - Cached input (`cached_input_tokens`) is `usage.cache_read_input_tokens`.
   - Cache writes (`cache_write_input_tokens`) come from `usage.cache_creation_input_tokens`. A missing field in any counted message makes the cache-write measurement unavailable. An explicit zero counts.
   - Thinking tokens are `usage.output_tokens_details.thinking_tokens`. Older versions omit `output_tokens_details`.
-- **`costUSD`** appears on assistant records only in older versions. Current versions (2.1.x) record none.
+- **Cost snapshots.** The last covered main-log `cost-state` supplies
+  `totalCostUSD`, including subagent usage. For `current`, coverage stops
+  strictly before the cutoff line. Snapshots without timestamps leave the
+  elapsed span unchanged and have an empty evidence `timestamp`. Cost is
+  unavailable if the last snapshot lacks a total or pricing flag, reports
+  unknown model pricing, or the covered snapshots have missing or differing
+  `startTime` values.
+- **Legacy cost.** With no covered snapshot, sum older assistant `costUSD`
+  values once per distinct response. A missing response cost makes the
+  estimate unavailable.
 - **`system:turn_duration`** has not been seen in local 2.1.332 logs. The reader recognizes the marker shape above and can also derive durations from terminal responses.
 - **Other `system` subtypes** seen in logs: `stop_hook_summary`, `api_error`, `local_command`. They do not mark turn boundaries. `stop_hook_summary` appears only when a Stop hook is configured.
 - **Resume** appends to the existing log under the same `sessionId`, so turns before and after the gap share one session.

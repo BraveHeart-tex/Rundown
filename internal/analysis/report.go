@@ -204,7 +204,11 @@ func unavailable(name, unit, reason string) Measurement {
 func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
 func evidence(ref Ref, detail string) EvidenceItem {
-	return EvidenceItem{Log: ref.Log, Line: ref.Line, Timestamp: formatTime(ref.Timestamp), Record: ref.Record, Detail: capRunes(detail, maxDetail)}
+	item := EvidenceItem{Log: ref.Log, Line: ref.Line, Record: ref.Record, Detail: capRunes(detail, maxDetail)}
+	if !ref.Timestamp.IsZero() {
+		item.Timestamp = formatTime(ref.Timestamp)
+	}
+	return item
 }
 
 // capRunes cuts text to limit runes and ends a cut value in "…".
@@ -605,8 +609,18 @@ func toolActivity(s *Session) Finding {
 
 func costEstimate(s *Session) Finding {
 	f := Finding{ID: "cost-estimate", Title: "Source-reported cost estimate"}
-	if len(s.Costs) == 0 {
-		reason := s.CostUnavailableReason
+	reason := s.CostUnavailableReason
+	if c := s.CostSnapshot; c != nil {
+		if c.UnavailableReason == "" {
+			f.Summary = fmt.Sprintf("About $%.4f, recorded in the latest cost snapshot.", c.USD)
+			f.Measurements = []Measurement{{Name: "source_reported_cost_usd", Value: c.USD, Unit: "usd", Basis: Recorded}}
+			f.evidence = []EvidenceItem{evidence(c.Ref, fmt.Sprintf("source-reported cost estimate $%g", c.USD))}
+			return f
+		}
+		reason = c.UnavailableReason
+		f.evidence = []EvidenceItem{evidence(c.Ref, reason)}
+	}
+	if reason != "" || len(s.Costs) == 0 {
 		if reason == "" {
 			reason = "no cost estimate recorded"
 		}

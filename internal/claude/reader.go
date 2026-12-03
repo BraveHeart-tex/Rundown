@@ -393,6 +393,52 @@ func readSubagents(s *analysis.Session, logs []string, later map[string]bool) []
 // nor a request id.
 const lineIDPrefix = "line:"
 
+// costSnapshots tracks the latest snapshot and any ambiguity about the process
+// that produced the covered snapshots.
+type costSnapshots struct {
+	latest      *analysis.CostSnapshot
+	startTime   *int64
+	startReason string
+}
+
+func (c *costSnapshots) record(data []byte, ref analysis.Ref) {
+	var fields struct {
+		StartTime           *json.RawMessage `json:"startTime"`
+		TotalCostUSD        *float64         `json:"totalCostUSD"`
+		HasUnknownModelCost *bool            `json:"hasUnknownModelCost"`
+	}
+	costErr := json.Unmarshal(data, &fields)
+	if c.startReason == "" {
+		var startTime int64
+		switch {
+		case fields.StartTime == nil:
+			c.startReason = "a covered cost-state snapshot records no startTime"
+		case json.Unmarshal(*fields.StartTime, &startTime) != nil:
+			c.startReason = "a covered cost-state snapshot has an invalid startTime"
+		case c.startTime == nil:
+			c.startTime = &startTime
+		case startTime != *c.startTime:
+			c.startReason = "covered cost-state snapshots disagree on startTime"
+		}
+	}
+
+	c.latest = &analysis.CostSnapshot{Ref: ref}
+	switch {
+	case c.startReason != "":
+		c.latest.UnavailableReason = c.startReason
+	case costErr != nil:
+		c.latest.UnavailableReason = "latest cost-state has invalid cost fields"
+	case fields.TotalCostUSD == nil:
+		c.latest.UnavailableReason = "latest cost-state records no totalCostUSD"
+	case fields.HasUnknownModelCost == nil:
+		c.latest.UnavailableReason = "latest cost-state records no hasUnknownModelCost"
+	case *fields.HasUnknownModelCost:
+		c.latest.UnavailableReason = "latest cost-state reports unknown model pricing"
+	default:
+		c.latest.USD = *fields.TotalCostUSD
+	}
+}
+
 // readLog parses one log and returns whether each response records thinking
 // tokens, in Responses order.
 func readLog(path string, before int) (*analysis.Session, []bool, error) {
@@ -407,6 +453,7 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 	var lastMainResponse *response
 	var completion *analysis.Ref
 	var lastToolUseLine int
+	var costs costSnapshots
 	responses := map[string]*response{}
 	var order []*response
 	seenToolUses := map[string]bool{}
@@ -443,6 +490,9 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 		}
 		if s.AgentVersion == "" {
 			s.AgentVersion = r.Version
+		}
+		if r.Type == "cost-state" {
+			costs.record(sc.Bytes(), analysis.Ref{Log: path, Line: line, Timestamp: ts, Record: r.Type})
 		}
 		if r.Timestamp == "" {
 			continue
@@ -625,6 +675,7 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 		s.CostUnavailableReason = fmt.Sprintf("only %d of %d responses record costUSD", priced, len(order))
 		s.Costs = nil
 	}
+	s.CostSnapshot = costs.latest
 	return s, thinking, nil
 }
 
