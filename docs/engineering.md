@@ -4,9 +4,13 @@
 
 Use **Go 1.27.4** for development and verification. When the first slice initializes the module, record `go 1.27.4` in `go.mod`. Use the same toolchain for CI when it is introduced. Check the active version with `go version`.
 
-Run `make hooks` once per clone. It enables the tracked git hooks in `.githooks`: a pre-commit hook that runs `make check`, and a commit-msg hook that rejects attribution footers.
+Run `make hooks` once per clone. The pre-commit hook runs `make check-format`, and
+the commit-msg hook rejects attribution footers.
 
-Run `make check` from the repository root with the pinned toolchain. It runs these checks and fails on the first one that fails:
+For issue work, run focused checks while iterating. `scripts/ship-issue.sh` runs the
+full `make check` before pushing the final commit. CI runs the same suite on pushes
+to `main`. With the pinned toolchain, `make check` runs the following checks and
+stops at the first failure:
 
 - `gofmt -l .` must print no file names. Format changed Go files with `gofmt -w`.
 - `go vet ./...` must pass.

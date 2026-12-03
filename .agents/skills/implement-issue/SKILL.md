@@ -13,7 +13,12 @@ Work **lean** throughout:
 - Discover paths with `rg --files`; read doc sections with `rg -n '^#' <file>` and bounded
   line ranges, not whole docs. Never reread unchanged content already in context, this
   skill included.
-- Send verbose output to a temp file (`log=$(mktemp)`); read only failures and the summary.
+- Cap routine tool output at 100 lines per call. Save full logs and diffs to a
+  temp file (`log=$(mktemp)`). Read the summary, relevant failures, or diff hunks
+  first, then open additional line ranges for specific questions. Select only
+  needed fields from JSON.
+- For long commands, redirect output to the temp file and wait for completion
+  with a long poll. Read progress when it affects the next step.
 - Run the smallest relevant test while iterating.
 - On `EPERM`, `EACCES` or sandbox denial, change the command or ask for approval. Never
   retry an unchanged blocked command, and never ship or close with required verification
@@ -65,16 +70,16 @@ Work **lean** throughout:
    _Done when_ every criterion points to code plus its named evidence, and every finding is
    fixed or rejected with a one-line reason.
 
-7. **Verify.** With no changes ongoing, run `make check` once on the final code. On failure,
-   fix the cause, rerun the failed check until it passes, then `make check` once more.
-   _Done when_ `make check` exits 0 on the final code.
+7. **Verify and ship.** Commit per [commits](../../../docs/commits.md) with scope
+   `#<n>` and run `scripts/ship-issue.sh` ([shipping](../../../docs/tickets.md#shipping)).
+   The script runs the full `make check` on the final commit before pushing. If a
+   check fails, fix it, rerun the failed check, commit the fix, then rerun the ship
+   script. If main advances, run `git rebase origin/main` and rerun the ship script.
+   _Done when_ the ship script reports the push.
 
-8. **Ship and close.** Commit per [commits](../../../docs/commits.md) with scope `#<n>` and
-   run `scripts/ship-issue.sh` ([shipping](../../../docs/tickets.md#shipping)). If main
-   advanced, `git rebase origin/main` and run it again. Write the
-   [evidence](../../../docs/verification.md#evidence) to a temp file citing the pushed
-   commit, then run `scripts/finish-issue.sh <n> --evidence <file>`.
-   _Done when_ the ship script reports the push and the finish script reports the issue
-   closed.
+8. **Close.** Write the [evidence](../../../docs/verification.md#evidence) to a
+   temp file citing the pushed commit, then run
+   `scripts/finish-issue.sh <n> --evidence <file>`.
+   _Done when_ the finish script reports the issue closed.
 
 Report: what changed, what failed, what's next.

@@ -1,12 +1,16 @@
-.PHONY: check hooks
+.PHONY: check check-format hooks
 
 # hooks points git at the repository's tracked hooks in .githooks.
 hooks:
 	git config core.hooksPath .githooks
 
+check-format:
+	@files=$$(gofmt -l .) && test -z "$$files" || { \
+		printf 'gofmt check failed\n%s\n' "$$files"; exit 1; \
+	}
+
 # check runs every required verification from docs/engineering.md.
-check:
-	@test -z "$$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
+check: check-format
 	go vet ./...
 	go test ./...
 	@scripts/test/issue-scripts.sh
