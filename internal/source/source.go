@@ -221,7 +221,7 @@ func Load(ref string, getenv func(string) string) (*analysis.Session, string, er
 	return s, ref, nil
 }
 
-// readSession reads the selected log and attaches Codex thread usage only for
+// readSession reads the selected log and attaches Codex thread work only for
 // a resolved report. Listings and ambiguous matches read each log on its own.
 func readSession(p provider, path string, getenv func(string) string) (*analysis.Session, error) {
 	s, err := p.read(path)
@@ -232,6 +232,7 @@ func readSession(p provider, path string, getenv func(string) string) (*analysis
 		logs, err := p.list(root)
 		if err != nil {
 			s.UsageUnavailableReason = err.Error()
+			s.ToolActivityUnavailableReason = err.Error()
 		} else {
 			codex.ReadThreads(s, logs)
 		}
@@ -351,7 +352,7 @@ func loadCurrent(getenv func(string) string) (*analysis.Session, string, error) 
 		return nil, "", err
 	}
 	// Identity can be recorded only on the request turn's records.
-	s.ID, s.CWD, s.AgentVersion = full.ID, full.CWD, full.AgentVersion
+	s.ID, s.CWD, s.AgentVersion, s.Thread = full.ID, full.CWD, full.AgentVersion, full.Thread
 	s.Cutoff = &analysis.Cutoff{TurnID: t.ID, Ref: *t.Started}
 	if agent == "codex" && !full.Thread {
 		codex.ReadThreads(s, logs)

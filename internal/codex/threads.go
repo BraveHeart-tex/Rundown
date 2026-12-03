@@ -10,8 +10,8 @@ import (
 	"github.com/BraveHeart-tex/Rundown/internal/analysis"
 )
 
-// ReadThreads adds the token usage of rollouts whose first session_meta names
-// s as their root, including threads spawned by another thread.
+// ReadThreads adds the usage and tool activity of rollouts whose first
+// session_meta names s as their root, including nested threads.
 func ReadThreads(s *analysis.Session, logs []string) {
 	if s.Thread || s.ID == "" {
 		return
@@ -27,25 +27,28 @@ func ReadThreads(s *analysis.Session, logs []string) {
 	var threads []rollout
 	seen := map[string]bool{s.ID: true}
 	for _, path := range logs {
-		if LogID(path) == s.ID {
+		if path == s.Logs[0] {
 			continue
 		}
 		meta, err := firstMeta(path)
 		if err != nil {
-			if s.UsageUnavailableReason == "" {
-				s.UsageUnavailableReason = fmt.Sprintf("cannot check %s for Codex thread metadata: %v", path, err)
-			}
+			threadCoverageGap(s, fmt.Sprintf("cannot check %s for Codex thread metadata: %v", path, err))
 			continue
 		}
-		if meta.SessionID != s.ID || !isThread(meta.Source) {
+		if !isThread(meta.Source) {
+			continue
+		}
+		if meta.SessionID == "" {
+			threadCoverageGap(s, fmt.Sprintf("Codex thread %s has no recorded root session_id", path))
+			continue
+		}
+		if meta.SessionID != s.ID {
 			continue
 		}
 		if seen[meta.ID] {
 			s.Logs = append(s.Logs, path)
 			delete(parents, meta.ID)
-			if s.UsageUnavailableReason == "" {
-				s.UsageUnavailableReason = fmt.Sprintf("multiple rollouts record thread %s", meta.ID)
-			}
+			threadCoverageGap(s, fmt.Sprintf("multiple rollouts record thread %s", meta.ID))
 			continue
 		}
 		seen[meta.ID] = true
@@ -77,9 +80,7 @@ func ReadThreads(s *analysis.Session, logs []string) {
 			rootCall, reason := rootSpawn(links, s.ID, thread.meta.ID)
 			if rootCall == nil {
 				s.Logs = append(s.Logs, thread.path)
-				if s.UsageUnavailableReason == "" {
-					s.UsageUnavailableReason = fmt.Sprintf("Codex thread %s cannot be placed before the request turn: %s", thread.meta.ID, reason)
-				}
+				threadCoverageGap(s, fmt.Sprintf("Codex thread %s cannot be placed before the request turn: %s", thread.meta.ID, reason))
 				continue
 			}
 			if rootCall.Line >= s.Cutoff.Line {
@@ -91,12 +92,21 @@ func ReadThreads(s *analysis.Session, logs []string) {
 		if err == nil {
 			err = addRun(s, thread.session, thread.path, thread.meta, link.call, link.reason)
 		}
-		if err != nil && s.UsageUnavailableReason == "" {
-			s.UsageUnavailableReason = fmt.Sprintf("Codex thread %s cannot be included: %v", thread.path, err)
+		if err != nil {
+			threadCoverageGap(s, fmt.Sprintf("Codex thread %s cannot be included: %v", thread.path, err))
 		}
 	}
 	if len(s.SubagentRuns) > 0 && !mainUsageRecorded && s.UsageUnavailableReason == "" {
 		s.UsageUnavailableReason = "no token usage recorded for the main thread"
+	}
+}
+
+func threadCoverageGap(s *analysis.Session, reason string) {
+	if s.ToolActivityUnavailableReason == "" {
+		s.ToolActivityUnavailableReason = reason
+	}
+	if s.UsageUnavailableReason == "" {
+		s.UsageUnavailableReason = reason
 	}
 }
 
@@ -158,8 +168,6 @@ func addRun(s, thread *analysis.Session, path string, meta payload, call *analys
 		return errors.New(thread.OwnWorkUnavailableReason)
 	case thread.RecordsSkipped > 0:
 		return fmt.Errorf("%d records could not be read", thread.RecordsSkipped)
-	case thread.Cumulative == nil && len(thread.Responses) == 0:
-		return fmt.Errorf("no token usage recorded")
 	}
 	run := &analysis.SubagentRun{
 		ID: thread.ID, Log: path, Source: meta.ThreadSource, Cumulative: thread.Cumulative,
@@ -167,6 +175,17 @@ func addRun(s, thread *analysis.Session, path string, meta payload, call *analys
 	}
 	if call != nil {
 		run.CallID, run.Turn = call.ID, call.Turn
+	}
+	for _, toolCall := range thread.ToolCalls {
+		toolCall.Run = run
+		s.ToolCalls = append(s.ToolCalls, toolCall)
+	}
+	s.ToolOutcomes = append(s.ToolOutcomes, thread.ToolOutcomes...)
+	if thread.Cumulative == nil && len(thread.Responses) == 0 {
+		if s.UsageUnavailableReason == "" {
+			s.UsageUnavailableReason = fmt.Sprintf("Codex thread %s cannot be included: no token usage recorded", path)
+		}
+		return nil
 	}
 	s.SubagentRuns = append(s.SubagentRuns, run)
 	for _, response := range thread.Responses {

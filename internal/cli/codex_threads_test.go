@@ -23,25 +23,33 @@ func installCodexThread(t *testing.T, env map[string]string, id, fixture string)
 
 func TestCodexOverviewTotalsThreadUsageAndListsItsLog(t *testing.T) {
 	env, root := installCodexLive(t, finishedLog)
+	rootOnly := overviewJSON(t, env, codexLiveID)
+	assertMeasurement(t, findFinding(t, rootOnly, "tool-activity"), "subagent_tool_calls", 0, "derived")
 	thread := installCodexThread(t, env, codexChildID, "subagent")
+	review := installCodexThread(t, env, codexReviewID, "nested-review")
 	for _, ref := range []string{codexLiveID, root} {
 		t.Run(ref, func(t *testing.T) {
 			o := overviewJSON(t, env, ref)
-			if want := []string{root, thread}; !slices.Equal(o.Session.Logs, want) {
+			if want := []string{root, thread, review}; !slices.Equal(o.Session.Logs, want) {
 				t.Errorf("session.logs = %v, want %v", o.Session.Logs, want)
 			}
 			f := findFinding(t, o, "token-usage")
-			assertMeasurement(t, f, "total_tokens", 5500, "derived")
-			assertMeasurement(t, f, "subagent_runs", 1, "derived")
-			assertMeasurement(t, f, "subagent_total_tokens", 1000, "derived")
+			assertMeasurement(t, f, "total_tokens", 5700, "derived")
+			assertMeasurement(t, f, "subagent_runs", 2, "derived")
+			assertMeasurement(t, f, "subagent_total_tokens", 1200, "derived")
 			assertMeasurement(t, f, "main_thread_total_tokens", 4500, "derived")
-			assertMeasurement(t, findFinding(t, o, "tool-activity"), "tool_calls", 3, "derived")
-			assertMeasurement(t, findFinding(t, o, "failed-attempts"), "failed_calls", 1, "derived")
-			if o.Coverage.TurnsStarted != 2 {
-				t.Errorf("turns started = %d, want 2", o.Coverage.TurnsStarted)
+			tools := findFinding(t, o, "tool-activity")
+			assertMeasurement(t, tools, "tool_calls", 5, "derived")
+			assertMeasurement(t, tools, "subagent_tool_calls", 2, "derived")
+			assertMeasurement(t, findFinding(t, o, "failed-attempts"), "failed_calls", 2, "derived")
+			if o.Coverage != rootOnly.Coverage {
+				t.Errorf("coverage = %+v, want root coverage %+v", o.Coverage, rootOnly.Coverage)
 			}
 		})
 	}
+	selected := findFinding(t, overviewJSON(t, env, codexChildID), "tool-activity")
+	assertMeasurement(t, selected, "tool_calls", 1, "derived")
+	assertMeasurement(t, selected, "subagent_tool_calls", 0, "derived")
 }
 
 func TestCodexEvidenceNamesReviewThreadSource(t *testing.T) {
@@ -76,14 +84,31 @@ func TestCodexOverviewCountsForkAndNestedReviewOnce(t *testing.T) {
 	assertMeasurement(t, f, "subagent_runs", 2, "derived")
 	assertMeasurement(t, f, "subagent_total_tokens", 1200, "derived")
 	assertMeasurement(t, f, "main_thread_total_tokens", 4500, "derived")
+	tools := findFinding(t, o, "tool-activity")
+	assertMeasurement(t, tools, "tool_calls", 4, "derived")
+	assertMeasurement(t, tools, "subagent_tool_calls", 1, "derived")
+	assertMeasurement(t, findFinding(t, o, "failed-attempts"), "failed_calls", 1, "derived")
 }
 
-func TestCodexOverviewMakesTotalsUnavailableForAnIncompleteThread(t *testing.T) {
+func TestCodexOverviewMakesFindingsUnavailableForIncompleteThreadCoverage(t *testing.T) {
+	t.Run("current spawn coverage", checkCodexCurrentUnplacedSpawns)
+	t.Run("tool activity without token usage", func(t *testing.T) {
+		env, _ := installCodexLive(t, finishedLog)
+		thread := installCodexThread(t, env, codexChildID, "subagent")
+		rewriteCodexSpawnRoot(t, thread, `"type":"token_count"`, "")
+		o := overviewJSON(t, env, codexLiveID)
+		assertUnavailable(t, findFinding(t, o, "token-usage"), "total_tokens")
+		assertMeasurement(t, findFinding(t, o, "tool-activity"), "subagent_tool_calls", 1, "derived")
+		assertMeasurement(t, findFinding(t, o, "failed-attempts"), "failed_calls", 2, "derived")
+	})
+
 	for _, tc := range []struct{ name, reason string }{
 		{"unreadable", "records could not be read"},
 		{"unreadable metadata", "no readable session_meta record"},
 		{"unknown fork point", "subagent_history_start_ordinal 99"},
 		{"missing fork point", "has no subagent_history_start_ordinal"},
+		{"missing root membership", "no recorded root session_id"},
+		{"duplicate rollouts", "multiple rollouts record thread"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env, _ := installCodexLive(t, finishedLog)
@@ -99,14 +124,22 @@ func TestCodexOverviewMakesTotalsUnavailableForAnIncompleteThread(t *testing.T) 
 			case "unreadable metadata":
 				log = "{bad json\n"
 			case "unknown fork point":
-				log = strings.Replace(log, `"subagent_history_start_ordinal":2`, `"subagent_history_start_ordinal":99`, 1)
+				log = strings.Replace(log, `"subagent_history_start_ordinal":4`, `"subagent_history_start_ordinal":99`, 1)
 			case "missing fork point":
-				log = strings.Replace(log, `,"subagent_history_start_ordinal":2`, "", 1)
+				log = strings.Replace(log, `,"subagent_history_start_ordinal":4`, "", 1)
+			case "missing root membership":
+				log = strings.Replace(log, `,"session_id":"`+codexLiveID+`"`, "", 1)
+			case "duplicate rollouts":
+				installCodexThread(t, env, codexLateID, "subagent-fork")
 			}
 			if err := os.WriteFile(thread, []byte(log), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			o := overviewJSON(t, env, codexLiveID)
+			assertCodexThreadToolCoverageGap(t, o, tc.reason)
+			if tc.name == "unreadable" {
+				assertCodexThreadToolCoverageGap(t, overviewJSON(t, env, codexChildID), tc.reason)
+			}
 			f := findFinding(t, o, "token-usage")
 			for _, name := range []string{"total_tokens", "subagent_runs", "subagent_total_tokens", "main_thread_total_tokens"} {
 				assertUnavailable(t, f, name)
@@ -118,7 +151,7 @@ func TestCodexOverviewMakesTotalsUnavailableForAnIncompleteThread(t *testing.T) 
 	}
 }
 
-func TestCodexCurrentMakesTotalsUnavailableForUnplacedSpawns(t *testing.T) {
+func checkCodexCurrentUnplacedSpawns(t *testing.T) {
 	for _, tc := range []struct {
 		name, fixture, id, reason string
 	}{
@@ -142,8 +175,20 @@ func TestCodexCurrentMakesTotalsUnavailableForUnplacedSpawns(t *testing.T) {
 					t.Errorf("%s reason = %q, want request turn and %q", name, m.Reason, tc.reason)
 				}
 			}
-			assertMeasurement(t, findFinding(t, o, "tool-activity"), "tool_calls", 1, "derived")
+			assertCodexThreadToolCoverageGap(t, o, tc.reason)
 		})
+	}
+}
+
+func assertCodexThreadToolCoverageGap(t *testing.T, o overview, reason string) {
+	t.Helper()
+	for _, id := range []string{"tool-activity", "failed-attempts", "next-step"} {
+		f := findFinding(t, o, id)
+		for _, m := range f.Measurements {
+			if m.Basis != "unavailable" || !strings.Contains(m.Reason, reason) {
+				t.Errorf("%s.%s = %+v, want unavailable with %q", id, m.Name, m, reason)
+			}
+		}
 	}
 }
 
@@ -257,7 +302,6 @@ func TestCodexCurrentUsesTheDirectSpawnCallLine(t *testing.T) {
 	if want := []string{root, early}; !slices.Equal(o.Session.Logs, want) {
 		t.Errorf("session.logs = %v, want %v", o.Session.Logs, want)
 	}
-	assertMeasurement(t, findFinding(t, o, "tool-activity"), "tool_calls", 1, "derived")
 }
 
 func TestCodexCurrentPlacesNestedRunsByTheirRootSpawn(t *testing.T) {
@@ -275,4 +319,8 @@ func TestCodexCurrentPlacesNestedRunsByTheirRootSpawn(t *testing.T) {
 	if want := []string{root, early, nested}; !slices.Equal(o.Session.Logs, want) {
 		t.Errorf("session.logs = %v, want %v", o.Session.Logs, want)
 	}
+	tools := findFinding(t, o, "tool-activity")
+	assertMeasurement(t, tools, "tool_calls", 3, "derived")
+	assertMeasurement(t, tools, "subagent_tool_calls", 2, "derived")
+	assertMeasurement(t, tools, "calls:nested_tool", 1, "derived")
 }

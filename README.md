@@ -171,9 +171,9 @@ When `--limit` left rows out, a final `Showing N of M sessions.` line follows.
 | `turn-timing` | `timed_turns`, `total_turn_duration_ms`, `longest_turn_duration_ms`, `longest_turn_id`, from completed turns with available durations. The count and total are `derived`. The longest duration carries the winning turn’s `recorded` or `derived` basis. Observed activity adds `observed_activity_turns`, `total_observed_activity_ms`, `longest_observed_activity_ms`, `longest_observed_activity_turn_id`, and `injected_observed_activity_ms`. |
 | `token-usage` | `input_tokens`, `uncached_input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`; the split between subagent runs and the main thread: `subagent_runs`, `subagent_total_tokens`, `main_thread_total_tokens` (`derived`). |
 | `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log. For Claude Code, use the latest covered `cost-state` total (`recorded`), or sum legacy `costUSD` per distinct response (`derived`) when no snapshot is covered. Codex logs have no cost estimate. |
-| `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed), and `subagent_tool_calls` (Claude Code only, derived count of calls in subagent runs, zero when there are no run logs). |
-| `failed-attempts` | `failed_calls`, `failed_calls:<tool>` per tool, `repeated_failure_tools` (tools that failed at least twice in one turn or Claude Code subagent run), `subsequent_attempts`, `total_failure_to_subsequent_attempt_ms`, `longest_failure_to_subsequent_attempt_ms`, all `derived`; `permission_denials` (`recorded`), `permission_retries` (subsequent attempts after a denial, `derived`), `retry_overhead_tokens` (total tokens of the responses that issued subsequent attempts, `hypothesis`; `derived` 0 when no failure has a subsequent attempt). |
-| `next-step` | At most one suggestion, from the tools that failed at least twice in one turn or Claude Code subagent run. A tool denied at least twice in that scope gets a suggestion to pre-approve it (the most denied, if several); otherwise the tool with the most failed calls gets a suggestion to check why it fails. Ties go to the tool whose first failure came first. `potential_savings_tokens`: `retry_overhead_tokens` scoped to that tool's subsequent attempts (`hypothesis`). With no such tool, or with `failed-attempts` unavailable, the summary makes no suggestion and `potential_savings_tokens` is unavailable. Its evidence is that tool's failures and subsequent attempts. |
+| `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed), and `subagent_tool_calls` (derived count of calls in included Codex threads or Claude Code subagent runs, zero when none are included). |
+| `failed-attempts` | `failed_calls`, `failed_calls:<tool>` per tool, `repeated_failure_tools` (tools that failed at least twice in one main-session turn, Codex thread or Claude Code subagent run), `subsequent_attempts`, `total_failure_to_subsequent_attempt_ms`, `longest_failure_to_subsequent_attempt_ms`, all `derived`; `permission_denials` (`recorded`), `permission_retries` (subsequent attempts after a denial, `derived`), `retry_overhead_tokens` (total tokens of the responses that issued subsequent attempts, `hypothesis`; `derived` 0 when no failure has a subsequent attempt). |
+| `next-step` | At most one suggestion, from the tools that failed at least twice in one main-session turn, Codex thread or Claude Code subagent run. A tool denied at least twice in that scope gets a suggestion to pre-approve it (the most denied, if several); otherwise the tool with the most failed calls gets a suggestion to check why it fails. Ties go to the tool whose first failure came first. `potential_savings_tokens`: `retry_overhead_tokens` scoped to that tool's subsequent attempts (`hypothesis`). With no such tool, or with `failed-attempts` unavailable, the summary makes no suggestion and `potential_savings_tokens` is unavailable. Its evidence is that tool's failures and subsequent attempts. |
 
 Token totals come from the highest cumulative count in the log, which is
 `recorded`. Codex can repeat cumulative events, so Rundown never sums them.
@@ -313,8 +313,10 @@ and Claude Code track endpoints.
   spawning call and turn in its immediate parent. When a call or turn is
   unknown, the evidence says which link is missing and whole-session
   totals still include the run.
-  Coverage, turns, tools and failures describe the selected log. An overview
-  of a thread by id or path covers only that thread.
+  Each included thread also contributes its own tool calls and outcomes.
+  `subagent_tool_calls` counts the calls from the attached logs. Coverage
+  and turns describe the selected log. An overview of a thread by id or path
+  covers only that thread and reports zero attached calls.
 - The token totals and main-thread split are unavailable when an attached
   thread cannot be read or its fork point is unknown. Unreadable rollout
   metadata also makes totals unavailable when thread membership cannot be
@@ -324,20 +326,27 @@ and Claude Code track endpoints.
   verified spawn links back to that root call. A spawn output can establish
   the link after the cutoff. The token totals and split are unavailable with
   a reason if any run cannot be placed, including a review thread with no
-  recorded spawn link.
+  recorded spawn link. The same cutoff applies to thread tool activity.
+  Unverified thread discovery, identity, records, fork points or required
+  spawn links make `tool-activity`, `failed-attempts` and `next-step`
+  unavailable with a reason. A readable thread can contribute tool
+  activity even when its token usage is unavailable.
 - A failed call is a tool item with `item.status: "failed"`, or a
   `function_call_output` or `custom_tool_call_output` whose header begins
   with the line `Script failed` or reports a nonzero
   `Process exited with code N`. Rundown checks string and text-list outputs
   ahead of `Output:`. An output links to its call by `call_id`. A failed item
-  links to the single call in its turn still awaiting output. If a failure
-  cannot be linked to a call, the finding is unavailable. When a call records
-  both signals, it counts once and timing starts at the first failure.
+  links to the single call in its turn still awaiting output. Both links
+  stay within one log. If a failure cannot be linked to a call,
+  `failed-attempts` and `next-step` are unavailable with a reason. When a
+  call records both signals, it counts once and timing starts at the first
+  failure.
 - Output failures feed `failed-attempts`. `failed_tool_items` counts items
   recorded as failed.
-- Subsequent attempts, timing and evidence follow the Claude Code rules
-  above, with turns bounded by `task_started` and `task_complete` or
-  `turn_aborted`.
+- The subsequent attempt is the first later same-tool call in the same
+  main-session turn or Codex thread. Repeated failures use the same scope.
+  Main-session turns are bounded by `task_started` and `task_complete` or
+  `turn_aborted`. Thread evidence cites the thread log and line.
 - Codex records no permission denial signal and does not link a call to the
   response that issued it, so `permission_denials`, `permission_retries`,
   `retry_overhead_tokens` and `potential_savings_tokens` are unavailable.
@@ -433,9 +442,9 @@ percentages or ranking.
 | `rows[].cells[]` | One per session, in ref order: that session's `value`, `basis`, and `reason` when unavailable. |
 | `rows[].cells[].absent` | `true` when that session reports no measurement of that name, such as `failed_calls:<tool>` for a tool it never called. `value` is `null`. Absent is not zero. |
 | `rows[].differs` | `true` only when every cell holds an available value and the values are not all equal. |
-| `recurring.tools[]` | Each tool that failed at least twice in one turn or Claude Code subagent run in 2 or more covered sessions, sorted by name. Tool names match as recorded; Codex and Claude Code names are not mapped to each other. |
+| `recurring.tools[]` | Each tool that failed at least twice in one main-session turn, Codex thread or Claude Code subagent run in 2 or more covered sessions, sorted by name. Tool names match as recorded; Codex and Claude Code names are not mapped to each other. |
 | `recurring.tools[].tool` | The recorded tool name. |
-| `recurring.tools[].sessions[]` | Each session where that tool failed at least twice in one turn or Claude Code subagent run, in ref order: `id`, `repeated_failures` (that tool's failed calls in the turns or runs where it failed at least twice, `derived`) and `evidence_command` (that session's `failed-attempts` evidence command). |
+| `recurring.tools[].sessions[]` | Each session where that tool failed at least twice in one main-session turn, Codex thread or Claude Code subagent run, in ref order: `id`, `repeated_failures` (that tool's failed calls in the turns or runs where it failed at least twice, `derived`) and `evidence_command` (that session's `failed-attempts` evidence command). |
 | `recurring.not_covered[]` | Each session whose `failed-attempts` finding is unavailable, in ref order: `id` and `reason`. It counts toward no tool. |
 
 Text output renders the same rows: `- <name> (<unit>): <cell> | <cell>`, each

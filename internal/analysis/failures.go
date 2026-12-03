@@ -14,21 +14,32 @@ type failure struct {
 	outcome     ToolOutcome
 	diagnostics *ToolOutcome
 	call        ToolCall
+	scope       failureScope
 	attempt     *ToolCall
 }
 
 type failureScope struct {
-	turn *Turn
-	run  *SubagentRun
+	turn   *Turn
+	run    *SubagentRun
+	thread string
 }
 
-func (c ToolCall) failureScope() failureScope {
+func (s *Session) failureScope(c ToolCall) failureScope {
+	if s.Agent == "codex" && (s.Thread || c.Run != nil) {
+		return failureScope{thread: c.Log}
+	}
 	return failureScope{turn: c.Turn, run: c.Run}
 }
 
 func (s *Session) failureScopeLabel() string {
+	if s.Thread {
+		return "thread"
+	}
 	for _, c := range s.ToolCalls {
 		if c.Run != nil {
+			if s.Agent == "codex" {
+				return "turn or thread"
+			}
 			return "turn or subagent run"
 		}
 	}
@@ -170,12 +181,19 @@ func linkFailures(s *Session) ([]failure, string) {
 	type callKey struct{ log, id string }
 	calls := map[callKey]int{}
 	for i, c := range s.ToolCalls {
-		if c.ID != "" {
-			calls[callKey{c.Log, c.ID}] = i
+		if c.ID == "" {
+			continue
+		}
+		key := callKey{c.Log, c.ID}
+		if _, exists := calls[key]; exists && s.Agent == "codex" {
+			calls[key] = -1
+		} else {
+			calls[key] = i
 		}
 	}
 	var failures []failure
 	failed, unlinked := 0, 0
+	ambiguous := false
 	// A call can record more than one failure, such as a failed item and a
 	// non-zero exit code; it counts once, from its first.
 	const unlinkedFailure = -1
@@ -195,7 +213,8 @@ func linkFailures(s *Session) ([]failure, string) {
 		}
 		failed++
 		callIndex, ok := calls[key]
-		if o.CallID == "" || !ok {
+		if o.CallID == "" || !ok || callIndex < 0 {
+			ambiguous = ambiguous || callIndex < 0
 			if o.CallID != "" {
 				seen[key] = unlinkedFailure
 			}
@@ -207,16 +226,19 @@ func linkFailures(s *Session) ([]failure, string) {
 		if hasDiagnostics {
 			fl.diagnostics = o
 		}
-		scope := fl.call.failureScope()
+		fl.scope = s.failureScope(fl.call)
 		for j := range s.ToolCalls {
 			c := &s.ToolCalls[j]
-			if scope != (failureScope{}) && c.failureScope() == scope && c.Name == fl.call.Name &&
-				c.Log == o.Log && c.Line > o.Line {
+			if c.Log == o.Log && c.Line > o.Line && c.Name == fl.call.Name &&
+				fl.scope != (failureScope{}) && s.failureScope(*c) == fl.scope {
 				fl.attempt = c
 				break
 			}
 		}
 		failures = append(failures, fl)
+	}
+	if ambiguous {
+		return nil, fmt.Sprintf("%d of %d failed tool results could not be linked to a unique recorded tool call", unlinked, failed)
 	}
 	if unlinked > 0 {
 		return nil, fmt.Sprintf("%d of %d failed tool results link to no recorded tool call", unlinked, failed)
@@ -231,7 +253,7 @@ func linkFailures(s *Session) ([]failure, string) {
 func repeatedTools(failures []failure, deniedOnly bool) map[string]int {
 	perScope := map[failureScope]map[string]int{}
 	for _, fl := range failures {
-		scope := fl.call.failureScope()
+		scope := fl.scope
 		if scope == (failureScope{}) || (deniedOnly && fl.outcome.DenialSource == "") {
 			continue
 		}
@@ -259,7 +281,9 @@ func failureEvidence(fl failure) []EvidenceItem {
 	}
 	if fl.attempt == nil {
 		scope := "turn"
-		if fl.call.Run != nil {
+		if fl.scope.thread != "" {
+			scope = "thread"
+		} else if fl.scope.run != nil {
 			scope = "subagent run"
 		}
 		return []EvidenceItem{fl.evidence(fmt.Sprintf("%s call %s %s; no subsequent attempt in its %s",

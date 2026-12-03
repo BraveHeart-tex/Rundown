@@ -558,9 +558,7 @@ func toolActivity(s *Session) Finding {
 		f.Measurements = []Measurement{
 			unavailable("tool_calls", "calls", r),
 			unavailable("failed_tool_items", "items", r),
-		}
-		if s.Agent == "claude-code" {
-			f.Measurements = append(f.Measurements, unavailable("subagent_tool_calls", "calls", r))
+			unavailable("subagent_tool_calls", "calls", r),
 		}
 		return f
 	}
@@ -594,9 +592,7 @@ func toolActivity(s *Session) Finding {
 	}
 	f.Measurements = append(f.Measurements, Measurement{Name: "failed_tool_items", Value: failed, Unit: "items", Basis: Derived})
 
-	if s.Agent == "claude-code" {
-		f.Measurements = append(f.Measurements, Measurement{Name: "subagent_tool_calls", Value: subagentCalls, Unit: "calls", Basis: Derived})
-	}
+	f.Measurements = append(f.Measurements, Measurement{Name: "subagent_tool_calls", Value: subagentCalls, Unit: "calls", Basis: Derived})
 
 	if len(s.ToolCalls) == 0 {
 		f.Summary = "No tool calls recorded."

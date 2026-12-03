@@ -202,8 +202,7 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 	return read(path, before, nil)
 }
 
-// A spawn index requests usage and spawn attribution for attachment.
-// Other tool activity stays on the selected log's normal read path.
+// A non-nil spawn index also collects spawn attribution for thread attachment.
 func read(path string, before int, spawns spawnIndex) (*analysis.Session, error) {
 	start, unmatched, err := forkPoint(path)
 	if err != nil {
@@ -347,11 +346,12 @@ func read(path string, before int, spawns spawnIndex) (*analysis.Session, error)
 					recordCumulative(s, ref, *p.Info.TotalTokenUsage)
 				}
 			case "item_completed":
-				if spawns == nil && p.Item != nil && p.Item.Status != "" {
+				if p.Item != nil && p.Item.Status != "" {
 					o := analysis.ToolOutcome{Ref: ref, Kind: p.Item.Type, Failed: p.Item.Status == "failed"}
 					// Items carry no call_id. A failed item links to the
-					// call awaiting its output, when exactly one is.
-					if o.Failed && len(open) == 1 {
+					// call awaiting its output in the item's turn.
+					inTurn := p.TurnID == "" || (current != nil && p.TurnID == current.ID)
+					if o.Failed && inTurn && len(open) == 1 {
 						for id := range open {
 							o.CallID = id
 						}
@@ -362,7 +362,6 @@ func read(path string, before int, spawns spawnIndex) (*analysis.Session, error)
 		case "response_item":
 			if spawns != nil {
 				spawns.record(p, ref, current)
-				continue
 			}
 			if toolCallTypes[p.Type] {
 				name := p.Name
@@ -387,6 +386,9 @@ func read(path string, before int, spawns spawnIndex) (*analysis.Session, error)
 	}
 	if s.RecordsRead == 0 && before == 0 {
 		return nil, fmt.Errorf("%s contains no Codex log records", path)
+	}
+	if s.Thread && s.RecordsSkipped > 0 {
+		s.ToolActivityUnavailableReason = fmt.Sprintf("%d records could not be read", s.RecordsSkipped)
 	}
 	return s, nil
 }

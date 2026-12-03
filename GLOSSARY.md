@@ -23,13 +23,13 @@ An approximate dollar amount for session usage supplied by the coding agent in i
 A conversation as identified by the coding agent. Resuming that conversation continues the same session.
 
 **Thread**:
-A session the coding agent started on another session's behalf, such as a Codex subagent or review thread. Listings and `last` skip it; it resolves only by id, id prefix or log path.
+A session the coding agent started on another session's behalf, such as a Codex subagent or review thread. Listings and `last` skip it. It resolves by id, id prefix or log path. Its own tool activity and token usage count toward the root session when the report includes it.
 
 **Subagent run**:
-One subagent's work that the coding agent logs apart from the main thread of the same session, such as a Claude Code subagent log. Its token usage and recorded Claude Code tool activity count toward the session's totals.
+One subagent's work that the coding agent logs apart from the main thread of the same session, such as a Claude Code subagent log. Its token usage and recorded tool activity count toward the session's totals.
 
 **Subsequent attempt**:
-The next call of the same tool after that tool failed in the same turn or Claude Code subagent run. Whether it retries the failure is a hypothesis.
+The next call of the same tool after a failure in the same main-session turn, Codex thread or Claude Code subagent run. Whether it retries the failure is a hypothesis.
 
 **Permission denial**:
 A tool call the developer or the agent's approval policy refused, as recorded by the source log.

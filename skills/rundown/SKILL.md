@@ -72,6 +72,11 @@ reason given for the unavailable token and tool findings.
 
 ## Result meanings
 
+- Codex root overviews count each included subagent and review thread's own
+  tool calls and outcomes. `subagent_tool_calls` counts the attached calls.
+  For `current`, inclusion follows the root spawn cutoff. A directly selected
+  thread covers its own work. Check the reason when thread coverage makes the
+  tool findings unavailable.
 - Lead with each finding's `summary`, then the measurements the user asked about.
 - `basis` grades each measurement: `recorded` is from the log, `derived` is calculated
   from recorded values, `hypothesis` rests on an assumption the log does not record,
@@ -96,8 +101,8 @@ reason given for the unavailable token and tool findings.
   covered, older logs can supply a sum of assistant `costUSD` values
   (`derived`). Use the reported reason when the estimate is unavailable.
 - `failed-attempts` pairs each failed call with the next call of the same tool in its
-  turn or Claude Code subagent run. Call it a subsequent attempt. Whether it retries
-  the failure is a hypothesis.
+  main-session turn, Codex thread or Claude Code subagent run. Call it a
+  subsequent attempt. Whether it retries the failure is a hypothesis.
 - In Claude Code JSON evidence for `failed-attempts` and `next-step`, cite the
   denied result's `denial_source`. The values are `user`, `auto_mode`,
   `safety_check`, and `auto_mode_no_verdict`.
