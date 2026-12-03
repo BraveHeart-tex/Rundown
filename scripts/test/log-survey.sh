@@ -40,6 +40,35 @@ check "codex --grep" "1 response_item:function_call_output
 Read 1 logs, 3 records, 1 skipped lines" \
 	"$("$survey" codex --grep 'Process exited with code [1-9]' "$tmp/codex" 2>&1)"
 
+# Count reads of the selected log at the reader boundary without changing its contents.
+mkdir "$tmp/read-probe"
+cat >"$tmp/read-probe/grep" <<'SH'
+#!/bin/sh
+for arg do
+	if [ "$arg" = "$SURVEY_PROBE_LOG" ]; then
+		printf 'read\n' >>"$SURVEY_PROBE_READS"
+	fi
+done
+exec "$SURVEY_REAL_GREP" "$@"
+SH
+chmod +x "$tmp/read-probe/grep"
+: >"$tmp/reads"
+real_grep=$(command -v grep)
+check "repeated --grep counts overlapping matches in argument order" "$(cat <<'WANT'
+--grep 1
+1 response_item:function_call
+1 response_item:function_call_output
+--grep 2
+1 event_msg:item_completed:McpToolCall
+1 response_item:function_call
+1 response_item:function_call_output
+Read 1 logs, 3 records, 1 skipped lines
+WANT
+)" "$(PATH="$tmp/read-probe:$PATH" SURVEY_REAL_GREP="$real_grep" \
+	SURVEY_PROBE_LOG="$tmp/codex/2026/11/01/rollout.jsonl" SURVEY_PROBE_READS="$tmp/reads" \
+	"$survey" codex --grep function_call --grep 'call_[[:digit:]]|item_completed' "$tmp/codex" 2>&1)"
+check "repeated --grep reads the selected log once" read "$(cat "$tmp/reads")"
+
 mkdir -p "$tmp/home-unused/sessions"
 cp "$tmp/codex/2026/11/01/rollout.jsonl" "$tmp/home-unused/sessions/"
 check "codex default root" "1 response_item:function_call_output
@@ -138,6 +167,14 @@ for mode in default grep field; do
 done
 check "--grep with no raw matches" "Read 1 logs, 1 records, 0 skipped lines" \
 	"$("$survey" codex --recent 1 --grep '^no-match$' "$tmp/recent" 2>&1)"
+check "repeated --grep keeps an empty group when filtering recent logs by kind" "$(cat <<'WANT'
+--grep 1
+--grep 2
+1 response_item
+Read 2 logs, 2 records, 0 skipped lines
+WANT
+)" "$("$survey" codex --grep '^no-match$' --grep 'response_item|event_msg' \
+	--recent 2 --kind '^response_item$' "$tmp/recent" 2>&1)"
 "$survey" codex --recent 1 "$tmp/empty-missing" >"$tmp/out" 2>"$tmp/err"
 check "--recent with no discovered logs" "1 log-survey: no .jsonl logs under: $tmp/empty-missing" \
 	"$? $(cat "$tmp/err")"
@@ -147,9 +184,13 @@ check "--recent without logs leaves stdout empty" "" "$(cat "$tmp/out")"
 check "--recent with --where exits 2" 2 "$?"
 check "--recent with --where leaves stdout empty" "" "$(cat "$tmp/out")"
 
-"$survey" codex --grep '[' "$tmp/recent" >"$tmp/out" 2>"$tmp/err"
-check "failed grep has a fixed diagnostic" "1 log-survey: could not read logs" "$? $(cat "$tmp/err")"
-check "failed grep leaves no read totals" "" "$(cat "$tmp/out")"
+: >"$tmp/reads"
+PATH="$tmp/read-probe:$PATH" SURVEY_REAL_GREP="$real_grep" \
+	SURVEY_PROBE_LOG="$tmp/codex/2026/11/01/rollout.jsonl" SURVEY_PROBE_READS="$tmp/reads" \
+	"$survey" codex --grep function_call --grep '[' "$tmp/codex" >"$tmp/out" 2>"$tmp/err"
+check "invalid second --grep exits 2 with a fixed diagnostic" "2 log-survey: invalid grep pattern" "$? $(cat "$tmp/err")"
+check "invalid second --grep leaves stdout empty" "" "$(cat "$tmp/out")"
+check "invalid second --grep does not read the selected log" "" "$(cat "$tmp/reads")"
 
 # Unknown keys collapse by rendered path and JSON type, once per record.
 cat >"$tmp/paths.jsonl" <<'LOG'
@@ -279,22 +320,26 @@ LOG
 mkdir "$tmp/bin"
 cat >"$tmp/bin/grep" <<'SH'
 #!/bin/sh
+if [ "$4" = /dev/null ]; then
+	exec "$SURVEY_REAL_GREP" "$@"
+fi
 printf '%s\n' '{"type":"session_meta","payload":{},"timestamp":"SENTINEL_PARTIAL"}'
 printf '%s\n' 'SENTINEL_READ_ERROR' >&2
 exit 2
 SH
 chmod +x "$tmp/bin/grep"
-for mode in default grep field; do
+for mode in default grep repeated-grep field; do
 	set --
 	case $mode in
 	grep) set -- --grep SENTINEL ;;
+	repeated-grep) set -- --grep SENTINEL --grep 'KIND|MALFORMED' ;;
 	field) set -- --field type ;;
 	esac
 	"$survey" codex "$@" "$tmp/sentinels.jsonl" >"$tmp/out" 2>"$tmp/err"
 	check "$mode exits successfully" 0 "$?"
 	check "$mode does not expose raw log text" "" "$(grep -h SENTINEL "$tmp/out" "$tmp/err")"
 	check "$mode skips malformed records silently" "" "$(cat "$tmp/err")"
-	PATH="$tmp/bin:$PATH" "$survey" codex "$@" "$tmp/sentinels.jsonl" >"$tmp/out" 2>"$tmp/err"
+	PATH="$tmp/bin:$PATH" SURVEY_REAL_GREP="$real_grep" "$survey" codex "$@" "$tmp/sentinels.jsonl" >"$tmp/out" 2>"$tmp/err"
 	code=$?
 	check "$mode read failure has fixed diagnostic" "1 log-survey: could not read logs" "$code $(cat "$tmp/err")"
 	check "$mode read failure has empty stdout" "" "$(cat "$tmp/out")"

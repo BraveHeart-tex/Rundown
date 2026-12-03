@@ -3,7 +3,7 @@
 set -uo pipefail
 
 usage() {
-	echo "usage: scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--recent <n>] [--grep <ERE> | --field <path> | --where <jq filter> ... [--block <type>] [--jobs <n>]] [dir|file ...]" >&2
+	echo "usage: scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--recent <n>] [--grep <ERE> ... | --field <path> | --where <jq filter> ... [--block <type>] [--jobs <n>]] [dir|file ...]" >&2
 	exit 2
 }
 
@@ -17,7 +17,7 @@ claude) default=$HOME/.claude/projects ;;
 esac
 
 mode=shape
-pattern=
+patterns=()
 field=
 recent=
 filters=()
@@ -40,9 +40,9 @@ while [ $# -gt 0 ]; do
 		recent=${BASH_REMATCH[1]}
 		;;
 	--grep)
-		[ $# -ge 2 ] && [ "$mode" = shape ] || usage
+		[ $# -ge 2 ] && { [ "$mode" = shape ] || [ "$mode" = grep ]; } || usage
 		mode=grep
-		pattern=$2
+		patterns+=("$2")
 		;;
 	--field)
 		[ $# -ge 2 ] && [ "$mode" = shape ] || usage
@@ -70,6 +70,16 @@ while [ $# -gt 0 ]; do
 done
 
 [ -z "$jobs$block" ] || [ "$mode" = where ] || usage
+
+if [ "$mode" = grep ]; then
+	for pattern in "${patterns[@]}"; do
+		grep -haE -- "$pattern" /dev/null >/dev/null 2>&1
+		case $? in
+		0|1) ;;
+		*) echo 'log-survey: invalid grep pattern' >&2; exit 2 ;;
+		esac
+	done
+fi
 
 worker_dir=$(cd "$(dirname -- "$0")" && pwd)/log-survey
 query=$worker_dir/records.jq
@@ -164,11 +174,18 @@ report() {
 
 survey_pass() {
 	if [ "$mode" = grep ]; then
-		# Use the same inputs for raw ERE matching and unfiltered accounting.
+		# Read the selected logs once for all raw ERE matches and unfiltered accounting.
+		local index=0 pattern
 		snapshot_dir=$(mktemp -d) || return 1
 		trap 'rm -rf -- "$snapshot_dir"' EXIT
 		matching_lines '' "${files[@]}" >"$snapshot_dir/lines" || return 1
-		matching_lines "$pattern" "$snapshot_dir/lines" | report grep || return 1
+		for pattern in "${patterns[@]}"; do
+			index=$((index + 1))
+			if [ "${#patterns[@]}" -gt 1 ]; then
+				printf '%s\n' "--grep $index"
+			fi
+			matching_lines "$pattern" "$snapshot_dir/lines" | report grep || return 1
+		done
 		report tally <"$snapshot_dir/lines"
 	else
 		matching_lines '' "${files[@]}" | report "$mode"
@@ -186,7 +203,7 @@ else
 	# Each group starts with a count and ends with indented field paths.
 	matches=false
 	while IFS= read -r line; do
-		if [[ $line == 'Read '* ]]; then
+		if [[ $line == 'Read '* || $line == '--grep '* ]]; then
 			printf '%s\n' "$line"
 			continue
 		fi

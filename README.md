@@ -478,12 +478,15 @@ cutoff-unavailable and duplicate-session outcomes.
 ### Surveying log shapes
 
 `scripts/log-survey.sh <codex|claude>` reports counts and JSON types using a
-reviewed schema vocabulary. Use `--grep <ERE>` to count line matches,
-`--field <path>` to count field presence, or repeated `--where <jq filter>`
-to count predicate outcomes in one pass. Use `--kind <ERE>` in any mode to
+reviewed schema vocabulary. Repeat `--grep <ERE>` to count raw-line matches
+by rendered kind in numbered groups from one read of the selected logs.
+A single pattern prints counts without a group heading. Use `--field <path>`
+to count field presence or repeated `--where <jq filter>` to count predicate
+outcomes in one pass. Use `--kind <ERE>` in any mode to
 filter by the rendered kind label. In the default, grep, and field modes,
 use `--recent <n>` to survey up to the newest `n` logs. These modes end with
-a read-count line covering the selected logs before filters.
+a shared read-count line covering the selected logs before filters.
+An invalid grep pattern exits 2 with empty stdout.
 
 Add `--block <type>` to evaluate individual content blocks of that exact type.
 In block mode, `.` is the block, `text` returns its normalized text, and counts

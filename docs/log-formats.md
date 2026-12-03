@@ -161,7 +161,7 @@ Use the survey to inspect log structure. Build fixtures by hand from the shapes 
 with sanitized ids, paths and text ([engineering](engineering.md#behavioral-tests)).
 
 ```sh
-scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--recent <n>] [--grep <ERE> | --field <path> | --where <jq filter> ... [--block <type>] [--jobs <n>]] [dir|file ...]
+scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--recent <n>] [--grep <ERE> ... | --field <path> | --where <jq filter> ... [--block <type>] [--jobs <n>]] [dir|file ...]
 ```
 
 - The default mode counts records by rendered kind and counts each rendered
@@ -174,8 +174,14 @@ scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--recent <n>] [--grep <ERE>
   A missing top-level type, an unlisted value or a non-string value renders
   as `<unlisted>`.
 - `--kind <ERE>` matches the rendered label in every mode.
-- `--grep <ERE>` counts records whose raw JSON lines match the expression.
-  `--field <path>` reports `<with> of <records> <kind>` among records with
+- `--grep <ERE>` counts each record once per POSIX extended regular expression
+  that matches its raw JSON line. Repeat the flag to count each pattern by
+  rendered kind from one read of the selected logs. Groups start with
+  `--grep <number>` in argument order, including groups with no matching
+  records. A single pattern omits the heading. The survey validates all grep
+  patterns before reading logs. An invalid pattern exits 2 with
+  `log-survey: invalid grep pattern` on stderr and empty stdout.
+- `--field <path>` reports `<with> of <records> <kind>` among records with
   the field's parent object. Use dot-separated keys for this mode.
 - In the default, `--grep` and `--field` modes, `--recent <n>` selects
   up to `n` discovered logs by descending modification time, with ties
