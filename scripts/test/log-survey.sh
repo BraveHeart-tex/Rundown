@@ -69,6 +69,115 @@ WANT
 	"$survey" codex --grep function_call --grep 'call_[[:digit:]]|item_completed' "$tmp/codex" 2>&1)"
 check "repeated --grep reads the selected log once" read "$(cat "$tmp/reads")"
 
+# Read once while counting two paths in argument order and kinds in lexical order.
+: >"$tmp/reads"
+check "repeat --by groups from one read" "$(cat <<'WANT'
+--by 1
+1 event_msg:item_completed:McpToolCall item_completed
+1 response_item:function_call function_call
+1 response_item:function_call_output function_call_output
+--by 2
+1 event_msg:item_completed:McpToolCall event_msg
+1 response_item:function_call response_item
+1 response_item:function_call_output response_item
+WANT
+)" "$(PATH="$tmp/read-probe:$PATH" SURVEY_REAL_GREP="$real_grep" \
+	SURVEY_PROBE_LOG="$tmp/codex/2026/11/01/rollout.jsonl" SURVEY_PROBE_READS="$tmp/reads" \
+	"$survey" codex --by .payload.type --by type "$tmp/codex" 2>&1)"
+check "repeat --by reads the selected log once" read "$(cat "$tmp/reads")"
+check "--by filters by rendered kind" "--by 1
+1 event_msg:item_completed:McpToolCall item_completed
+--by 2
+1 event_msg:item_completed:McpToolCall event_msg" \
+	"$("$survey" codex --kind '^event_msg:' --by payload.type --by type "$tmp/codex" 2>&1)"
+
+# Listed values are source- and path-specific.
+cat >"$tmp/hist-codex.jsonl" <<'LOG'
+{"type":"session_meta","payload":{"item":{"status":"failed"},"status":"failed"}}
+{"type":"session_meta","payload":{"item":{"status":"end_turn"}}}
+LOG
+cat >"$tmp/hist-claude.jsonl" <<'LOG'
+{"type":"assistant","message":{"stop_reason":"end_turn","role":"end_turn"}}
+{"type":"assistant","message":{"stop_reason":"failed"}}
+LOG
+check "codex --by uses the exact value path" "--by 1
+1 session_meta <unlisted>
+1 session_meta failed
+--by 2
+1 session_meta <unlisted>
+1 session_meta null" \
+	"$("$survey" codex --by payload.item.status --by payload.status "$tmp/hist-codex.jsonl" 2>&1)"
+check "claude --by uses the exact value path" "--by 1
+1 assistant <unlisted>
+1 assistant end_turn
+--by 2
+1 assistant <unlisted>
+1 assistant null" \
+	"$("$survey" claude --by message.stop_reason --by message.role "$tmp/hist-claude.jsonl" 2>&1)"
+
+# Cover type buckets and the shared null bucket for missing and unreachable paths.
+cat >"$tmp/hist-types.jsonl" <<'LOG'
+{"type":"session_meta","payload":{"value":false}}
+{"type":"session_meta","payload":{"value":12}}
+{"type":"session_meta","payload":{"value":true}}
+{"type":"session_meta","payload":{"value":[1]}}
+{"type":"session_meta","payload":{"value":null}}
+{"type":"session_meta","payload":{}}
+{"type":"session_meta","payload":[]}
+LOG
+check "--by groups scalar and array types" "--by 1
+1 session_meta <array>
+1 session_meta <number>
+1 session_meta false
+3 session_meta null
+1 session_meta true" \
+	"$("$survey" codex --by payload.value "$tmp/hist-types.jsonl" 2>&1)"
+
+# One reviewed immediate key and one collapsed bucket for two unknown keys.
+cat >"$tmp/hist-vocab" <<'VOCAB'
+codex value type session_meta
+codex path payload.details.reviewed.child
+codex path payload.other.PRIVATE_KEY_A
+claude path payload.details.PRIVATE_KEY_B
+VOCAB
+cat >"$tmp/hist-objects.jsonl" <<'LOG'
+{"type":"session_meta","payload":{"details":{"reviewed":null,"PRIVATE_KEY_A":"PRIVATE_VALUE","PRIVATE_KEY_B":1}}}
+{"type":"session_meta","payload":{"details":{}}}
+LOG
+LOG_SURVEY_VOCAB="$tmp/hist-vocab" "$survey" codex --by payload.details \
+	"$tmp/hist-objects.jsonl" >"$tmp/out" 2>"$tmp/err"
+check "--by counts reviewed keys and collapses unknown keys" "--by 1
+1 session_meta reviewed
+1 session_meta {?}" "$(cat "$tmp/out")"
+check "object histogram does not expose private keys or values" "" "$(grep -h PRIVATE_ "$tmp/out" "$tmp/err")"
+
+# Reject invalid arguments before discovering or reading logs.
+cat >"$tmp/read-probe/find" <<'SH'
+#!/bin/sh
+printf 'find\n' >>"$SURVEY_PROBE_READS"
+exec "$SURVEY_REAL_FIND" "$@"
+SH
+chmod +x "$tmp/read-probe/find"
+real_find=$(command -v find)
+: >"$tmp/reads"
+for invalid in path array predicates grep field recent block jobs; do
+	case $invalid in
+	path) set -- --by payload..type ;;
+	array) set -- --by 'payload.content[].type' ;;
+	predicates) set -- --where true --by type --where true ;;
+	grep) set -- --by type --grep x ;;
+	field) set -- --field type --by type ;;
+	recent) set -- --recent 1 --by type ;;
+	block) set -- --by type --block text ;;
+	jobs) set -- --jobs 2 --by type ;;
+	esac
+	PATH="$tmp/read-probe:$PATH" SURVEY_REAL_GREP="$real_grep" \
+		SURVEY_REAL_FIND="$real_find" SURVEY_PROBE_LOG="$tmp/hist-types.jsonl" SURVEY_PROBE_READS="$tmp/reads" \
+		"$survey" codex "$@" "$tmp/hist-types.jsonl" >"$tmp/out" 2>"$tmp/err"
+	check "invalid --by $invalid exits before output" "2 0" "$? $(wc -c <"$tmp/out" | tr -d ' ')"
+done
+check "invalid --by arguments leave the log unread" "" "$(cat "$tmp/reads")"
+
 mkdir -p "$tmp/home-unused/sessions"
 cp "$tmp/codex/2026/11/01/rollout.jsonl" "$tmp/home-unused/sessions/"
 check "codex default root" "1 response_item:function_call_output

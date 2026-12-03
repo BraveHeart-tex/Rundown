@@ -3,7 +3,7 @@
 set -uo pipefail
 
 usage() {
-	echo "usage: scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--recent <n>] [--grep <ERE> ... | --field <path> | --where <jq filter> ... [--block <type>] [--jobs <n>]] [dir|file ...]" >&2
+	echo "usage: scripts/log-survey.sh <codex|claude> [--kind <ERE>] [[--recent <n>] [--grep <ERE> ... | --field <path>] | [--by <path> ...] [--where <jq filter> ... [--block <type>] [--jobs <n>]]] [dir|file ...]" >&2
 	exit 2
 }
 
@@ -21,10 +21,12 @@ patterns=()
 field=
 recent=
 filters=()
+by_paths=()
 block=
 jobs=
 filter_kind=false
 kind_pattern=
+key_path='^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$'
 while [ $# -gt 0 ]; do
 	case $1 in
 	--kind)
@@ -48,11 +50,18 @@ while [ $# -gt 0 ]; do
 		[ $# -ge 2 ] && [ "$mode" = shape ] || usage
 		mode=field
 		field=${2#.}
-		[[ $field =~ ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$ ]] || usage
+		[[ $field =~ $key_path ]] || usage
+		;;
+	--by)
+		[ $# -ge 2 ] && { [ "$mode" = shape ] || [ "$mode" = where ] || [ "$mode" = by ]; } || usage
+		mode=by
+		path=${2#.}
+		[[ $path =~ $key_path ]] || usage
+		by_paths+=("$path")
 		;;
 	--where)
-		[ $# -ge 2 ] && { [ "$mode" = shape ] || [ "$mode" = where ]; } || usage
-		mode=where
+		[ $# -ge 2 ] && { [ "$mode" = shape ] || [ "$mode" = where ] || [ "$mode" = by ]; } || usage
+		[ "$mode" = by ] || mode=where
 		filters+=("$2")
 		;;
 	--block)
@@ -69,7 +78,14 @@ while [ $# -gt 0 ]; do
 	shift 2
 done
 
-[ -z "$jobs$block" ] || [ "$mode" = where ] || usage
+[ -z "$jobs$block" ] || [ -n "${filters[0]+set}" ] || usage
+by='[]'
+if [ "$mode" = by ]; then
+	[ -z "$recent" ] && [ -z "${filters[1]+set}" ] || usage
+	# Validated keys contain no JSON escapes.
+	printf -v by '"%s",' "${by_paths[@]}"
+	by="[${by%,}]"
+fi
 
 if [ "$mode" = grep ]; then
 	for pattern in "${patterns[@]}"; do
@@ -86,7 +102,7 @@ query=$worker_dir/records.jq
 vocab_file=${LOG_SURVEY_VOCAB-$worker_dir/vocabulary}
 source "$worker_dir/where.sh"
 
-if [ "$mode" = where ]; then
+if [ -n "${filters[0]+set}" ]; then
 	[ -z "$recent" ] || usage
 	for setting in LOG_SURVEY_CPU_SECONDS LOG_SURVEY_MEMORY_MB LOG_SURVEY_WALL_SECONDS; do
 		if [[ ${!setting+x} && ! ${!setting} =~ ^0*[1-9][0-9]*$ ]]; then
@@ -119,9 +135,9 @@ if ! vocab=$("$jq_command" -nc --arg mode vocabulary --arg agent "$agent" \
 fi
 
 [ $# -eq 0 ] && set -- "$default"
-if [ "$mode" = where ]; then
+if [ -n "${filters[0]+set}" ]; then
 	python3 "$worker_dir/supervise.py" "$survey_tmp" "$survey_jq" "$agent" "$vocab" \
-		"$filter_kind" "$kind_pattern" "$block" "${#filters[@]}" "${jobs:-1}" "$@"
+		"$filter_kind" "$kind_pattern" "$block" "${#filters[@]}" "${jobs:-1}" "$by" "$@"
 	exit $?
 fi
 
@@ -152,21 +168,6 @@ if [ -n "$recent" ]; then
 	files=("${recent_files[@]}")
 fi
 
-matching_lines() {
-	local pattern=$1
-	shift
-	# grep keeps a final unterminated line separate from the next file's first line.
-	printf '%s\0' "$@" | xargs -0 sh -c '
-		pattern=$1
-		shift
-		grep -haE -- "$pattern" "$@"
-		case $? in
-		0|1) exit 0 ;;
-		*) exit 1 ;;
-		esac
-	' sh "$pattern"
-}
-
 report() {
 	jq -Rnr --arg mode "$1" --arg agent "$agent" --arg field "$field" \
 		--arg logs "${#files[@]}" --argjson vocab "$vocab" -f "$query"
@@ -192,12 +193,24 @@ survey_pass() {
 	fi
 }
 
-if ! result=$(survey_pass 2>/dev/null); then
+histogram_pass() {
+	matching_lines '' "${files[@]}" |
+		jq -Rnr --arg mode by --arg agent "$agent" --argjson vocab "$vocab" \
+			--argjson by "$by" -f "$query" |
+		selected_units 3>&1 >/dev/null |
+		jq -nRr --argjson by "$by" -f "$worker_dir/histogram.jq"
+}
+
+pass=survey_pass
+[ "$mode" != by ] || pass=histogram_pass
+if ! result=$("$pass" 2>/dev/null); then
 	echo 'log-survey: could not read logs' >&2
 	exit 1
 fi
 
-if [ "$filter_kind" = false ]; then
+if [ "$mode" = by ]; then
+	[ -z "$result" ] || printf '%s\n' "$result"
+elif [ "$filter_kind" = false ]; then
 	printf '%s\n' "$result"
 else
 	# Each group starts with a count and ends with indented field paths.

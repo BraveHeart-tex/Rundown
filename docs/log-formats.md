@@ -180,7 +180,7 @@ Use the survey to inspect log structure. Build fixtures by hand from the shapes 
 with sanitized ids, paths and text ([engineering](engineering.md#behavioral-tests)).
 
 ```sh
-scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--recent <n>] [--grep <ERE> ... | --field <path> | --where <jq filter> ... [--block <type>] [--jobs <n>]] [dir|file ...]
+scripts/log-survey.sh <codex|claude> [--kind <ERE>] [[--recent <n>] [--grep <ERE> ... | --field <path>] | [--by <path> ...] [--where <jq filter> ... [--block <type>] [--jobs <n>]]] [dir|file ...]
 ```
 
 - The default mode counts records by rendered kind and counts each rendered
@@ -202,6 +202,26 @@ scripts/log-survey.sh <codex|claude> [--kind <ERE>] [--recent <n>] [--grep <ERE>
   `log-survey: invalid grep pattern` on stderr and empty stdout.
 - `--field <path>` reports `<with> of <records> <kind>` among records with
   the field's parent object. Use dot-separated keys for this mode.
+- Repeat `--by <path>` to count value buckets per rendered kind in one read.
+  Use the same dot-separated keys as `--field`. Each group starts with
+  `--by <number>` in argument order. Rows have the form `<count> <kind> <bucket>`
+  and sort lexically by kind and then bucket. Only nonzero buckets get rows.
+  A pass with zero selected units leaves stdout empty.
+  - A string uses its reviewed vocabulary label at the exact source path,
+    or `<unlisted>`. Numbers use `<number>`, arrays use `<array>`, and booleans
+    use `true` or `false`. Null, missing and unreachable values share `null`.
+    Use `--by payload.item.status` in Codex logs or `--by message.stop_reason`
+    in Claude Code logs to count documented outcomes.
+  - An object contributes once per reviewed immediate key it contains and
+    once to `{?}` if any key is unlisted. Empty objects contribute no bucket.
+  - With one `--where`, count only units that yield exactly one `true`.
+    With `--block`, resolve paths relative to each selected block and look up
+    vocabulary under that block's source array path. For example, use
+    `--block tool_result --where '.is_error == true' --by content` in Claude Code
+    logs to count the content shapes of failed tool results.
+  - `--by` cannot be combined with `--grep`, `--field` or `--recent`.
+    `--block` and `--jobs` require a predicate. Invalid paths or combinations
+    exit 2 before opening logs and leave stdout empty.
 - In the default, `--grep` and `--field` modes, `--recent <n>` selects
   up to `n` discovered logs by descending modification time, with ties
   ordered by path in the C locale. It requires Python 3 and a positive decimal
@@ -252,8 +272,9 @@ Review each later vocabulary change in its own commit.
 The predicate worker uses an empty home and module search directory. It rejects
 `import`, `include` and `module` directives and reserves jq internal names.
 Input, diagnostic, exit and invocation-metadata builtins raise a runtime error.
-`$ENV` and `$ARGS` evaluate to null. Only validated classification tokens
-reach the count renderer. Counts still reveal whether records match a predicate.
+`$ENV` and `$ARGS` evaluate to null. The count renderer receives validated classification tokens and
+trusted metadata. Histogram metadata contains rendered kinds and reviewed or
+fixed bucket labels. Counts still reveal whether records match a predicate.
 
 Before opening logs, the survey compares jq's builtins with the
 [reviewed jq 1.7.1 inventory](../scripts/log-survey/builtins.jq-1.7.1).

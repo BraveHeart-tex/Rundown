@@ -509,6 +509,12 @@ use `--recent <n>` to survey up to the newest `n` logs. These modes end with
 a shared read-count line covering the selected logs before filters.
 An invalid grep pattern exits 2 with empty stdout.
 
+Repeat `--by <path>` to count value buckets by rendered kind in one read.
+Groups are numbered in argument order and rows sort by kind, then bucket.
+Use dot-separated keys and optionally one `--where` to count only records
+or blocks for which the predicate yields exactly one `true`. Histogram mode
+rejects `--grep`, `--field` and `--recent` with exit 2 and empty stdout.
+
 Add `--block <type>` to evaluate individual content blocks of that exact type.
 In block mode, `.` is the block, `text` returns its normalized text, and counts
 are grouped by the containing record's rendered kind. Using `--block` without

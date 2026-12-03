@@ -247,7 +247,7 @@ class Pass:
 
     def merge_tokens(self, workers, filter_count, output):
         # Round-robin dispatch makes each shard's next token group correspond
-        # to the next rendered kind in the selector's original input order.
+        # to the next unit in the selector's original input order.
         with ExitStack() as files:
             streams = [files.enter_context(worker.tokens.open("rb")) for worker in workers]
             unit_count = sum(worker.units for worker in workers)
@@ -257,7 +257,7 @@ class Pass:
                 for _ in range(filter_count):
                     output.write(stream.readline(7))
 
-    def run(self, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, paths):
+    def run(self, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, by, paths):
         with (self.directory / "paths").open("w+b") as files:
             self.wait(self.start(
                 ["find", *paths, "-type", "f", "-name", "*.jsonl", "-print0"],
@@ -266,16 +266,22 @@ class Pass:
             if files.tell() == 0:
                 raise PassFailure(1, "no .jsonl logs under: " + " ".join(paths))
             files.seek(0)
-            self.count(files, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs)
+            self.count(files, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, by)
 
-    def count(self, files, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs):
+    def count(self, files, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, by):
         units = self.directory / "units"
         with (self.directory / "tokens").open("w+b") as tokens, \
                 (self.directory / "report").open("w+b") as report:
-            reader = self.start(["xargs", "-0", "cat", "--"], stdin=files, stdout=subprocess.PIPE)
+            histogram = by != "[]"
+            read_command = ["xargs", "-0", "cat", "--"]
+            if histogram:
+                read_command = ["bash", "-c", 'source "$1"; read_matching_lines ""',
+                                "read-lines", WORKER_DIR / "where.sh"]
+            reader = self.start(read_command, stdin=files, stdout=subprocess.PIPE)
             records = self.start(
                 [*self.jq, "-Rnr", "--arg", "mode", "where", "--arg", "agent", agent,
-                 "--arg", "block", block, "--argjson", "vocab", vocab, "-f", WORKER_DIR / "records.jq"],
+                 "--arg", "block", block, "--argjson", "vocab", vocab, "--argjson", "by", by,
+                 "-f", WORKER_DIR / "records.jq"],
                 stdin=reader.stdout, stdout=subprocess.PIPE, env=self.worker_env,
             )
             reader.stdout.close()
@@ -292,11 +298,19 @@ class Pass:
 
             self.merge_tokens(workers, filter_count, tokens)
             tokens.seek(0)
-            renderer = self.start(
-                [*self.jq, "-Rrs", "--argjson", "filters", str(filter_count),
-                 "--rawfile", "units", units, "-f", WORKER_DIR / "counts.jq"],
-                stdin=tokens, stdout=report, env=self.worker_env,
-            )
+            if histogram:
+                with units.open("rb") as metadata:
+                    renderer = self.start(
+                        [*self.jq, "-nRr", "--argjson", "by", by,
+                         "--rawfile", "decisions", tokens.name, "-f", WORKER_DIR / "histogram.jq"],
+                        stdin=metadata, stdout=report, env=self.worker_env,
+                    )
+            else:
+                renderer = self.start(
+                    [*self.jq, "-Rrs", "--argjson", "filters", str(filter_count),
+                     "--rawfile", "units", units, "-f", WORKER_DIR / "counts.jq"],
+                    stdin=tokens, stdout=report, env=self.worker_env,
+                )
             if self.wait(renderer) != 0:
                 raise PassFailure(3, "invalid worker stream")
             report.seek(0)
@@ -304,14 +318,14 @@ class Pass:
             shutil.copyfileobj(report, sys.stdout.buffer)
 
 
-def main(directory, jq, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, *paths):
+def main(directory, jq, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, by, *paths):
     survey = Pass(directory, jq)
     try:
         # Counts beyond 18 significant digits exceed the number of units
         # a pass can process, so a practical upper bound preserves behavior.
         jobs = jobs.lstrip("0")
         survey.run(agent, vocab, filter_kind, kind_pattern, block, int(filter_count),
-                   int(jobs) if len(jobs) <= 18 else 10**18, paths)
+                   int(jobs) if len(jobs) <= 18 else 10**18, by, paths)
     except (OSError, subprocess.SubprocessError):
         survey.stop()
         print("log-survey: could not read logs", file=sys.stderr)

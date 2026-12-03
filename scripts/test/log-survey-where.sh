@@ -20,6 +20,52 @@ not JSON
 []
 LOG
 
+# Histogram rows follow each unit's validated result, even across workers.
+cat >"$tmp/hist-where.jsonl" <<'LOG'
+{"type":"event_msg","answer":true,"sample":true}
+{"type":"session_meta","answer":false,"sample":17}
+{"type":"session_meta","answer":null,"sample":17}
+{"type":"session_meta","answer":[true,true],"sample":17}
+{"type":"session_meta","answer":[],"sample":17}
+{"type":"session_meta","answer":17,"sample":17}
+{"type":"session_meta","answer":"PREDICATE_ERROR_SENTINEL","sample":17}
+LOG
+# The final record of the first log has no terminating newline.
+printf '%s' '{"type":"session_meta","answer":true,"sample":17}' >"$tmp/hist-unterminated.jsonl"
+"$survey" codex --where '.answer | if type == "array" then .[] elif type == "string" then true, error(.) else . end' \
+	--jobs 2 --by sample "$tmp/hist-unterminated.jsonl" "$tmp/hist-where.jsonl" >"$tmp/out" 2>"$tmp/err"
+check "record histogram completes successfully" 0 "$?"
+check "histogram accepts exactly one true per record" "--by 1
+1 event_msg true
+1 session_meta <number>" "$(cat "$tmp/out")"
+check "histogram suppresses predicate error data" "" "$(grep -h PREDICATE_ERROR_SENTINEL "$tmp/out" "$tmp/err")"
+"$survey" codex --by sample --where 'true, true' "$tmp/hist-where.jsonl" >"$tmp/out" 2>"$tmp/err"
+check "histogram with no true result has empty output" "0 0" "$? $(wc -c <"$tmp/out" | tr -d ' ')"
+
+cat >"$tmp/hist-blocks.jsonl" <<'LOG'
+{"type":"user","message":{"content":[{"type":"tool_result","content":"BLOCK_CONTENT_SENTINEL","is_error":true},{"type":"tool_result","content":"BLOCK_CONTENT_SENTINEL","is_error":false},{"type":"text","content":"BLOCK_CONTENT_SENTINEL","is_error":true}]}}
+{"type":"assistant","message":{"content":[{"type":"text","content":"BLOCK_CONTENT_SENTINEL","is_error":true}]}}
+LOG
+check "histogram evaluates the selected blocks and counts relative paths" "--by 1
+1 user:text+tool_result <unlisted>" \
+	"$("$survey" claude --by content --block tool_result --where '.is_error == true' "$tmp/hist-blocks.jsonl" 2>&1)"
+"$survey" claude --by content --block tool_use --where true "$tmp/hist-blocks.jsonl" >"$tmp/out" 2>"$tmp/err"
+check "histogram with no selected blocks has empty output" "0 0" "$? $(wc -c <"$tmp/out" | tr -d ' ')"
+
+cat >"$tmp/hist-block-vocab" <<'VOCAB'
+codex value type response_item
+codex value payload.content[].text shared
+codex value payload.output[].text output-only
+VOCAB
+printf '%s\n' '{"type":"response_item","payload":{"content":[{"type":"text","text":"shared"}],"output":[{"type":"text","text":"shared"},{"type":"text","text":"output-only"}]}}' \
+	>"$tmp/hist-codex-blocks.jsonl"
+check "a block histogram uses its exact source array path" "--by 1
+1 response_item <unlisted>
+1 response_item output-only
+1 response_item shared" \
+	"$(LOG_SURVEY_VOCAB="$tmp/hist-block-vocab" "$survey" codex --block text \
+		--where true --by text "$tmp/hist-codex-blocks.jsonl" 2>&1)"
+
 block_counts() {
 	cat >"$tmp/claude-blocks.jsonl" <<'LOG'
 {"type":"user","message":{"content":[{"content":"Exit code 1 BLOCK_SENTINEL","type":"tool_result","is_error":true},{"type":"text","text":"BLOCK_SENTINEL"},{"type":"tool_result","is_error":true,"content":[{"type":"image"},{"type":"text","text":"Exit code 2"},{"type":"text","text":"BLOCK_SENTINEL"}]},{"type":"tool_result","is_error":false,"content":"Exit code 0"},{"type":"tool_result","is_error":true,"content":"BLOCK_SENTINEL"}]}}
@@ -257,6 +303,15 @@ missing token|true\nfalse\nother\n|3|complete
 extra token|true\nfalse\nother\nnull\nerror\n|3|complete
 invalid byte|true\nfalse\nother\nnull\000\n|3|complete
 PROTOCOL
+
+	# A histogram must reject an invalid token even after a matching one.
+	printf 'complete\ntrue\nLOG_VALUE_SENTINEL\n' >"$tmp/protocol"
+	PATH="$tmp/worker-bin:$PATH" "$survey" codex --kind '^session_meta$' \
+		--where true --by type "$tmp/records.jsonl" >"$tmp/out" 2>"$tmp/err"
+	check "histogram rejects an invalid worker stream" 3 "$?"
+	check "histogram with an invalid stream leaves stdout empty" 0 "$(wc -c <"$tmp/out" | tr -d ' ')"
+	check "histogram with an invalid stream emits only the fixed diagnostic" \
+		"log-survey: invalid worker stream" "$(cat "$tmp/err")"
 
 	local reserved
 	for reserved in '$_survey_completion' '_survey_finish'; do

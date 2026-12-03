@@ -44,11 +44,30 @@ where_preflight() {
 }
 
 selected_units() {
-	local kind unit
-	while IFS=$'\t' read -r kind unit; do
+	local kind unit histogram
+	while IFS=$'\t' read -r kind unit histogram; do
 		if [ "$filter_kind" = false ] || [[ $kind =~ $kind_pattern ]]; then
-			printf '%s\n' "$kind" >&3 || return 1
+			printf '%s\n' "${histogram:-$kind}" >&3 || return 1
 			printf '%s\n' "$unit" || return 1
 		fi
 	done
+}
+
+matching_lines() {
+	local pattern=$1
+	shift
+	printf '%s\0' "$@" | read_matching_lines "$pattern"
+}
+
+read_matching_lines() {
+	# grep keeps a final unterminated line separate from the next file's first line.
+	xargs -0 sh -c '
+		pattern=$1
+		shift
+		grep -haE -- "$pattern" "$@"
+		case $? in
+		0|1) exit 0 ;;
+		*) exit 1 ;;
+		esac
+	' sh "$1"
 }

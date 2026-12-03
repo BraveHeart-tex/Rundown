@@ -47,14 +47,39 @@ def kind($agent; $values):
     end)]
   | join(":");
 
+def content_blocks($prefix; $block):
+  arrays | .[] | objects | select(.type == $block) | {unit: ., prefix: $prefix};
+
 def predicate_units($agent; $block):
-  if $block == "" then .
+  if $block == "" then {unit: ., prefix: []}
+  elif $agent == "claude" then
+    .message | objects | .content | content_blocks(["message", "content", 0]; $block)
   else
-    (if $agent == "claude" then .message | objects | .content
-     else .payload | objects | (.content, .output)
-     end)
-    | arrays | .[] | objects | select(.type == $block)
+    .payload | objects
+    | (.content | content_blocks(["payload", "content", 0]; $block)),
+      (.output | content_blocks(["payload", "output", 0]; $block))
   end;
+
+def vocabulary_path:
+  map(if . == 0 then "[]" else "." + . end) | join("") | .[1:];
+
+def histogram_labels($vocab; $path):
+  . as $value
+  | type as $type
+  | if $type == "string" then
+      $vocab.values[$path | vocabulary_path][$value] // "<unlisted>"
+    elif $type == "object" then
+      [keys[] as $key
+       | if $vocab.paths[($path + [$key]) | tojson] then $key else "{?}" end]
+      | unique[]
+    elif $type == "number" or $type == "array" then "<\($type)>"
+    else tostring
+    end;
+
+def histogram($options; $prefix):
+  [. as $unit | ($options.by[] | split(".")) as $path
+   | [($unit | try getpath($path) catch null)
+      | histogram_labels($options.vocab; $prefix + $path)]];
 
 def render_path($paths):
   reduce .[] as $step ({prefix: [], label: ""};
@@ -103,11 +128,16 @@ def render_groups($mode):
 $ARGS.named as $options
 | if $options.mode == "vocabulary" then
     $options.vocabulary | vocabulary($options.agent)
-  elif $options.mode == "where" then
+  elif $options.mode == "by" or $options.mode == "where" then
     inputs | fromjson? | objects
     | kind($options.agent; $options.vocab.values) as $kind
-    | predicate_units($options.agent; $options.block)
-    | $kind + "\t" + tojson
+    | predicate_units($options.agent; $options.block // "")
+    | .prefix as $prefix
+    | (.unit | if $options.mode == "by" then "null" else tojson end) as $input
+    | $kind + "\t" + $input +
+      (if ($options.by // [] | length) == 0 then ""
+       else "\t" + ([$kind, (.unit | histogram($options; $prefix))] | tojson)
+       end)
   elif $options.mode == "grep" then
     [inputs | fromjson? | objects | record_result($options)] | render_groups("grep")
   else
