@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -16,8 +17,9 @@ func decodeObject(t *testing.T, stdout string) map[string]json.RawMessage {
 }
 
 // TestJSONResultsCarrySchemaVersion checks every top-level JSON result and
-// outcome carries schema_version 1, so a version-1 reader catches an
-// incompatible change instead of misreading it.
+// outcome is one compact line carrying schema_version 1, so a version-1 reader
+// catches an incompatible change instead of misreading it, and indentation
+// does not inflate the output.
 func TestJSONResultsCarrySchemaVersion(t *testing.T) {
 	env, _ := comparedSessionRoots(t)
 
@@ -49,6 +51,9 @@ func TestJSONResultsCarrySchemaVersion(t *testing.T) {
 			r := run(t, tt.env, tt.args...)
 			if r.code != tt.code {
 				t.Fatalf("exit %d, want %d; stderr %q", r.code, tt.code, r.stderr)
+			}
+			if strings.Count(r.stdout, "\n") != 1 || !strings.HasSuffix(r.stdout, "\n") {
+				t.Errorf("stdout is not one compact line ending in a newline:\n%s", r.stdout)
 			}
 			if got := string(decodeObject(t, r.stdout)["schema_version"]); got != "1" {
 				t.Errorf("schema_version = %q, want 1\n%s", got, r.stdout)

@@ -3,7 +3,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -406,8 +405,8 @@ func outcome(err error, asJSON bool, stdout io.Writer) error {
 // only on an incompatible change; objects nested in a result do not repeat it.
 const schemaVersion = 1
 
-// writeJSON writes v, which must encode as a JSON object, as one indented
-// object led by schema_version.
+// writeJSON writes v, which must encode as a JSON object, as one compact line
+// led by schema_version and ended by a newline.
 func writeJSON(w io.Writer, v any) error {
 	body, err := json.Marshal(v)
 	if err != nil {
@@ -421,11 +420,7 @@ func writeJSON(w io.Writer, v any) error {
 		versioned = append(versioned, ',')
 	}
 	versioned = append(versioned, body[1:]...)
-	var out bytes.Buffer
-	if err := json.Indent(&out, versioned, "", "  "); err != nil {
-		return err
-	}
-	out.WriteByte('\n')
-	_, err = out.WriteTo(w)
+	versioned = append(versioned, '\n')
+	_, err = w.Write(versioned)
 	return err
 }

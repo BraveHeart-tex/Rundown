@@ -81,7 +81,8 @@ read carries only `log`.
 Text output and `--json` render the same findings. Use the `evidence_command`
 on a finding to see the source records that support it.
 
-Every `--json` result and outcome is one object whose `schema_version` is `1`.
+Every `--json` result and outcome is one compact JSON object, without
+indentation, on a single line ended by a newline. Its `schema_version` is `1`.
 It is raised only on an incompatible change, such as a removed or renamed field
 or a changed meaning; new fields keep the version. Objects nested in a result,
 such as compare's `sessions[]`, do not repeat it. Text output does not show it.
