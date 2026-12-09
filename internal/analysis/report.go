@@ -555,6 +555,10 @@ func runLabel(r *SubagentRun) string {
 	if r.Source != "" {
 		label += " (" + r.Source + ")"
 	}
+	if r.CallID == "" && r.ReviewedTurnID != "" {
+		return fmt.Sprintf("%s, no spawning call, attributed to turn %s by its task_started root_turn_id and turn_attribution.parent_turn_id",
+			label, r.ReviewedTurnID)
+	}
 	if r.CallID == "" {
 		return fmt.Sprintf("%s, spawning call unknown (%s)", label, r.UnlinkedReason)
 	}

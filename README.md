@@ -327,6 +327,13 @@ and Claude Code track endpoints.
   spawning call and turn in its immediate parent. When a call or turn is
   unknown, the evidence says which link is missing and whole-session
   totals still include the run.
+  A thread with no recorded `thread_spawn.agent_path`, such as a review,
+  belongs to the turn its own `task_started` records name: every one must
+  name one turn ID in both `root_turn_id` and
+  `turn_attribution.parent_turn_id`, and that ID must be a covered turn of
+  the root session. Its token evidence names that turn and both fields.
+  Conflicting, missing or uncovered turn IDs leave the run unassigned with a
+  reason that names the problem.
   Each included thread also contributes its own tool calls and outcomes.
   `subagent_tool_calls` counts the calls from the attached logs. Coverage
   and turns describe the selected log. An overview of a thread by id or path
@@ -339,8 +346,10 @@ and Claude Code track endpoints.
   the cutoff are excluded from `session.logs`. A nested run follows the
   verified spawn links back to that root call. A spawn output can establish
   the link after the cutoff. The token totals and split are unavailable with
-  a reason if any run cannot be placed, including a review thread with no
-  recorded spawn link. The same cutoff applies to thread tool activity.
+  a reason if any run cannot be placed, including a thread with neither a
+  spawn link nor an attributable turn. A thread attributed to the request
+  turn is placed after the cutoff. The same cutoff applies to thread tool
+  activity.
   Unverified thread discovery, identity, records, fork points or required
   spawn links make `tool-activity`, `failed-attempts` and `next-step`
   unavailable with a reason. A readable thread can contribute tool

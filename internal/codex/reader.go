@@ -42,6 +42,9 @@ type payload struct {
 	// task_started, task_complete, turn_aborted
 	TurnID     string `json:"turn_id"`
 	DurationMS *int64 `json:"duration_ms"`
+	// RootTurnID and TurnAttribution name the turn a review thread reviewed.
+	RootTurnID      string           `json:"root_turn_id"`
+	TurnAttribution *turnAttribution `json:"turn_attribution"`
 
 	// token_usage_record
 	ResponseID       string      `json:"response_id"`
@@ -56,6 +59,10 @@ type payload struct {
 	Input     json.RawMessage `json:"input"`
 	Output    json.RawMessage `json:"output"`
 	Item      *item           `json:"item"`
+}
+
+type turnAttribution struct {
+	ParentTurnID string `json:"parent_turn_id"`
 }
 
 type tokenInfo struct {
@@ -202,8 +209,8 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 	return read(path, before, nil)
 }
 
-// A non-nil spawn index also collects spawn attribution for thread attachment.
-func read(path string, before int, spawns spawnIndex) (*analysis.Session, error) {
+// Non-nil records also collect attribution for thread attachment.
+func read(path string, before int, records *threadRecords) (*analysis.Session, error) {
 	start, unmatched, err := forkPoint(path)
 	if err != nil {
 		return nil, err
@@ -309,6 +316,9 @@ func read(path string, before int, spawns spawnIndex) (*analysis.Session, error)
 			current.ActivityEnd = nil
 			activity = current
 			clear(open)
+			if records != nil {
+				records.starts = append(records.starts, startRecord{ref, p})
+			}
 			continue
 		}
 		if activity != nil {
@@ -355,8 +365,8 @@ func read(path string, before int, spawns spawnIndex) (*analysis.Session, error)
 				}
 			}
 		case "response_item":
-			if spawns != nil {
-				spawns.record(p, ref, current)
+			if records != nil {
+				records.spawns.record(p, ref, current)
 			}
 			if toolCallTypes[p.Type] {
 				name := p.Name

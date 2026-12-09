@@ -106,6 +106,9 @@ type SubagentRun struct {
 	// RootTurnUnavailableReason explains an unresolved root attribution.
 	RootTurn                  *Turn
 	RootTurnUnavailableReason string
+	// ReviewedTurnID is the root turn a run without a spawning call names
+	// in its task_started root_turn_id and turn_attribution.parent_turn_id.
+	ReviewedTurnID string
 }
 
 // ToolCall is a tool invocation recorded by the source.

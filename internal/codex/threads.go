@@ -23,6 +23,7 @@ func ReadThreads(s *analysis.Session, logs []string) {
 		meta    payload
 		session *analysis.Session
 		err     error
+		starts  []startRecord
 	}
 	var threads []rollout
 	seen := map[string]bool{s.ID: true}
@@ -52,21 +53,21 @@ func ReadThreads(s *analysis.Session, logs []string) {
 			continue
 		}
 		seen[meta.ID] = true
-		spawns := spawnIndex{}
-		thread, err := read(path, 0, spawns)
+		records := &threadRecords{spawns: spawnIndex{}}
+		thread, err := read(path, 0, records)
 		if err == nil && thread.ID != "" && thread.ID == meta.ID && thread.Thread && thread.OwnWorkUnavailableReason == "" {
-			parents[meta.ID] = spawns
+			parents[meta.ID] = records.spawns
 		}
-		threads = append(threads, rollout{path, meta, thread, err})
+		threads = append(threads, rollout{path, meta, thread, err, records.starts})
 	}
 	if len(threads) == 0 {
 		return
 	}
 	// Read the full root log for attribution. An output written after the
 	// cutoff can still identify a call on an earlier turn.
-	rootSpawns := spawnIndex{}
-	if root, err := read(s.Logs[0], 0, rootSpawns); err == nil && root.ID == s.ID && !root.Thread && root.OwnWorkUnavailableReason == "" {
-		parents[s.ID] = rootSpawns
+	rootRecords := &threadRecords{spawns: spawnIndex{}}
+	if root, err := read(s.Logs[0], 0, rootRecords); err == nil && root.ID == s.ID && !root.Thread && root.OwnWorkUnavailableReason == "" {
+		parents[s.ID] = rootRecords.spawns
 	}
 	links := make(map[string]spawnLink, len(threads))
 	for _, thread := range threads {
@@ -86,7 +87,27 @@ func ReadThreads(s *analysis.Session, logs []string) {
 	for _, thread := range threads {
 		link := links[thread.meta.ID]
 		rootCall, rootReason := rootSpawn(links, s.ID, thread.meta.ID)
-		if s.Cutoff != nil {
+		// A thread without a spawn link, such as a review, can name the
+		// root turn it reviewed in its own task_started records.
+		var reviewed *analysis.Turn
+		var reviewedID string
+		if thread.err == nil && agentPath(thread.meta) == "" {
+			id, reason := reviewedTurn(thread.starts)
+			if reason == "" {
+				if reviewed = coveredTurn(s, id); reviewed == nil {
+					reason = fmt.Sprintf("turn %s is not a covered turn of root session %s", id, s.ID)
+				}
+			}
+			if reviewed == nil {
+				rootReason = fmt.Sprintf("thread %s has no recorded agent_path and no attributable turn: %s", thread.meta.ID, reason)
+			}
+			reviewedID = id
+		}
+		if s.Cutoff != nil && reviewed == nil {
+			if rootCall == nil && reviewedID != "" && reviewedID == s.Cutoff.TurnID {
+				// The thread reviewed the request turn, after the cutoff.
+				continue
+			}
 			if rootCall == nil {
 				s.Logs = append(s.Logs, thread.path)
 				threadCoverageGap(s, fmt.Sprintf("Codex thread %s cannot be placed before the request turn: %s", thread.meta.ID, rootReason))
@@ -96,8 +117,10 @@ func ReadThreads(s *analysis.Session, logs []string) {
 				continue
 			}
 		}
-		var rootTurn *analysis.Turn
-		if rootCall != nil {
+		rootTurn := reviewed
+		if reviewed != nil {
+			rootReason = ""
+		} else if rootCall != nil {
 			rootTurn = rootTurns[rootCall.Line]
 			if rootTurn == nil {
 				rootReason = "root spawn call has no covered turn"
@@ -106,7 +129,10 @@ func ReadThreads(s *analysis.Session, logs []string) {
 		s.Logs = append(s.Logs, thread.path)
 		err := thread.err
 		if err == nil {
-			err = addRun(s, thread.session, thread.path, thread.meta, link, rootCall, rootTurn, rootReason)
+			if reviewed == nil {
+				reviewedID = ""
+			}
+			err = addRun(s, thread.session, thread.path, thread.meta, link, rootCall, rootTurn, rootReason, reviewedID)
 		}
 		if err != nil {
 			threadCoverageGap(s, fmt.Sprintf("Codex thread %s cannot be included: %v", thread.path, err))
@@ -115,6 +141,16 @@ func ReadThreads(s *analysis.Session, logs []string) {
 	if len(s.SubagentRuns) > 0 && !mainUsageRecorded && s.UsageUnavailableReason == "" {
 		s.UsageUnavailableReason = "no token usage recorded for the main thread"
 	}
+}
+
+// coveredTurn returns the selected session's started turn with id.
+func coveredTurn(s *analysis.Session, id string) *analysis.Turn {
+	for _, turn := range s.Turns {
+		if turn.ID == id && turn.Started != nil {
+			return turn
+		}
+	}
+	return nil
 }
 
 func threadCoverageGap(s *analysis.Session, reason string) {
@@ -176,7 +212,7 @@ func firstMeta(path string) (payload, error) {
 	return payload{}, errors.New("no readable session_meta record")
 }
 
-func addRun(s, thread *analysis.Session, path string, meta payload, link spawnLink, rootCall *analysis.ToolCall, rootTurn *analysis.Turn, rootReason string) error {
+func addRun(s, thread *analysis.Session, path string, meta payload, link spawnLink, rootCall *analysis.ToolCall, rootTurn *analysis.Turn, rootReason, reviewedID string) error {
 	switch {
 	case thread.ID == "" || thread.ID != meta.ID || !thread.Thread:
 		return fmt.Errorf("thread identity could not be verified")
@@ -188,7 +224,7 @@ func addRun(s, thread *analysis.Session, path string, meta payload, link spawnLi
 	run := &analysis.SubagentRun{
 		ID: thread.ID, Log: path, Source: meta.ThreadSource, Cumulative: thread.Cumulative,
 		SpawnTool: "spawn_agent", UnlinkedReason: link.reason,
-		RootTurn: rootTurn, RootTurnUnavailableReason: rootReason,
+		RootTurn: rootTurn, RootTurnUnavailableReason: rootReason, ReviewedTurnID: reviewedID,
 	}
 	if rootCall != nil {
 		run.RootSpawn = &rootCall.Ref

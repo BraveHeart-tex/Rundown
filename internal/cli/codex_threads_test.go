@@ -324,3 +324,86 @@ func TestCodexCurrentPlacesNestedRunsByTheirRootSpawn(t *testing.T) {
 	assertMeasurement(t, tools, "subagent_tool_calls", 2, "derived")
 	assertMeasurement(t, tools, "calls:nested_tool", 1, "derived")
 }
+
+const codexReviewTurnLog = "review-turn"
+
+func TestCodexTurnsAttributeReviewThreadToItsRecordedTurn(t *testing.T) {
+	env, _ := installCodexLive(t, finishedLog)
+	review := installCodexThread(t, env, codexReviewID, codexReviewTurnLog)
+	out := turnsJSON(t, env, codexLiveID)
+	if out.Unassigned != nil {
+		t.Fatalf("unassigned = %+v, want absent", out.Unassigned)
+	}
+	for _, row := range out.Rows {
+		if row.ID == "turn-1" {
+			if got := string(row.value("total_tokens").Value); got != "2700" {
+				t.Errorf("turn-1 total_tokens = %s, want 2700 with the review's 200", got)
+			}
+			if got := string(row.value("subagent_runs").Value); got != "1" {
+				t.Errorf("turn-1 subagent_runs = %s, want 1", got)
+			}
+		}
+	}
+	assertCodexRunEvidence(t, env, review, "(guardian_review)", "turn turn-1", "root_turn_id", "turn_attribution.parent_turn_id")
+}
+
+func TestCodexTurnsKeepReviewThreadWithConflictingTurnIDsUnassigned(t *testing.T) {
+	env, _ := installCodexLive(t, finishedLog)
+	review := installCodexThread(t, env, codexReviewID, codexReviewTurnLog)
+	rewriteCodexSpawnRoot(t, review, `"turn_id":"review-turn-2","root_turn_id":"turn-1"`,
+		`{"timestamp":"2026-11-01T10:00:09Z","type":"event_msg","ordinal":4,"payload":{"type":"task_started","turn_attribution":{"turn_id":"review-turn-2","parent_turn_id":"turn-2"},"turn_id":"review-turn-2","root_turn_id":"turn-2"}}
+`)
+	out := turnsJSON(t, env, codexLiveID)
+	if out.Unassigned == nil {
+		t.Fatal("unassigned is absent, want the review thread")
+	}
+	if r := out.Unassigned.Reason; !strings.Contains(r, "conflicting") || !strings.Contains(r, "turn-1") || !strings.Contains(r, "turn-2") {
+		t.Errorf("unassigned.reason = %q, want the conflict between turn-1 and turn-2", r)
+	}
+	if got := string(out.Unassigned.Tokens.Value); got != "200" {
+		t.Errorf("unassigned.tokens = %s, want 200", got)
+	}
+}
+
+func TestCodexOverviewNamesMissingReviewTurnIDForConcentration(t *testing.T) {
+	env, _ := installCodexLive(t, finishedLog)
+	review := installCodexThread(t, env, codexReviewID, codexReviewTurnLog)
+	rewriteCodexSpawnRoot(t, review, `"turn_id":"review-turn-2","root_turn_id":"turn-1"`,
+		`{"timestamp":"2026-11-01T10:00:09Z","type":"event_msg","ordinal":4,"payload":{"type":"task_started","turn_attribution":{"turn_id":"review-turn-2","parent_turn_id":"turn-1"},"turn_id":"review-turn-2"}}
+`)
+	m := findMeasurement(t, findFinding(t, overviewJSON(t, env, codexLiveID), "turn-concentration"), "top_token_turn_id")
+	if m.Value != nil || !strings.Contains(m.Reason, "no root_turn_id") {
+		t.Errorf("top_token_turn_id = %v (%q), want unavailable naming the missing root_turn_id", m.Value, m.Reason)
+	}
+}
+
+func TestCodexCurrentPlacesReviewThreadsByTheirRecordedTurn(t *testing.T) {
+	for _, tc := range []struct {
+		turn     string
+		included bool
+	}{
+		{"turn-root", true},
+		{"turn-request", false},
+	} {
+		t.Run(tc.turn, func(t *testing.T) {
+			env, root := installCodexLive(t, codexSpawnLog)
+			review := installCodexThread(t, env, codexReviewID, codexReviewTurnLog)
+			data, err := os.ReadFile(review)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(review, []byte(strings.ReplaceAll(string(data), `"turn-1"`, `"`+tc.turn+`"`)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			o := overviewJSON(t, env, "current")
+			want, runs := []string{root}, 0.0
+			if tc.included {
+				want, runs = []string{root, review}, 1
+			}
+			if !slices.Equal(o.Session.Logs, want) {
+				t.Errorf("session.logs = %v, want %v", o.Session.Logs, want)
+			}
+			assertMeasurement(t, findFinding(t, o, "token-usage"), "subagent_runs", runs, "derived")
+		})
+	}
+}
