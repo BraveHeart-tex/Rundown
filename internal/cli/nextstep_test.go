@@ -44,6 +44,31 @@ func deniedResult(id string) string {
 	return `"tool_use_id":"` + id + `","type":"tool_result","content":"The user doesn't want to proceed with this tool use. The tool use was rejected.","is_error":true`
 }
 
+func errorResult(id, text string) string {
+	return `"tool_use_id":"` + id + `","type":"tool_result","content":"` + text + `","is_error":true`
+}
+
+func bashCall(id, command string) string {
+	return `"id":"` + id + `","name":"Bash","input":{"command":"` + command + `"}`
+}
+
+func assertSuggestion(t *testing.T, f finding, input, errText, scopeID string, failures float64) {
+	t.Helper()
+	sig, ok := findMeasurement(t, f, "suggestion_signature").Value.(map[string]any)
+	if !ok || sig["input"] != input || sig["error"] != errText || len(sig) != 2 {
+		t.Errorf("suggestion_signature = %v, want input %q error %q", sig, input, errText)
+	}
+	if got := findMeasurement(t, f, "suggestion_scope_kind").Value; got != "turn" {
+		t.Errorf("suggestion_scope_kind = %v", got)
+	}
+	if got := findMeasurement(t, f, "suggestion_scope_id").Value; got != scopeID {
+		t.Errorf("suggestion_scope_id = %v, want %q", got, scopeID)
+	}
+	if got := findMeasurement(t, f, "suggestion_failures").Value; got != failures {
+		t.Errorf("suggestion_failures = %v, want %v", got, failures)
+	}
+}
+
 func TestClaudeNextStepSuggestsPreApprovingARepeatedlyDeniedTool(t *testing.T) {
 	// Read is denied twice in the turn; Bash fails more often but is never
 	// denied.
@@ -57,9 +82,9 @@ func TestClaudeNextStepSuggestsPreApprovingARepeatedlyDeniedTool(t *testing.T) {
 }
 
 func TestClaudeNextStepChecksTheToolWithMostFailuresAndItsSavings(t *testing.T) {
-	// Bash's 3 failed calls beat Read's 2, though Read failed first.
+	// Bash's 3 failed calls beat Read's 2 when they share a signature.
 	f := findFinding(t, overviewJSON(t, nil, claudeRepeatedLog), "next-step")
-	want := "Check why Bash fails: it failed 3 times, at least twice in one turn." +
+	want := `Check why Bash fails: "go test" failed 3 times with "sanitized output" in one turn.` +
 		" If that removes its subsequent attempts, a run might save the 570 tokens of the responses that issued them; this is a hypothesis."
 	if f.Summary != want {
 		t.Errorf("summary = %q, want %q", f.Summary, want)
@@ -67,6 +92,23 @@ func TestClaudeNextStepChecksTheToolWithMostFailuresAndItsSavings(t *testing.T) 
 	// msg_2 (120), msg_4 (400) and msg_5 (50) each count once; msg_3 issued
 	// only Read's attempt.
 	assertMeasurement(t, f, "potential_savings_tokens", 570, "hypothesis")
+	turn := findMeasurement(t, f, "suggestion_scope_id").Value.(string)
+	assertSuggestion(t, f, "go test", "sanitized output", turn, 3)
+
+	t.Run("a more frequent tool whose failures do not match", func(t *testing.T) {
+		// Bash fails three times with three errors; Read fails twice alike.
+		log := rewriteLog(t, claudeRepeatedLog,
+			failedResult("toolu_2"), errorResult("toolu_2", "error A"),
+			failedResult("toolu_4"), errorResult("toolu_4", "error B"),
+			failedResult("toolu_6"), errorResult("toolu_6", "error C"))
+		f := findFinding(t, overviewJSON(t, nil, log), "next-step")
+		if !strings.HasPrefix(f.Summary, `Check why Read fails: "/work/example/a.go" failed 2 times with "sanitized output" in one turn.`) {
+			t.Errorf("summary = %q", f.Summary)
+		}
+		// msg_2 (120) and msg_3 (3000) issued Read's subsequent attempts.
+		assertMeasurement(t, f, "potential_savings_tokens", 3120, "hypothesis")
+		assertSuggestion(t, f, "/work/example/a.go", "sanitized output", turn, 2)
+	})
 }
 
 func TestClaudeNextStepBreaksTiesByFirstFailure(t *testing.T) {
@@ -75,11 +117,27 @@ func TestClaudeNextStepBreaksTiesByFirstFailure(t *testing.T) {
 	log := rewriteLog(t, claudeRepeatedLog,
 		failedResult("toolu_6"), strings.Replace(failedResult("toolu_6"), "true", "false", 1))
 	f := findFinding(t, overviewJSON(t, nil, log), "next-step")
-	if !strings.HasPrefix(f.Summary, "Check why Read fails: it failed 2 times") {
+	if !strings.HasPrefix(f.Summary, `Check why Read fails: "/work/example/a.go" failed 2 times`) {
 		t.Errorf("summary = %q", f.Summary)
 	}
 	// msg_2 (120) and msg_3 (3000) issued Read's subsequent attempts.
 	assertMeasurement(t, f, "potential_savings_tokens", 3120, "hypothesis")
+
+	t.Run("equal signatures of one tool", func(t *testing.T) {
+		// Bash fails with error A at lines 5 and 9 and error B at lines 13
+		// and 14; Read fails at lines 8 and 12 only after toolu_1 succeeds.
+		log := rewriteLog(t, claudeRepeatedLog,
+			failedResult("toolu_1"), strings.Replace(failedResult("toolu_1"), "true", "false", 1),
+			failedResult("toolu_2"), errorResult("toolu_2", "error A"),
+			failedResult("toolu_4"), errorResult("toolu_4", "error A"),
+			failedResult("toolu_6"), errorResult("toolu_6", "error B"),
+			`"tool_use_id":"toolu_7","type":"tool_result","content":"sanitized output","is_error":false`,
+			errorResult("toolu_7", "error B"))
+		f := findFinding(t, overviewJSON(t, nil, log), "next-step")
+		if !strings.HasPrefix(f.Summary, `Check why Bash fails: "go test" failed 2 times with "error A" in one turn.`) {
+			t.Errorf("summary = %q", f.Summary)
+		}
+	})
 }
 
 func TestCodexNextStepSuggestsWithoutSavingsForUnlinkedCalls(t *testing.T) {
@@ -93,10 +151,48 @@ func TestCodexNextStepSuggestsWithoutSavingsForUnlinkedCalls(t *testing.T) {
 func TestNextStepMakesNoSuggestionWithoutRepeatedFailure(t *testing.T) {
 	// The one failed Bash call is the only failure.
 	f := findFinding(t, overviewJSON(t, nil, claudeFinishedLog), "next-step")
-	if f.Summary != "No suggestion: no tool failed at least twice in one turn." {
+	if f.Summary != "No suggestion: no tool failed at least twice with the same input and error in one turn." {
 		t.Errorf("summary = %q", f.Summary)
 	}
 	assertUnavailable(t, f, "potential_savings_tokens")
+
+	noInput := func(id, tool string) string {
+		return `"id":"` + id + `","name":"` + tool + `","input":{}`
+	}
+	withInput := func(id string) string {
+		return `"id":"` + id + `","name":"Read","input":{"file_path":"/work/example/a.go"}`
+	}
+	for name, log := range map[string]string{
+		"mixed errors": rewriteLog(t, claudeRepeatedLog,
+			failedResult("toolu_1"), errorResult("toolu_1", "error A"),
+			failedResult("toolu_2"), errorResult("toolu_2", "error A"),
+			failedResult("toolu_3"), errorResult("toolu_3", "error B"),
+			failedResult("toolu_4"), errorResult("toolu_4", "error B"),
+			failedResult("toolu_6"), errorResult("toolu_6", "error C")),
+		"missing input": rewriteLog(t, claudeRepeatedLog,
+			withInput("toolu_1"), noInput("toolu_1", "Read"),
+			withInput("toolu_3"), noInput("toolu_3", "Read"),
+			bashCall("toolu_2", "go test ./..."), noInput("toolu_2", "Bash"),
+			bashCall("toolu_4", "go test ./..."), noInput("toolu_4", "Bash"),
+			bashCall("toolu_6", "go test ./..."), noInput("toolu_6", "Bash")),
+		"empty output": rewriteLog(t, claudeRepeatedLog,
+			failedResult("toolu_1"), errorResult("toolu_1", "Exit code 2"),
+			failedResult("toolu_3"), errorResult("toolu_3", "Exit code 2"),
+			failedResult("toolu_2"), errorResult("toolu_2", "Exit code 2"),
+			failedResult("toolu_4"), errorResult("toolu_4", "Exit code 2"),
+			failedResult("toolu_6"), errorResult("toolu_6", "Exit code 2")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := findFinding(t, overviewJSON(t, nil, log), "next-step")
+			if !strings.HasPrefix(f.Summary, "No suggestion: ") {
+				t.Errorf("summary = %q", f.Summary)
+			}
+			assertUnavailable(t, f, "potential_savings_tokens")
+			if len(f.Measurements) != 1 {
+				t.Errorf("measurements = %+v, want only unavailable savings", f.Measurements)
+			}
+		})
+	}
 }
 
 func TestClaudeNextStepIgnoresExpectedExitTriggers(t *testing.T) {
@@ -110,7 +206,7 @@ func TestClaudeNextStepIgnoresExpectedExitTriggers(t *testing.T) {
 		return `"id":"` + id + `","name":"Bash","input":{"command":"grep needle file"}`
 	}
 	noCommand := func(id string) string {
-		return `"id":"` + id + `","name":"Bash","input":{}`
+		return `"id":"` + id + `","name":"Bash","input":{"command":"go test ./..."}`
 	}
 
 	base := rewriteLog(t, claudeRepeatedLog,
@@ -138,6 +234,7 @@ func TestClaudeNextStepIgnoresExpectedExitTriggers(t *testing.T) {
 		t.Errorf("mixed suggestion = %q %+v, want %q %+v", got.Summary, got.Measurements, want.Summary, want.Measurements)
 	}
 	assertMeasurement(t, want, "potential_savings_tokens", 520, "hypothesis")
+	assertMeasurement(t, got, "suggestion_failures", 2, "derived")
 
 	evidence := func(log string) map[int]map[string]any {
 		items := failureEvidenceJSON(t, log, "next-step")
@@ -180,6 +277,24 @@ func TestClaudeNextStepEvidenceListsOnlyTheChosenTool(t *testing.T) {
 		}
 	}
 	if !equalInts(got, want) {
+		t.Errorf("evidence lines = %v, want %v", got, want)
+	}
+
+	// A second Bash signature at line 13 is excluded: the group is the
+	// failures at lines 5 and 9 and their attempts at lines 7 and 12. Read's
+	// errors differ.
+	log := rewriteLog(t, claudeRepeatedLog,
+		failedResult("toolu_1"), errorResult("toolu_1", "read error"),
+		failedResult("toolu_6"), errorResult("toolu_6", "other error"))
+	r = run(t, nil, "evidence", "--json", log, "next-step")
+	if err := json.Unmarshal([]byte(r.stdout), &e); err != nil {
+		t.Fatalf("stdout is not one JSON object: %v\n%s", err, r.stdout)
+	}
+	got = nil
+	for _, it := range e.Evidence {
+		got = append(got, it.Line)
+	}
+	if want := []int{5, 7, 9, 12}; !equalInts(got, want) {
 		t.Errorf("evidence lines = %v, want %v", got, want)
 	}
 }

@@ -11,7 +11,15 @@ import (
 func TestClaudeBashFailureEvidence(t *testing.T) {
 	for _, finding := range []string{"failed-attempts", "next-step"} {
 		t.Run(finding, func(t *testing.T) {
-			items := failureEvidenceJSON(t, claudeFailuresLog, finding)
+			log := claudeFailuresLog
+			if finding == "next-step" {
+				// A second go vet failure with the same error forms the
+				// qualifying group.
+				log = rewriteLog(t, claudeFailuresLog,
+					`"id":"toolu_2","name":"Bash","input":{}`, `"id":"toolu_2","name":"Bash","input":{"command":"go vet ./pkg"}`,
+					`"content":"Exit code 1"`, `"content":"Exit code 2\n\nundefined: Foo"`)
+			}
+			items := failureEvidenceJSON(t, log, finding)
 			assertFailureFields(t, items[3], map[string]any{
 				"error": "undefined: Foo", "exit_code": float64(2), "input": "go vet ./...",
 			})
@@ -101,7 +109,7 @@ func TestClaudeOverviewCountsExpectedNonzeroExits(t *testing.T) {
 				t.Fatal(err)
 			}
 			log := rewriteLog(t, claudeRepeatedLog,
-				`"id":"toolu_2","name":"Bash","input":{}`, `"id":"toolu_2","name":"Bash","input":{"command":`+string(command)+`}`,
+				`"id":"toolu_2","name":"Bash","input":{"command":"go test ./..."}`, `"id":"toolu_2","name":"Bash","input":{"command":`+string(command)+`}`,
 				failedResult("toolu_2"), `"tool_use_id":"toolu_2","type":"tool_result","content":`+string(output)+`,"is_error":true`)
 			f := findFinding(t, overviewJSON(t, nil, log), "failed-attempts")
 			assertMeasurement(t, f, "expected_nonzero_exits", tt.want, "hypothesis")

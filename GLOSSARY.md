@@ -40,11 +40,14 @@ A subsequent attempt after a permission denial.
 **Retry overhead**:
 The tokens of the responses that issued subsequent attempts. It is a hypothesis, because the log does not record that a response was spent on a retry.
 
+**Failure signature**:
+What makes failures alike: the tool, the input (a Bash command's first two whitespace-separated words, or a file tool's full path) and the first error line. Failures group by signature within one failure scope.
+
 **Next step**:
-At most one suggested improvement, chosen from the tool that failed most repeatedly. It is a hypothesis.
+At most one suggested improvement. For ordinary Claude Code main-session failures it is the largest group of at least two failures sharing a failure signature; otherwise, the tool that failed most repeatedly. It is a hypothesis.
 
 **Potential savings**:
-The retry overhead of the next step's tool: tokens a run might save if the suggestion works. It is a hypothesis.
+The retry overhead of the next step's failure group or tool: tokens a run might save if the suggestion works. It is a hypothesis.
 
 **Current conversation**:
 The live session of the coding agent running Rundown, analyzed only on explicit request.

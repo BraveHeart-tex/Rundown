@@ -67,24 +67,32 @@ func TestClaudeDenialSourceEvidence(t *testing.T) {
 	for _, tc := range claudeDenialCases {
 		t.Run(tc.source, func(t *testing.T) {
 			log := rewriteLog(t, claudeRepeatedLog, failedResult("toolu_2"), resultWithContent("toolu_2", tc.content))
-			// Bash is selected for next-step because it fails three times.
-			for _, finding := range []string{"failed-attempts", "next-step"} {
-				t.Run(finding, func(t *testing.T) {
-					items := failureEvidenceJSON(t, log, finding)
-					if got := items[5]["denial_source"]; got != tc.source {
-						t.Errorf("denied result denial_source = %v, want %q", got, tc.source)
+			t.Run("failed-attempts", func(t *testing.T) {
+				items := failureEvidenceJSON(t, log, "failed-attempts")
+				if got := items[5]["denial_source"]; got != tc.source {
+					t.Errorf("denied result denial_source = %v, want %q", got, tc.source)
+				}
+				for _, line := range []int{7, 9} {
+					if item := items[line]; item == nil {
+						t.Fatalf("missing evidence at line %d", line)
+					} else if got, present := item["denial_source"]; present {
+						t.Errorf("line %d has unexpected denial_source = %v", line, got)
 					}
-					for _, line := range []int{7, 9} {
-						item := items[line]
-						if item == nil {
-							t.Fatalf("missing evidence at line %d", line)
-						}
-						if got, present := item["denial_source"]; present {
-							t.Errorf("line %d has unexpected denial_source = %v", line, got)
-						}
+				}
+			})
+			t.Run("next-step", func(t *testing.T) {
+				// The denial is not an ordinary failure: Bash has two left, tied
+				// with Read, which failed first.
+				items := failureEvidenceJSON(t, log, "next-step")
+				if items[5] != nil || items[4] == nil {
+					t.Errorf("evidence lines = %v, want Read's failure at line 4 and not the denial at line 5", len(items))
+				}
+				for line, item := range items {
+					if got, present := item["denial_source"]; present {
+						t.Errorf("line %d has unexpected denial_source = %v", line, got)
 					}
-				})
-			}
+				}
+			})
 		})
 	}
 }
