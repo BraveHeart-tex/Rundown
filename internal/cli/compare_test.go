@@ -24,10 +24,11 @@ type cell struct {
 }
 
 type compareRow struct {
-	Name    string `json:"name"`
-	Unit    string `json:"unit"`
-	Differs bool   `json:"differs"`
-	Cells   []cell `json:"cells"`
+	Name       string `json:"name"`
+	Unit       string `json:"unit"`
+	Differs    bool   `json:"differs"`
+	Comparable bool   `json:"comparable"`
+	Cells      []cell `json:"cells"`
 }
 
 type comparison struct {
@@ -197,8 +198,9 @@ func jsonEqual(t *testing.T, a, b string) bool {
 	return reflect.DeepEqual(x, y)
 }
 
-// TestCompareFlagsOnlyFullyAvailableUnequalRows checks the differs rule on a
-// sparse session, whose unavailable values must never be flagged.
+// TestCompareFlagsOnlyFullyAvailableUnequalRows checks the differs and
+// comparable rules on a sparse session, whose unavailable values must never be
+// flagged or marked comparable.
 func TestCompareFlagsOnlyFullyAvailableUnequalRows(t *testing.T) {
 	c := compareJSON(t, nil, "testdata/codex/sparse.jsonl", finishedLog)
 
@@ -215,6 +217,9 @@ func TestCompareFlagsOnlyFullyAvailableUnequalRows(t *testing.T) {
 			want := available && !equal
 			if row.Differs != want {
 				t.Errorf("%s %s differs = %v, want %v (cells %+v)", f.ID, row.Name, row.Differs, want, row.Cells)
+			}
+			if row.Comparable != available {
+				t.Errorf("%s %s comparable = %v, want %v (cells %+v)", f.ID, row.Name, row.Comparable, available, row.Cells)
 			}
 			switch {
 			case !available:
@@ -339,6 +344,29 @@ func TestCompareReportsAmbiguousRef(t *testing.T) {
 	if out.Outcome != "ambiguous_session" || out.Session != "abc" {
 		t.Errorf("outcome = %+v, want ambiguous_session for abc", out)
 	}
+}
+
+// TestCompareMarksRowsWithAbsentCellsNotComparable checks that a row whose
+// absent cells leave one value is not comparable and does not differ, so its
+// differs false is not read as equal.
+func TestCompareMarksRowsWithAbsentCellsNotComparable(t *testing.T) {
+	c := compareJSON(t, nil, "testdata/codex/sparse.jsonl", finishedLog, codexFailuresLog)
+
+	for _, f := range c.Findings {
+		for _, row := range f.Rows {
+			if f.ID != "failed-attempts" || row.Name != "failed_calls:exec_command" {
+				continue
+			}
+			if !row.Cells[0].Absent || !row.Cells[1].Absent || row.Cells[2].Absent || fmt.Sprint(row.Cells[2].Value) != "2" {
+				t.Fatalf("cells = %+v, want absent, absent, 2; the fixtures no longer exercise this row", row.Cells)
+			}
+			if row.Comparable || row.Differs {
+				t.Errorf("comparable = %v, differs = %v, want both false", row.Comparable, row.Differs)
+			}
+			return
+		}
+	}
+	t.Fatal("no failed-attempts failed_calls:exec_command row")
 }
 
 // TestCompareTextShowsTheSameRows checks each JSON row's name, cells and

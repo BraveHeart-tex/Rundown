@@ -521,6 +521,7 @@ percentages or ranking.
 | `rows[].cells[]` | One per session, in ref order: that session's `value`, `basis`, and `reason` when unavailable. |
 | `rows[].cells[].absent` | `true` when that session reports no measurement of that name, such as `failed_calls:<tool>` for a tool it never called. `value` is `null`. Absent is not zero. |
 | `rows[].differs` | `true` only when every cell holds an available value and the values are not all equal. |
+| `rows[].comparable` | `true` only when every cell holds an available value. `differs: false` means the values are equal only when `comparable` is `true`; with an absent or unavailable cell the row is not comparable and never differs. |
 | `recurring.tools[]` | Each tool that failed at least twice in one main-session turn, Codex thread or Claude Code subagent run in 2 or more covered sessions, sorted by name. Tool names match as recorded; Codex and Claude Code names are not mapped to each other. |
 | `recurring.tools[].tool` | The recorded tool name. |
 | `recurring.tools[].sessions[]` | Each session where that tool failed at least twice in one main-session turn, Codex thread or Claude Code subagent run, in ref order: `id`, `repeated_failures` (that tool's failed calls in the turns or runs where it failed at least twice, `derived`) and `evidence_command` (that session's `failed-attempts` evidence command). |

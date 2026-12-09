@@ -133,6 +133,8 @@ reason given for the unavailable token and tool findings.
 ## Comparisons
 
 - Report each row's cells per session; `differs` only says the values are unequal.
+  `differs: false` means equal only when `comparable` is `true`; a row with an absent or
+  unavailable cell is not comparable, so do not call it equal.
 - An `absent` cell means that session reports no such measurement, not zero.
 - `recurring.tools` lists tools that failed at least twice in one turn or Claude Code subagent
   run in 2+ sessions. Name any `recurring.not_covered` session, which could not count

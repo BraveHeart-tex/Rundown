@@ -63,8 +63,11 @@ type Row struct {
 	Unit string `json:"unit"`
 	// Differs is set only when every cell holds an available value and the
 	// values are not all equal.
-	Differs bool   `json:"differs"`
-	Cells   []Cell `json:"cells"`
+	Differs bool `json:"differs"`
+	// Comparable is set only when every cell holds an available value, so a
+	// false Differs means the values are equal only when Comparable is set.
+	Comparable bool   `json:"comparable"`
+	Cells      []Cell `json:"cells"`
 }
 
 // Cell is one session's value for a row. Absent means the session's report
@@ -159,6 +162,7 @@ func compareRow(name string, found []*Finding) Row {
 			available = false
 		}
 	}
+	row.Comparable = available
 	if available {
 		first := encode(row.Cells[0].Value)
 		for _, cell := range row.Cells[1:] {
