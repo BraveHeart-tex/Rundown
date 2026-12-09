@@ -148,7 +148,9 @@ For "why was this slow", "where did the tokens go" or "how do I make it cheaper"
 
 1. Run `rundown overview --json <ref>`. From `turn-concentration`, report
    `top_token_turn_id` with `top_token_turn_share`, `top_activity_turn_id` with
-   `top_activity_turn_share`, and `subagent_token_share`.
+   `top_activity_turn_share`, and `subagent_token_share`. Open each session's
+   diagnosis with both leaders, by turn ID and share, even when one turn
+   holds both or the session has one turn.
 2. Run `rundown turns --json --sort tokens --limit 5 <ref>`, and
    `--sort activity` when the activity leader differs. Per leading row, report
    `total_tokens`, `observed_activity_ms`, `completion_duration_ms`,
@@ -159,7 +161,9 @@ For "why was this slow", "where did the tokens go" or "how do I make it cheaper"
    leader's start, largest response and last record.
 4. Explain contributing factors from the report:
    - Cache writes: `token-usage` `cache_write_input_tokens` over
-     `input_tokens`, a derived share; give both values and their basis.
+     `input_tokens`, a derived share; give both values and their basis. A
+     zero with a basis other than `unavailable` is a measured zero: report a
+     0% share, not a missing one.
    - Cost: `cost-estimate` `source_reported_cost_usd` with its basis.
    - Model versus tool time (Claude Code): `model_time_ms` and `tool_time_ms`.
    - Failures: run the `failed-attempts` `evidence_command` with `--json --limit 1`
