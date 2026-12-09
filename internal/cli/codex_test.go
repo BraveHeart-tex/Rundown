@@ -151,19 +151,41 @@ func TestCodexFailureEvidenceCapsAndRedactsText(t *testing.T) {
 }
 
 func TestCodexFailureEvidenceScopesDiagnosticsToFailureItems(t *testing.T) {
-	for _, finding := range []string{"failed-attempts", "next-step"} {
-		t.Run(finding, func(t *testing.T) {
-			items := failureEvidenceJSON(t, codexFailuresLog, finding)
-			assertFailureFields(t, items[4], map[string]any{
-				"error": "FAIL", "exit_code": float64(1), "input": "go test ./...",
-			})
-			assertFailureFields(t, items[5], nil)
-			assertFailureFields(t, items[11], map[string]any{
-				"error": "command not found", "exit_code": float64(127), "input": "exec_command",
-			})
-			assertFailureFields(t, items[12], nil)
+	t.Run("failed-attempts", func(t *testing.T) {
+		items := failureEvidenceJSON(t, codexFailuresLog, "failed-attempts")
+		assertFailureFields(t, items[4], map[string]any{
+			"error": "FAIL", "exit_code": float64(1), "input": "go test ./...",
 		})
-	}
+		assertFailureFields(t, items[5], nil)
+		assertFailureFields(t, items[11], map[string]any{
+			"error": "command not found", "exit_code": float64(127), "input": "exec_command",
+		})
+		assertFailureFields(t, items[12], nil)
+	})
+	t.Run("next-step", func(t *testing.T) {
+		// call_1 and call_4 share "go test" and FAIL and win; call_5 (line
+		// 13) fails "go test" with another first error line and loses.
+		log := rewriteLog(t, codexFailuresLog,
+			`{\"cmd\":17}`, `{\"cmd\":\"go test -run X\"}`,
+			"command not found", "FAIL",
+			`"call_id":"call_5","output":"Chunk ID: c1\nWall time: 0.1000 seconds\nProcess exited with code 0\nOriginal token count: 5\nOutput:\nok"`,
+			`"call_id":"call_5","output":"Chunk ID: c1\nWall time: 0.1000 seconds\nProcess exited with code 2\nOriginal token count: 5\nOutput:\nother error"`)
+		if f := findFinding(t, overviewJSON(t, nil, log), "failed-attempts"); findMeasurement(t, f, "failed_calls:exec_command").Value != float64(3) {
+			t.Fatalf("failed_calls:exec_command = %+v, want 3", findMeasurement(t, f, "failed_calls:exec_command"))
+		}
+		items := failureEvidenceJSON(t, log, "next-step")
+		if len(items) != 4 || items[13] != nil {
+			t.Errorf("next-step evidence lines = %v, want 4, 5, 11 and 12", items)
+		}
+		assertFailureFields(t, items[4], map[string]any{
+			"error": "FAIL", "exit_code": float64(1), "input": "go test ./...",
+		})
+		assertFailureFields(t, items[5], nil)
+		assertFailureFields(t, items[11], map[string]any{
+			"error": "FAIL", "exit_code": float64(127), "input": "go test -run X",
+		})
+		assertFailureFields(t, items[12], nil)
+	})
 	t.Run("tool-activity", func(t *testing.T) {
 		items := failureEvidenceJSON(t, codexFailuresLog, "tool-activity")
 		if len(items) == 0 {

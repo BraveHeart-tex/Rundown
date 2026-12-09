@@ -114,7 +114,22 @@ func TestCodexNextStepRequiresRepeatedFailuresInOneThread(t *testing.T) {
 			if !sameThread {
 				target = installCodexThread(t, env, codexLateID, "spawn-late")
 			}
-			appendCodexRecords(t, target, threadLaterTurn, threadAttempt, threadFailedItem, threadFailedOutput)
+			// The child's call_child and the target's call_attempt share a
+			// command prefix and first error line.
+			withCommand := func(record string) string {
+				return strings.Replace(record, `"name":"exec_command",`, `"name":"exec_command","arguments":"{\"cmd\":\"go test ./...\"}",`, 1)
+			}
+			withError := func(record string) string {
+				return strings.Replace(record, `"Process exited with code 1"`, `"Process exited with code 1\nOutput:\nFAIL"`, 1)
+			}
+			child, err := os.ReadFile(thread)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(thread, []byte(withError(withCommand(string(child)))), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			appendCodexRecords(t, target, threadLaterTurn, withCommand(threadAttempt), threadFailedItem, withError(threadFailedOutput))
 			o := overviewJSON(t, env, codexLiveID)
 			failures := findFinding(t, o, "failed-attempts")
 			assertMeasurement(t, failures, "failed_calls:exec_command", 2, "derived")
@@ -122,11 +137,18 @@ func TestCodexNextStepRequiresRepeatedFailuresInOneThread(t *testing.T) {
 			step := findFinding(t, o, "next-step")
 			if sameThread {
 				assertMeasurement(t, failures, "repeated_failure_tools", 1, "derived")
-				if !strings.HasPrefix(step.Summary, "Check why exec_command fails:") {
-					t.Errorf("next step = %q, want a suggestion for exec_command", step.Summary)
+				const want = `Check why exec_command fails: "go test" failed 2 times with "FAIL" in one thread.`
+				if step.Summary != want {
+					t.Errorf("next step = %q, want %q", step.Summary, want)
 				}
+				assertScopedSuggestion(t, step, "go test", "FAIL", "thread", codexChildID, 2)
 				selected := overviewJSON(t, env, codexChildID)
 				assertMeasurement(t, findFinding(t, selected, "failed-attempts"), "repeated_failure_tools", 1, "derived")
+				step = findFinding(t, selected, "next-step")
+				if step.Summary != want {
+					t.Errorf("thread next step = %q, want %q", step.Summary, want)
+				}
+				assertScopedSuggestion(t, step, "go test", "FAIL", "thread", codexChildID, 2)
 			} else {
 				assertMeasurement(t, failures, "repeated_failure_tools", 0, "derived")
 				if !strings.HasPrefix(step.Summary, "No suggestion:") {

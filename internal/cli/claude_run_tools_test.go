@@ -27,10 +27,68 @@ func TestClaudeOverviewCountsSubagentToolsAndRepeatedFailures(t *testing.T) {
 	if !strings.Contains(failures.Summary, "Bash") || strings.Contains(failures.Summary, "Read") {
 		t.Errorf("only Bash should qualify as repeatedly failed: %q", failures.Summary)
 	}
+	// The fixture's calls record no input, so none has a failure signature.
 	next := findFinding(t, o, "next-step")
-	if !strings.HasPrefix(next.Summary, "Check why Bash fails") {
-		t.Errorf("next step should name Bash: %q", next.Summary)
+	if !strings.HasPrefix(next.Summary, "No suggestion: ") {
+		t.Errorf("next step = %q, want no suggestion", next.Summary)
 	}
+
+	t.Run("matching failures in one run", func(t *testing.T) {
+		log := subagentSession(t, map[string][]string{"a1": {
+			`"id":"toolu_s1","name":"Bash","input":{}`, `"id":"toolu_s1","name":"Bash","input":{"command":"go test ./..."}`,
+			`"id":"toolu_retry","name":"Bash","input":{}`, `"id":"toolu_retry","name":"Bash","input":{"command":"go test -run X"}`,
+			`"tool_use_id":"toolu_retry","is_error":true,"content":"sanitized retry error"`, `"tool_use_id":"toolu_retry","is_error":true,"content":"sanitized Bash error"`,
+		}})
+		f := findFinding(t, overviewJSON(t, nil, log), "next-step")
+		if !strings.HasPrefix(f.Summary, `Check why Bash fails: "go test" failed 2 times with "sanitized Bash error" in one subagent run.`) {
+			t.Errorf("summary = %q", f.Summary)
+		}
+		assertScopedSuggestion(t, f, "go test", "sanitized Bash error", "subagent_run", "a1", 2)
+		// Only the group's Bash failures and their attempt; a1's Read failure
+		// shares line 4 but not the signature.
+		want := []string{
+			"Bash call toolu_s1 failed; subsequent attempt toolu_retry at line 5",
+			"subsequent attempt toolu_retry to Bash",
+			"Bash call toolu_retry failed; no subsequent attempt in its subagent run",
+		}
+		e := evidenceJSON(t, log, "next-step")
+		if len(e.Evidence) != len(want) {
+			t.Fatalf("evidence = %+v, want %d items", e.Evidence, len(want))
+		}
+		for i, item := range e.Evidence {
+			if !strings.HasSuffix(item.Log, "agent-a1.jsonl") || !strings.HasPrefix(item.Detail, want[i]) {
+				t.Errorf("evidence[%d] = %+v, want %q", i, item, want[i])
+			}
+		}
+	})
+
+	t.Run("matching failures across runs", func(t *testing.T) {
+		read := func() []string {
+			return []string{`"id":"toolu_read","name":"Read","input":{}`, `"id":"toolu_read","name":"Read","input":{"file_path":"/work/example/a.go"}`}
+		}
+		log := subagentSession(t, map[string][]string{"a1": read(), "a2": read()})
+		f := findFinding(t, overviewJSON(t, nil, log), "next-step")
+		if f.Summary != "No suggestion: no tool failed at least twice with the same input and error in one turn or subagent run." {
+			t.Errorf("summary = %q", f.Summary)
+		}
+	})
+}
+
+// subagentSession copies the subagents fixture to a temp directory, applying
+// each run's old/new rewrites to its log, and returns the main log's path.
+func subagentSession(t *testing.T, rewrites map[string][]string) string {
+	t.Helper()
+	log := filepath.Join(t.TempDir(), filepath.Base(claudeSubagentsLog))
+	copyFile(t, claudeSubagentsLog, log)
+	dir := filepath.Join(strings.TrimSuffix(log, ".jsonl"), "subagents")
+	for _, name := range []string{"agent-a1.jsonl", "agent-a1.meta.json", "agent-a2.jsonl"} {
+		from := claudeSubagentsDir + name
+		if r := rewrites[strings.TrimSuffix(strings.TrimPrefix(name, "agent-"), ".jsonl")]; len(r) > 0 {
+			from = rewriteLog(t, from, r...)
+		}
+		copyFile(t, from, filepath.Join(dir, name))
+	}
+	return log
 }
 
 func TestClaudeFailureEvidenceLinksOnlyWithinSubagentRun(t *testing.T) {

@@ -54,12 +54,17 @@ func bashCall(id, command string) string {
 
 func assertSuggestion(t *testing.T, f finding, input, errText, scopeID string, failures float64) {
 	t.Helper()
+	assertScopedSuggestion(t, f, input, errText, "turn", scopeID, failures)
+}
+
+func assertScopedSuggestion(t *testing.T, f finding, input, errText, kind, scopeID string, failures float64) {
+	t.Helper()
 	sig, ok := findMeasurement(t, f, "suggestion_signature").Value.(map[string]any)
 	if !ok || sig["input"] != input || sig["error"] != errText || len(sig) != 2 {
 		t.Errorf("suggestion_signature = %v, want input %q error %q", sig, input, errText)
 	}
-	if got := findMeasurement(t, f, "suggestion_scope_kind").Value; got != "turn" {
-		t.Errorf("suggestion_scope_kind = %v", got)
+	if got := findMeasurement(t, f, "suggestion_scope_kind").Value; got != kind {
+		t.Errorf("suggestion_scope_kind = %v, want %q", got, kind)
 	}
 	if got := findMeasurement(t, f, "suggestion_scope_id").Value; got != scopeID {
 		t.Errorf("suggestion_scope_id = %v, want %q", got, scopeID)
@@ -141,11 +146,41 @@ func TestClaudeNextStepBreaksTiesByFirstFailure(t *testing.T) {
 }
 
 func TestCodexNextStepSuggestsWithoutSavingsForUnlinkedCalls(t *testing.T) {
-	f := findFinding(t, overviewJSON(t, nil, codexFailuresLog), "next-step")
-	if !strings.HasPrefix(f.Summary, "Check why exec_command fails: it failed 2 times, at least twice in one turn.") {
-		t.Errorf("summary = %q", f.Summary)
+	// call_1 fails "go test ./..." with FAIL. call_4 records no command
+	// (line 10) and fails with "command not found" (line 11).
+	const (
+		noCommand = `{\"cmd\":17}`
+		command   = `{\"cmd\":\"go test -run X\"}`
+		output    = `Process exited with code 127\nOriginal token count: 5\nOutput:\ncommand not found`
+	)
+	matching := rewriteLog(t, codexFailuresLog, noCommand, command, "command not found", "FAIL")
+	f := findFinding(t, overviewJSON(t, nil, matching), "next-step")
+	if want := `Check why exec_command fails: "go test" failed 2 times with "FAIL" in one turn.`; f.Summary != want {
+		t.Errorf("summary = %q, want %q", f.Summary, want)
 	}
+	// Codex records no response per call, so savings stay unavailable.
 	assertUnavailable(t, f, "potential_savings_tokens")
+	assertScopedSuggestion(t, f, "go test", "FAIL", "turn", "turn-1", 2)
+	if len(f.Measurements) != 5 {
+		t.Errorf("measurements = %+v, want savings and four suggestion measurements", f.Measurements)
+	}
+
+	for name, log := range map[string]string{
+		"missing command":    rewriteLog(t, codexFailuresLog, "command not found", "FAIL"),
+		"missing diagnostic": rewriteLog(t, codexFailuresLog, noCommand, command, output, "Process exited with code 127"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := findFinding(t, overviewJSON(t, nil, log), "next-step")
+			const reason = "no tool failed at least twice with the same input and error in one turn"
+			if f.Summary != "No suggestion: "+reason+"." {
+				t.Errorf("summary = %q", f.Summary)
+			}
+			assertUnavailable(t, f, "potential_savings_tokens")
+			if got := findMeasurement(t, f, "potential_savings_tokens").Reason; got != reason {
+				t.Errorf("reason = %q, want %q", got, reason)
+			}
+		})
+	}
 }
 
 func TestNextStepMakesNoSuggestionWithoutRepeatedFailure(t *testing.T) {
