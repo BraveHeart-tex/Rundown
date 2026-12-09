@@ -57,7 +57,7 @@ The cutoff is unavailable, and Rundown exits `1` instead of guessing, when:
 With `--json`, stdout carries that outcome:
 
 ```json
-{"outcome": "cutoff_unavailable", "session": "current", "reason": "<why>"}
+{"schema_version": 1, "outcome": "cutoff_unavailable", "session": "current", "reason": "<why>"}
 ```
 
 `evidence_command` for `current` names `current`. Running it recomputes the
@@ -72,7 +72,7 @@ With `--json`, stdout carries that outcome, with at most 10 matches, newest
 last recorded event first:
 
 ```json
-{"outcome": "ambiguous_session", "session": "<ref>", "matches": [{"id": "<id>", "agent": "codex", "cwd": "<dir>", "last_event_at": "<time>", "log": "<path>"}], "total": 17, "truncated": true}
+{"schema_version": 1, "outcome": "ambiguous_session", "session": "<ref>", "matches": [{"id": "<id>", "agent": "codex", "cwd": "<dir>", "last_event_at": "<time>", "log": "<path>"}], "total": 17, "truncated": true}
 ```
 
 Match fields mean the same as in [listing sessions](#listing-sessions). A match
@@ -81,6 +81,11 @@ whose log cannot be read carries only `log`. `total` counts every matching log;
 
 Text output and `--json` render the same findings. Use the `evidence_command`
 on a finding to see the source records that support it.
+
+Every `--json` result and outcome is one object whose `schema_version` is `1`.
+It is raised only on an incompatible change, such as a removed or renamed field
+or a changed meaning; new fields keep the version. Objects nested in a result,
+such as compare's `sessions[]`, do not repeat it. Text output does not show it.
 
 ### Agent setup
 
@@ -538,7 +543,7 @@ If two refs resolve to the same session, Rundown exits `1`. With `--json`,
 stdout carries:
 
 ```json
-{"outcome": "duplicate_session", "session": "<id>", "refs": ["<ref>", "<ref>"]}
+{"schema_version": 1, "outcome": "duplicate_session", "session": "<id>", "refs": ["<ref>", "<ref>"]}
 ```
 
 An ambiguous ref gives the `ambiguous_session` outcome for that ref.

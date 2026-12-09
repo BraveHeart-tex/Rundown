@@ -143,7 +143,7 @@ func TestSessionsEmptyListingSucceeds(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("exit %d, stderr: %s", r.code, r.stderr)
 	}
-	if strings.Join(strings.Fields(r.stdout), "") != `{"sessions":[],"total":0,"truncated":false}` {
+	if strings.Join(strings.Fields(r.stdout), "") != `{"schema_version":1,"sessions":[],"total":0,"truncated":false}` {
 		t.Errorf("stdout = %q, want an empty sessions array", r.stdout)
 	}
 

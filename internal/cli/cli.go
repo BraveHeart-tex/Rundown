@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -401,8 +402,30 @@ func outcome(err error, asJSON bool, stdout io.Writer) error {
 	return err
 }
 
+// schemaVersion versions every top-level JSON result and outcome. It is raised
+// only on an incompatible change; objects nested in a result do not repeat it.
+const schemaVersion = 1
+
+// writeJSON writes v, which must encode as a JSON object, as one indented
+// object led by schema_version.
 func writeJSON(w io.Writer, v any) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
+	body, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if len(body) < 2 || body[0] != '{' {
+		return fmt.Errorf("JSON result %T is not an object", v)
+	}
+	versioned := fmt.Appendf(nil, `{"schema_version":%d`, schemaVersion)
+	if body[1] != '}' {
+		versioned = append(versioned, ',')
+	}
+	versioned = append(versioned, body[1:]...)
+	var out bytes.Buffer
+	if err := json.Indent(&out, versioned, "", "  "); err != nil {
+		return err
+	}
+	out.WriteByte('\n')
+	_, err = out.WriteTo(w)
+	return err
 }

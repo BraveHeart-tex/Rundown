@@ -161,11 +161,11 @@ func assertCutoffUnavailable(t *testing.T, env map[string]string) {
 	if r.code != 1 || r.stderr == "" {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
-	var out map[string]string
+	var out map[string]any
 	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil {
 		t.Fatalf("stdout is not one JSON object: %v\n%s", err, r.stdout)
 	}
-	if out["outcome"] != "cutoff_unavailable" || out["session"] != "current" || out["reason"] == "" || len(out) != 3 {
+	if out["outcome"] != "cutoff_unavailable" || out["session"] != "current" || out["reason"] == "" || out["schema_version"] != 1.0 || len(out) != 4 {
 		t.Errorf("outcome = %v", out)
 	}
 }

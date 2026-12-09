@@ -370,13 +370,16 @@ func TestCompareMarksRowsWithAbsentCellsNotComparable(t *testing.T) {
 }
 
 // TestCompareTextShowsTheSameRows checks each JSON row's name, cells and
-// differs flag appear in the text output.
+// differs flag appear in the text output, and that schema_version does not.
 func TestCompareTextShowsTheSameRows(t *testing.T) {
 	refs := []string{"testdata/codex/sparse.jsonl", finishedLog, claudeInterruptedLog}
 	c := compareJSON(t, nil, refs...)
 	r := run(t, nil, append([]string{"compare"}, refs...)...)
 	if r.code != 0 || r.stderr != "" {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	if strings.Contains(r.stdout, "schema_version") {
+		t.Error("text output shows schema_version")
 	}
 	for _, f := range c.Findings {
 		if !strings.Contains(r.stdout, f.Title+" ["+f.ID+"]") {

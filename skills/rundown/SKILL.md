@@ -8,7 +8,10 @@ description: Rundown a prior Codex or Claude Code session - time, turns, tokens,
 Rundown locates and reads session logs itself, so every answer comes from `rundown`
 output alone: its JSON is the whole source of truth. The
 [README](https://github.com/BraveHeart-tex/Rundown#readme) is the contract for fields,
-findings and exit codes; `rundown` with no arguments prints usage.
+findings and exit codes; `rundown` with no arguments prints usage. Every JSON result
+and outcome carries `schema_version`; this skill reads version `1`. Any other version
+changed fields incompatibly: say so, answer only from fields the README still defines,
+and suggest updating the skill.
 
 ## Commands
 
