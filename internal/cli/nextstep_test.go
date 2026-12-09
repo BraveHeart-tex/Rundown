@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -74,15 +75,123 @@ func assertScopedSuggestion(t *testing.T, f finding, input, errText, kind, scope
 	}
 }
 
+// assertDenialSuggestion checks the measurements of a selected denial group in
+// the turn of claudeRepeatedLog.
+func assertDenialSuggestion(t *testing.T, f finding, input, source string, failures, savings float64) {
+	t.Helper()
+	sig, ok := findMeasurement(t, f, "suggestion_signature").Value.(map[string]any)
+	if !ok || sig["input"] != input || sig["denial_source"] != source || len(sig) != 2 {
+		t.Errorf("suggestion_signature = %v, want input %q denial_source %q", sig, input, source)
+	}
+	if got := findMeasurement(t, f, "suggestion_scope_kind").Value; got != "turn" {
+		t.Errorf("suggestion_scope_kind = %v, want turn", got)
+	}
+	if got := findMeasurement(t, f, "suggestion_scope_id").Value; got != "p1" {
+		t.Errorf("suggestion_scope_id = %v, want p1", got)
+	}
+	if got := findMeasurement(t, f, "suggestion_failures").Value; got != failures {
+		t.Errorf("suggestion_failures = %v, want %v", got, failures)
+	}
+	assertMeasurement(t, f, "potential_savings_tokens", savings, "hypothesis")
+}
+
 func TestClaudeNextStepSuggestsPreApprovingARepeatedlyDeniedTool(t *testing.T) {
-	// Read is denied twice in the turn; Bash fails more often but is never
-	// denied.
+	t.Run("file operation", func(t *testing.T) {
+		// The user denies Read of a.go twice; Bash fails more often, as an
+		// ordinary group of three.
+		log := rewriteLog(t, claudeRepeatedLog,
+			failedResult("toolu_1"), deniedResult("toolu_1"),
+			failedResult("toolu_3"), deniedResult("toolu_3"))
+		f := findFinding(t, overviewJSON(t, nil, log), "next-step")
+		want := `Pre-approve Read on "/work/example/a.go": the user denied it 2 times in one turn.` +
+			" If that removes its subsequent attempts, a run might save the 3120 tokens of the responses that issued them; this is a hypothesis."
+		if f.Summary != want {
+			t.Errorf("summary = %q, want %q", f.Summary, want)
+		}
+		// msg_2 (120) and msg_3 (3000) issued Read's subsequent attempts.
+		assertDenialSuggestion(t, f, "/work/example/a.go", "user", 2, 3120)
+	})
+	t.Run("command prefix", func(t *testing.T) {
+		// The user denies "go test ./..." twice; Read fails twice alike.
+		log := rewriteLog(t, claudeRepeatedLog,
+			failedResult("toolu_2"), deniedResult("toolu_2"),
+			failedResult("toolu_4"), deniedResult("toolu_4"))
+		f := findFinding(t, overviewJSON(t, nil, log), "next-step")
+		if want := `Pre-approve Bash commands starting with "go test": the user denied them 2 times in one turn.`; !strings.HasPrefix(f.Summary, want) {
+			t.Errorf("summary = %q, want prefix %q", f.Summary, want)
+		}
+		// msg_2 (120) and msg_4 (400) issued the denied calls' attempts.
+		assertDenialSuggestion(t, f, "go test", "user", 2, 520)
+	})
+
+	readCall := `"id":"toolu_%s","name":"Read","input":{"file_path":"/work/example/a.go"}`
+	noInput := func(id string) []string {
+		return []string{strings.Replace(readCall, "%s", id, 1), `"id":"toolu_` + id + `","name":"Read","input":{}`}
+	}
+	autoDenied := func(id string) string { return resultWithContent(id, autoModeDenialContent) }
+	const checkBash = `Check why Bash fails: "go test" failed 3 times`
+	const checkRead = `Check why Read fails: "/work/example/a.go" failed 2 times`
+	for _, tc := range []struct {
+		name, want string
+		oldNew     []string
+	}{
+		{"missing input", checkBash, append(append([]string{
+			failedResult("toolu_1"), deniedResult("toolu_1"),
+			failedResult("toolu_3"), deniedResult("toolu_3")}, noInput("1")...), noInput("3")...)},
+		{"different prefixes", checkRead, []string{
+			failedResult("toolu_2"), deniedResult("toolu_2"),
+			failedResult("toolu_4"), deniedResult("toolu_4"),
+			bashCall("toolu_4", "go test ./..."), bashCall("toolu_4", "go vet ./...")}},
+		{"different sources", checkRead, []string{
+			failedResult("toolu_2"), deniedResult("toolu_2"),
+			failedResult("toolu_4"), autoDenied("toolu_4")}},
+		{"no qualifying group", "No suggestion: no tool failed at least twice with the same input and error in one turn.", []string{
+			failedResult("toolu_1"), deniedResult("toolu_1"),
+			failedResult("toolu_3"), autoDenied("toolu_3"),
+			failedResult("toolu_2"), deniedResult("toolu_2"),
+			failedResult("toolu_4"), autoDenied("toolu_4")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := findFinding(t, overviewJSON(t, nil, rewriteLog(t, claudeRepeatedLog, tc.oldNew...)), "next-step")
+			if !strings.HasPrefix(f.Summary, tc.want) {
+				t.Errorf("summary = %q, want prefix %q", f.Summary, tc.want)
+			}
+			for _, m := range f.Measurements {
+				if sig, ok := m.Value.(map[string]any); ok && sig["denial_source"] != nil {
+					t.Errorf("selected a denial group: %v", sig)
+				}
+			}
+			if strings.HasPrefix(tc.want, "No suggestion") {
+				assertUnavailable(t, f, "potential_savings_tokens")
+			}
+		})
+	}
+}
+
+func TestClaudeNextStepCitesOnlyTheWinningDenialGroup(t *testing.T) {
+	// The user denies Read twice and Bash three times in the turn.
 	log := rewriteLog(t, claudeRepeatedLog,
 		failedResult("toolu_1"), deniedResult("toolu_1"),
-		failedResult("toolu_3"), deniedResult("toolu_3"))
+		failedResult("toolu_3"), deniedResult("toolu_3"),
+		failedResult("toolu_2"), deniedResult("toolu_2"),
+		failedResult("toolu_4"), deniedResult("toolu_4"),
+		failedResult("toolu_6"), deniedResult("toolu_6"))
 	f := findFinding(t, overviewJSON(t, nil, log), "next-step")
-	if !strings.HasPrefix(f.Summary, "Pre-approve Read: it was denied at least twice in one turn.") {
-		t.Errorf("summary = %q", f.Summary)
+	if want := `Pre-approve Bash commands starting with "go test": the user denied them 3 times in one turn.`; !strings.HasPrefix(f.Summary, want) {
+		t.Errorf("summary = %q, want prefix %q", f.Summary, want)
+	}
+	// msg_2 (120), msg_4 (400) and msg_5 (50) issued Bash's attempts; msg_3
+	// (3000) issued only Read's.
+	assertDenialSuggestion(t, f, "go test", "user", 3, 570)
+	items := failureEvidenceJSON(t, log, "next-step")
+	lines := make([]int, 0, len(items))
+	for line := range items {
+		lines = append(lines, line)
+	}
+	slices.Sort(lines)
+	// Denied results at 5, 9 and 13; their attempts at 7, 12 and 14.
+	if want := []int{5, 7, 9, 12, 13, 14}; !slices.Equal(lines, want) {
+		t.Errorf("evidence lines = %v, want %v", lines, want)
 	}
 }
 

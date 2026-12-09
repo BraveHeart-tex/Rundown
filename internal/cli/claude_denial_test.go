@@ -98,12 +98,21 @@ func TestClaudeDenialSourceEvidence(t *testing.T) {
 }
 
 func TestClaudeNextStepSuggestsPreApprovingAfterAutoModeDenials(t *testing.T) {
-	log := rewriteLog(t, claudeRepeatedLog,
-		failedResult("toolu_1"), resultWithContent("toolu_1", autoModeDenialContent),
-		failedResult("toolu_3"), resultWithContent("toolu_3", autoModeDenialContent))
-	f := findFinding(t, overviewJSON(t, nil, log), "next-step")
-	if !strings.HasPrefix(f.Summary, "Pre-approve Read: it was denied at least twice in one turn.") {
-		t.Errorf("summary = %q", f.Summary)
+	for _, tc := range claudeDenialCases[1:] {
+		t.Run(tc.source, func(t *testing.T) {
+			log := rewriteLog(t, claudeRepeatedLog,
+				failedResult("toolu_1"), resultWithContent("toolu_1", tc.content),
+				failedResult("toolu_3"), resultWithContent("toolu_3", tc.content))
+			f := findFinding(t, overviewJSON(t, nil, log), "next-step")
+			want := `Review the recorded refusals of Read on "/work/example/a.go": refusal source ` + tc.source + " refused it 2 times in one turn."
+			if !strings.HasPrefix(f.Summary, want) {
+				t.Errorf("summary = %q, want prefix %q", f.Summary, want)
+			}
+			if strings.Contains(f.Summary, "re-approve") {
+				t.Errorf("summary suggests pre-approval: %q", f.Summary)
+			}
+			assertDenialSuggestion(t, f, "/work/example/a.go", tc.source, 2, 3120)
+		})
 	}
 }
 

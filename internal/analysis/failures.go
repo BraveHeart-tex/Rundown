@@ -106,7 +106,7 @@ func failedAttempts(s *Session) Finding {
 	}
 	sort.SliceStable(f.evidence, func(i, j int) bool { return f.evidence[i].Line < f.evidence[j].Line })
 
-	repeated := repeatedTools(failures, false)
+	repeated := repeatedTools(failures)
 	f.repeated = repeated
 	repeatedNames := make([]string, 0, len(repeated))
 	for n := range repeated {
@@ -261,15 +261,15 @@ func linkedFailures(s *Session) ([]failure, string) {
 	return failures, ""
 }
 
-// repeatedTools returns the tools that failed at least twice in one turn or run,
-// counting only denials when deniedOnly is set. Each tool maps to its
+// repeatedTools returns the tools that failed at least twice in one turn or run.
+// Each tool maps to its
 // repeated failure count: its failures in the turns or runs where it failed at least
 // twice.
-func repeatedTools(failures []failure, deniedOnly bool) map[string]int {
+func repeatedTools(failures []failure) map[string]int {
 	perScope := map[failureScope]map[string]int{}
 	for _, fl := range failures {
 		scope := fl.scope
-		if scope == (failureScope{}) || (deniedOnly && fl.outcome.DenialSource == "") {
+		if scope == (failureScope{}) {
 			continue
 		}
 		if perScope[scope] == nil {
