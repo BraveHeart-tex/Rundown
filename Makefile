@@ -20,3 +20,4 @@ check: check-format
 	@scripts/test/fixture-lint.sh
 	@scripts/test/log-survey.sh
 	@scripts/test/log-survey-where.sh
+	@scripts/test/log-survey-log.sh

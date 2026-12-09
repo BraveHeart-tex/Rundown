@@ -1,8 +1,10 @@
 """Run the predicate pass and publish only a validated report."""
 
 from contextlib import ExitStack
+import json
 import os
 from pathlib import Path
+import re
 import resource
 import secrets
 import select
@@ -15,6 +17,7 @@ import time
 POLL_SECONDS = 0.05
 TOKENS = {b"true\n", b"false\n", b"null\n", b"other\n", b"error\n"}
 WORKER_DIR = Path(__file__).resolve().parent
+ROLLOUT = re.compile(r"\Arollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)\.jsonl\Z", re.S)
 
 
 class PassFailure(Exception):
@@ -172,7 +175,7 @@ class Pass:
             if tokens.read(1):
                 raise PassFailure(3, "invalid worker stream")
 
-    def dispatch(self, source, jobs, filter_count):
+    def dispatch(self, source, jobs, filter_count, feed=()):
         workers = []
         next_sample = 0
 
@@ -195,12 +198,35 @@ class Pass:
                 if poller.poll(max(1, int(timeout * 1000))):
                     return
 
+        index = 0
+
+        def send(unit):
+            nonlocal index
+            if index == len(workers):
+                workers.append(self.start_worker(index))
+            worker = workers[index]
+            fd = worker.child.stdin.fileno()
+            data = memoryview(unit + b"\n")
+            while data:
+                monitor()
+                try:
+                    data = data[os.write(fd, data):]
+                except BlockingIOError:
+                    ready(fd, select.POLLOUT)
+                except BrokenPipeError:
+                    # The reaped status can explain the failure (e.g. CPU limit).
+                    while worker.child.returncode is None:
+                        monitor()
+                        time.sleep(min(POLL_SECONDS, self.remaining()))
+                    raise PassFailure(4, "incomplete worker")
+            worker.units += 1
+            index = (index + 1) % jobs
+
         # The selector writes one compact JSON unit per line. Retain any
         # partial unit across reads and keep draining pipes under supervision.
         pending = bytearray()
-        index = 0
-        source_fd = source.fileno()
-        while True:
+        source_fd = source.fileno() if source is not None else None
+        while source_fd is not None:
             ready(source_fd, select.POLLIN)
             chunk = os.read(source_fd, 65536)
             if not chunk:
@@ -214,25 +240,10 @@ class Pass:
                 units[0] = pending
             pending = bytearray(tail)
             for unit in units:
-                if index == len(workers):
-                    workers.append(self.start_worker(index))
-                worker = workers[index]
-                fd = worker.child.stdin.fileno()
-                data = memoryview(unit + b"\n")
-                while data:
-                    monitor()
-                    try:
-                        data = data[os.write(fd, data):]
-                    except BlockingIOError:
-                        ready(fd, select.POLLOUT)
-                    except BrokenPipeError:
-                        # The reaped status can explain the failure (e.g. CPU limit).
-                        while worker.child.returncode is None:
-                            monitor()
-                            time.sleep(min(POLL_SECONDS, self.remaining()))
-                        raise PassFailure(4, "incomplete worker")
-                worker.units += 1
-                index = (index + 1) % jobs
+                send(unit)
+        for unit in feed:
+            monitor()
+            send(unit)
 
         if pending:
             raise PassFailure(1, "could not read logs")
@@ -257,7 +268,7 @@ class Pass:
                 for _ in range(filter_count):
                     output.write(stream.readline(7))
 
-    def run(self, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, by, paths):
+    def run(self, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, by, mode, paths):
         with (self.directory / "paths").open("w+b") as files:
             self.wait(self.start(
                 ["find", *paths, "-type", "f", "-name", "*.jsonl", "-print0"],
@@ -266,7 +277,48 @@ class Pass:
             if files.tell() == 0:
                 raise PassFailure(1, "no .jsonl logs under: " + " ".join(paths))
             files.seek(0)
+            if mode == "log":
+                return self.count_logs(files, agent, filter_count, jobs)
             self.count(files, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, by)
+
+    def log_units(self, files, agent):
+        """Read each log once and yield its id and raw lines as one unit."""
+        for path in files.read().split(b"\0")[:-1]:
+            name = os.path.basename(path).decode("utf-8", "replace")
+            if agent == "claude":
+                file_id = name[:-len(".jsonl")]
+            else:
+                found = ROLLOUT.match(name)
+                file_id = found.group(1) if found else None
+            copy = self.directory / "log"
+            with copy.open("wb") as output:
+                if self.wait(self.start(["cat", "--", path], stdout=output)) != 0:
+                    raise PassFailure(1, "could not read logs")
+            lines = copy.read_bytes().decode("utf-8", "replace").split("\n")
+            if lines[-1] == "":
+                lines.pop()
+            yield json.dumps({"id": file_id, "lines": lines}).encode("ascii")
+
+    def count_logs(self, files, agent, filter_count, jobs):
+        units = self.directory / "units"
+        with (self.directory / "tokens").open("w+b") as tokens, \
+                (self.directory / "report").open("w+b") as report:
+            workers = self.dispatch(None, jobs, filter_count, self.log_units(files, agent))
+            with units.open("wb") as metadata:
+                metadata.write(b"logs\n" * sum(worker.units for worker in workers))
+            self.merge_tokens(workers, filter_count, tokens)
+            tokens.seek(0)
+            renderer = self.start(
+                [*self.jq, "-Rrs", "--argjson", "filters", str(filter_count),
+                 "--arg", "heading", "log", "--rawfile", "units", units,
+                 "-f", WORKER_DIR / "counts.jq"],
+                stdin=tokens, stdout=report, env=self.worker_env,
+            )
+            if self.wait(renderer) != 0:
+                raise PassFailure(3, "invalid worker stream")
+            report.seek(0)
+            self.remaining()
+            shutil.copyfileobj(report, sys.stdout.buffer)
 
     def count(self, files, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, by):
         units = self.directory / "units"
@@ -308,7 +360,8 @@ class Pass:
             else:
                 renderer = self.start(
                     [*self.jq, "-Rrs", "--argjson", "filters", str(filter_count),
-                     "--rawfile", "units", units, "-f", WORKER_DIR / "counts.jq"],
+                     "--arg", "heading", "where", "--rawfile", "units", units,
+                     "-f", WORKER_DIR / "counts.jq"],
                     stdin=tokens, stdout=report, env=self.worker_env,
                 )
             if self.wait(renderer) != 0:
@@ -318,14 +371,14 @@ class Pass:
             shutil.copyfileobj(report, sys.stdout.buffer)
 
 
-def main(directory, jq, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, by, *paths):
+def main(directory, jq, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, by, mode, *paths):
     survey = Pass(directory, jq)
     try:
         # Counts beyond 18 significant digits exceed the number of units
         # a pass can process, so a practical upper bound preserves behavior.
         jobs = jobs.lstrip("0")
         survey.run(agent, vocab, filter_kind, kind_pattern, block, int(filter_count),
-                   int(jobs) if len(jobs) <= 18 else 10**18, by, paths)
+                   int(jobs) if len(jobs) <= 18 else 10**18, by, mode, paths)
     except (OSError, subprocess.SubprocessError):
         survey.stop()
         print("log-survey: could not read logs", file=sys.stderr)

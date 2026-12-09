@@ -3,7 +3,8 @@
 set -uo pipefail
 
 usage() {
-	echo "usage: scripts/log-survey.sh <codex|claude> [--kind <ERE>] [[--recent <n>] [--grep <ERE> ... | --field <path>] | [--by <path> ...] [--where <jq filter> ... [--block <type>] [--jobs <n>]]] [dir|file ...]" >&2
+	echo "usage: scripts/log-survey.sh <codex|claude> [--kind <ERE>] [[--recent <n>] [--grep <ERE> ... | --field <path>] | [--by <path> ...] [--where <jq filter> ... [--block <type>] [--jobs <n>]]] [dir|file ...]
+       scripts/log-survey.sh <codex|claude> --log <jq filter> ... [--jobs <n>] [dir|file ...]" >&2
 	exit 2
 }
 
@@ -64,6 +65,11 @@ while [ $# -gt 0 ]; do
 		[ "$mode" = by ] || mode=where
 		filters+=("$2")
 		;;
+	--log)
+		[ $# -ge 2 ] && { [ "$mode" = shape ] || [ "$mode" = log ]; } || usage
+		mode=log
+		filters+=("$2")
+		;;
 	--block)
 		[ $# -ge 2 ] && [ -z "$block" ] && [ -n "$2" ] || usage
 		block=$2
@@ -78,6 +84,7 @@ while [ $# -gt 0 ]; do
 	shift 2
 done
 
+[ "$mode" != log ] || { [ "$filter_kind" = false ] && [ -z "$recent$block" ] || usage; }
 [ -z "$jobs$block" ] || [ -n "${filters[0]+set}" ] || usage
 by='[]'
 if [ "$mode" = by ]; then
@@ -137,7 +144,7 @@ fi
 [ $# -eq 0 ] && set -- "$default"
 if [ -n "${filters[0]+set}" ]; then
 	python3 "$worker_dir/supervise.py" "$survey_tmp" "$survey_jq" "$agent" "$vocab" \
-		"$filter_kind" "$kind_pattern" "$block" "${#filters[@]}" "${jobs:-1}" "$by" "$@"
+		"$filter_kind" "$kind_pattern" "$block" "${#filters[@]}" "${jobs:-1}" "$by" "$mode" "$@"
 	exit $?
 fi
 

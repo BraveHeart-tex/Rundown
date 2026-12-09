@@ -24,7 +24,7 @@ def lines:
     .counts as $counts
     | ($kinds | group_by(.) | sort_by(-length) | map({kind: .[0], units: length})) as $groups
     | range($filters) as $filter
-    | "--where \($filter + 1)",
+    | "--\($heading) \($filter + 1)",
       ($groups[] | . as $group
        | $counts[$filter | tostring][$group.kind]
        | "\(.true // 0) of \($group.units) \($group.kind) (false \(.false // 0), null \(.null // 0), other \(.other // 0), error \(.error // 0))")

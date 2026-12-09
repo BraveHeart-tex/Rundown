@@ -28,15 +28,26 @@ where_preflight() {
 			printf '%s\n' "$(<"$worker_dir/block-text.jq")"
 			printf 'def text: _survey_block_text("%s");\n' "$agent"
 		fi
+		# A log predicate receives the filename id as a private parameter.
+		local params= args=
+		if [ "$mode" = log ]; then
+			params='($file_id)'
+			args='($_survey_id)'
+		fi
 		for i in "${!filters[@]}"; do
-			printf 'def _survey_filter_%d: null as $ARGS | null as $ENV | (\n%s\n);\n' \
-				"$i" "${filters[$i]}"
+			printf 'def _survey_filter_%d%s: null as $ARGS | null as $ENV | (\n%s\n);\n' \
+				"$i" "$params" "${filters[$i]}"
 		done
 		printf '%s\n' "$(<"$worker_dir/classify.jq")"
-		printf '(_survey_inputs | (\n'
+		if [ "$mode" = log ]; then
+			# Each unit holds a log's raw lines. The array keeps file order.
+			printf '(_survey_inputs | .id as $_survey_id | [.lines[] | try fromjson catch empty | select(type == "object")] | (\n'
+		else
+			printf '(_survey_inputs | (\n'
+		fi
 		for i in "${!filters[@]}"; do
 			[ "$i" -eq 0 ] || printf ',\n'
-			printf 'classify(_survey_filter_%d)' "$i"
+			printf 'classify(_survey_filter_%d%s)' "$i" "$args"
 		done
 		printf '\n)), _survey_finish\n'
 	} >"$survey_tmp/worker.jq"
