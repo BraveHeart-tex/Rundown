@@ -18,6 +18,9 @@ POLL_SECONDS = 0.05
 TOKENS = {b"true\n", b"false\n", b"null\n", b"other\n", b"error\n"}
 WORKER_DIR = Path(__file__).resolve().parent
 ROLLOUT = re.compile(r"\Arollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)\.jsonl\Z", re.S)
+SUBAGENT = re.compile(rb"\Aagent-(.+)\.jsonl\Z", re.S)
+# Codex links name a log by a field of its first session_meta payload.
+CODEX_LINKS = {"parent": "parent_thread_id", "root": "session_id", "fork": "forked_from_id"}
 
 
 class PassFailure(Exception):
@@ -53,6 +56,8 @@ class Pass:
         }
         self.cpu_seconds = limit("LOG_SURVEY_CPU_SECONDS", 300)
         self.memory_kib = limit("LOG_SURVEY_MEMORY_MB", 1024) * 1024
+        # 64 MB of linked logs keeps a jq worker well under the default memory limit.
+        self.link_bytes = limit("LOG_SURVEY_LINK_MB", 64) * 1024 * 1024
         self.deadline = time.monotonic() + limit("LOG_SURVEY_WALL_SECONDS", 600)
         self.children = []
 
@@ -268,7 +273,8 @@ class Pass:
                 for _ in range(filter_count):
                     output.write(stream.readline(7))
 
-    def run(self, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, by, mode, paths):
+    def run(self, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, by, mode, link,
+            paths):
         with (self.directory / "paths").open("w+b") as files:
             self.wait(self.start(
                 ["find", *paths, "-type", "f", "-name", "*.jsonl", "-print0"],
@@ -278,32 +284,112 @@ class Pass:
                 raise PassFailure(1, "no .jsonl logs under: " + " ".join(paths))
             files.seek(0)
             if mode == "log":
-                return self.count_logs(files, agent, filter_count, jobs)
+                return self.count_logs(files, agent, filter_count, jobs, link)
             self.count(files, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, by)
 
-    def log_units(self, files, agent):
-        """Read each log once and yield its id and raw lines as one unit."""
-        for path in files.read().split(b"\0")[:-1]:
+    def read_text(self, path):
+        copy = self.directory / "log"
+        with copy.open("wb") as output:
+            if self.wait(self.start(["cat", "--", path], stdout=output)) != 0:
+                raise PassFailure(1, "could not read logs")
+        return copy.read_bytes().decode("utf-8", "replace")
+
+    def read_lines(self, path):
+        lines = self.read_text(path).split("\n")
+        if lines[-1] == "":
+            lines.pop()
+        return lines
+
+    def codex_header(self, path, field):
+        """Return the first session_meta's payload id and the link field. Ids are join keys only."""
+        with open(path, "rb") as log:
+            for line in log:
+                self.remaining()
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(record, dict) or record.get("type") != "session_meta":
+                    continue
+                payload = record.get("payload")
+                if not isinstance(payload, dict):
+                    return None, None
+                own, target = payload.get("id"), payload.get(field)
+                own = own if isinstance(own, str) else None
+                target = target if isinstance(target, str) else None
+                # A link to the log's own id is no link.
+                return own, None if target == own else target
+        return None, None
+
+    def link_index(self, paths, agent, link):
+        """Map each log to the logs its link names, or None when it has no link."""
+        targets = [None] * len(paths)
+        metas = [None] * len(paths)
+        if agent == "codex":
+            headers = [self.codex_header(path, CODEX_LINKS[link]) for path in paths]
+            by_id = {}
+            for index, (own, _) in enumerate(headers):
+                if own is not None:
+                    by_id.setdefault(own, []).append(index)
+            for index, (_, target) in enumerate(headers):
+                if target is not None:
+                    targets[index] = by_id.get(target, [])
+        else:
+            # <session dir>/<id>/subagents/agent-<agentId>.jsonl names <session dir>/<id>.jsonl.
+            by_path = {path: index for index, path in enumerate(paths)}
+            for index, path in enumerate(paths):
+                found = SUBAGENT.match(os.path.basename(path))
+                subagents = os.path.dirname(path)
+                if not found or os.path.basename(subagents) != b"subagents":
+                    continue
+                session = os.path.dirname(subagents)
+                main = os.path.join(os.path.dirname(session), os.path.basename(session) + b".jsonl")
+                targets[index] = [by_path[main]] if main in by_path else []
+                meta = os.path.join(subagents, b"agent-" + found.group(1) + b".meta.json")
+                if os.path.isfile(meta):
+                    metas[index] = meta
+        children = [[] for _ in paths]
+        for index, named in enumerate(targets):
+            for target in named or ():
+                children[target].append(index)
+        return targets, children, metas
+
+    def log_units(self, paths, agent, index=None):
+        """Read each log and yield its id and raw lines, with its linked logs, as one unit."""
+        for position, path in enumerate(paths):
             name = os.path.basename(path).decode("utf-8", "replace")
             if agent == "claude":
                 file_id = name[:-len(".jsonl")]
             else:
                 found = ROLLOUT.match(name)
                 file_id = found.group(1) if found else None
-            copy = self.directory / "log"
-            with copy.open("wb") as output:
-                if self.wait(self.start(["cat", "--", path], stdout=output)) != 0:
-                    raise PassFailure(1, "could not read logs")
-            lines = copy.read_bytes().decode("utf-8", "replace").split("\n")
-            if lines[-1] == "":
-                lines.pop()
-            yield json.dumps({"id": file_id, "lines": lines}).encode("ascii")
+            if index is None:
+                yield json.dumps({"id": file_id, "lines": self.read_lines(path)}).encode("ascii")
+                continue
+            targets, children, metas = index
+            parents = targets[position] or []
+            linked = [paths[other] for other in parents + children[position]]
+            if metas[position] is not None:
+                linked.append(metas[position])
+            # Measure the linked set before reading any of it.
+            if sum(os.stat(other).st_size for other in linked) > self.link_bytes:
+                yield json.dumps({"id": file_id, "over": True}).encode("ascii")
+                continue
+            yield json.dumps({
+                "id": file_id,
+                "lines": self.read_lines(path),
+                "parent": [self.read_lines(paths[other]) for other in parents],
+                "children": [self.read_lines(paths[other]) for other in children[position]],
+                "meta": None if metas[position] is None else self.read_text(metas[position]),
+            }).encode("ascii")
 
-    def count_logs(self, files, agent, filter_count, jobs):
+    def count_logs(self, files, agent, filter_count, jobs, link):
         units = self.directory / "units"
+        paths = files.read().split(b"\0")[:-1]
+        index = self.link_index(paths, agent, link) if link else None
         with (self.directory / "tokens").open("w+b") as tokens, \
                 (self.directory / "report").open("w+b") as report:
-            workers = self.dispatch(None, jobs, filter_count, self.log_units(files, agent))
+            workers = self.dispatch(None, jobs, filter_count, self.log_units(paths, agent, index))
             with units.open("wb") as metadata:
                 metadata.write(b"logs\n" * sum(worker.units for worker in workers))
             self.merge_tokens(workers, filter_count, tokens)
@@ -316,6 +402,12 @@ class Pass:
             )
             if self.wait(renderer) != 0:
                 raise PassFailure(3, "invalid worker stream")
+            if index is not None:
+                named = [targets for targets in index[0] if targets is not None]
+                unresolved = sum(1 for targets in named if not targets)
+                ambiguous = sum(1 for targets in named if len(targets) > 1)
+                report.write(f"--link {link}\n{len(named)} links (unresolved {unresolved}, "
+                             f"ambiguous {ambiguous})\n".encode("ascii"))
             report.seek(0)
             self.remaining()
             shutil.copyfileobj(report, sys.stdout.buffer)
@@ -371,14 +463,15 @@ class Pass:
             shutil.copyfileobj(report, sys.stdout.buffer)
 
 
-def main(directory, jq, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, by, mode, *paths):
+def main(directory, jq, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, by, mode, link,
+         *paths):
     survey = Pass(directory, jq)
     try:
         # Counts beyond 18 significant digits exceed the number of units
         # a pass can process, so a practical upper bound preserves behavior.
         jobs = jobs.lstrip("0")
         survey.run(agent, vocab, filter_kind, kind_pattern, block, int(filter_count),
-                   int(jobs) if len(jobs) <= 18 else 10**18, by, mode, paths)
+                   int(jobs) if len(jobs) <= 18 else 10**18, by, mode, link, paths)
     except (OSError, subprocess.SubprocessError):
         survey.stop()
         print("log-survey: could not read logs", file=sys.stderr)

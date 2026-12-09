@@ -28,9 +28,15 @@ where_preflight() {
 			printf '%s\n' "$(<"$worker_dir/block-text.jq")"
 			printf 'def text: _survey_block_text("%s");\n' "$agent"
 		fi
-		# A log predicate receives the filename id as a private parameter.
-		local params= args=
-		if [ "$mode" = log ]; then
+		# A log predicate receives the filename id as a private parameter, and
+		# a linked one also its linked logs. Without --link the link names stay
+		# unbound, so a filter using them fails to compile.
+		local params= args= call
+		if [ -n "${link:-}" ]; then
+			printf '%s\n' "$(<"$worker_dir/link.jq")"
+			params='($file_id; $parent; $children; $meta)'
+			args='($_survey_id; $_survey_parent; $_survey_children; $_survey_meta)'
+		elif [ "$mode" = log ]; then
 			params='($file_id)'
 			args='($_survey_id)'
 		fi
@@ -39,7 +45,14 @@ where_preflight() {
 				"$i" "$params" "${filters[$i]}"
 		done
 		printf '%s\n' "$(<"$worker_dir/classify.jq")"
-		if [ "$mode" = log ]; then
+		if [ -n "${link:-}" ]; then
+			# A unit over the linked-set cap carries no logs and counts as error.
+			printf '%s' '(_survey_inputs | .id as $_survey_id | (.over == true) as $_survey_over' \
+				' | _survey_linked("parent") as $_survey_parent' \
+				' | _survey_linked("children") as $_survey_children' \
+				' | _survey_meta as $_survey_meta | .lines // [] | _survey_records | ('
+			printf '\n'
+		elif [ "$mode" = log ]; then
 			# Each unit holds a log's raw lines. The array keeps file order.
 			printf '(_survey_inputs | .id as $_survey_id | [.lines[] | try fromjson catch empty | select(type == "object")] | (\n'
 		else
@@ -47,7 +60,11 @@ where_preflight() {
 		fi
 		for i in "${!filters[@]}"; do
 			[ "$i" -eq 0 ] || printf ',\n'
-			printf 'classify(_survey_filter_%d%s)' "$i" "$args"
+			call=$(printf '_survey_filter_%d%s' "$i" "$args")
+			if [ -n "${link:-}" ]; then
+				call="if \$_survey_over then error(\"linked set over limit\") else $call end"
+			fi
+			printf 'classify(%s)' "$call"
 		done
 		printf '\n)), _survey_finish\n'
 	} >"$survey_tmp/worker.jq"

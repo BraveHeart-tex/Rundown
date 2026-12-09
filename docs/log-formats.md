@@ -181,7 +181,7 @@ with sanitized ids, paths and text ([engineering](engineering.md#behavioral-test
 
 ```sh
 scripts/log-survey.sh <codex|claude> [--kind <ERE>] [[--recent <n>] [--grep <ERE> ... | --field <path>] | [--by <path> ...] [--where <jq filter> ... [--block <type>] [--jobs <n>]]] [dir|file ...]
-scripts/log-survey.sh <codex|claude> --log <jq filter> ... [--jobs <n>] [dir|file ...]
+scripts/log-survey.sh <codex|claude> [--link <name>] --log <jq filter> ... [--jobs <n>] [dir|file ...]
 ```
 
 - The default mode counts records by rendered kind and counts each rendered
@@ -265,6 +265,33 @@ scripts/log-survey.sh <codex|claude> --log <jq filter> ... [--jobs <n>] [dir|fil
   shares the predicate isolation, supervision and failure diagnostics below.
   Combining it with `--kind`, `--where`, `--block`, `--by`, `--grep`, `--field` or
   `--recent` exits 2 with empty stdout before opening logs.
+- Add one `--link <name>` to `--log` to join each log to the logs related to it.
+  Codex links read each log's first `session_meta`: `parent` follows
+  `payload.parent_thread_id`, `root` follows `payload.session_id` and `fork`
+  follows `payload.forked_from_id`, to logs whose first `session_meta`
+  `payload.id` equals it. Claude Code `main` links
+  `<dir>/<id>/subagents/agent-<agentId>.jsonl` to the discovered `<dir>/<id>.jsonl`.
+  Each predicate receives three more private parameters, each log a record array
+  as for `--log`:
+  - `$parent` holds every log the link names: empty when the link field is
+    missing, has no target or equals the log's own id, and longer than one when
+    the id repeats.
+  - `$children` holds the other logs whose link names this log.
+  - `$meta` is the subagent's adjacent `agent-<agentId>.meta.json` under `main`,
+    and null for a log without a meta file, a meta file that is not JSON, and
+    every Codex link.
+
+  Ids are join keys only. Before classifying, a Codex link reads each log up to
+  its first `session_meta`. Each log is then read once for itself and once per
+  linked set it belongs to. Linked logs reach workers on stdin, never as
+  arguments. A log whose linked set (`$parent`, `$children` and `$meta`) exceeds
+  `LOG_SURVEY_LINK_MB` (default 64, a positive decimal integer) counts as error
+  for every predicate without reading the set. After the `--log` groups, a
+  `--link <name>` group reports `<links> links (unresolved <n>, ambiguous <n>)`:
+  logs whose link names another log, those with no target and those with
+  several. Self-links count in none of them. `--link` without `--log`, a repeated
+  `--link`, or a name the source does not offer exits 2 before opening logs.
+  Using `$parent`, `$children` or `$meta` without `--link` is an invalid filter.
 - Use `--jobs <n>` in predicate mode to run up to `n` workers. The default
   is one and `n` must be a positive decimal integer. An invalid invocation
   exits 2 before opening logs. The survey reads each log once and keeps the

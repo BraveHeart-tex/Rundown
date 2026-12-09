@@ -17,7 +17,8 @@ stops at the first failure:
 - `go test ./...` must pass.
 - `scripts/test/issue-scripts.sh`, `scripts/test/ticket-lint.sh`, `scripts/test/publish-tickets.sh` and `scripts/test/edit-issue-body.sh` must pass. They test the issue scripts, the ticket lint, the breakdown publisher and the body editor.
 - `scripts/test/fixture-lint.sh`, `scripts/test/log-survey.sh`,
-  `scripts/test/log-survey-where.sh` and `scripts/test/log-survey-log.sh` must pass. The fixture lint runs on `internal/cli/testdata`
+  `scripts/test/log-survey-where.sh`, `scripts/test/log-survey-log.sh` and
+  `scripts/test/log-survey-link.sh` must pass. The fixture lint runs on `internal/cli/testdata`
   and rejects home paths, email addresses and source-generated ids copied from real logs.
 
 ## Structure and code

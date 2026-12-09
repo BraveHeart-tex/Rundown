@@ -584,6 +584,11 @@ In block mode, `.` is the block, `text` returns its normalized text, and counts
 are grouped by the containing record's rendered kind. Using `--block` without
 `--where` exits 2 with empty stdout.
 
+Repeat `--log <jq filter>` to count whole-log predicate outcomes. Add
+`--link <parent|root|fork>` (Codex) or `--link main` (Claude Code) to give each
+predicate the related logs as `$parent`, `$children` and `$meta`, plus a group
+counting links with no target and links with several.
+
 Predicate mode accepts `--jobs <n>` to run up to that many workers (default
 one). Python 3 supervises the workers and publishes
 counts after validated completion. A limit breach or incomplete worker exits 4

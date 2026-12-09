@@ -11,3 +11,9 @@ check() {
 		failures=$((failures + 1))
 	fi
 }
+
+# Shared no-value assertion: fixtures mark log values with SENTINEL, and a run
+# that wrote "$tmp/out" and "$tmp/err" must reveal none of them.
+no_values() {
+	check "$1 reveals no log value" "" "$(grep -h SENTINEL "$tmp/out" "$tmp/err")"
+}

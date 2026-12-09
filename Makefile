@@ -21,3 +21,4 @@ check: check-format
 	@scripts/test/log-survey.sh
 	@scripts/test/log-survey-where.sh
 	@scripts/test/log-survey-log.sh
+	@scripts/test/log-survey-link.sh

@@ -4,7 +4,7 @@ set -uo pipefail
 
 usage() {
 	echo "usage: scripts/log-survey.sh <codex|claude> [--kind <ERE>] [[--recent <n>] [--grep <ERE> ... | --field <path>] | [--by <path> ...] [--where <jq filter> ... [--block <type>] [--jobs <n>]]] [dir|file ...]
-       scripts/log-survey.sh <codex|claude> --log <jq filter> ... [--jobs <n>] [dir|file ...]" >&2
+       scripts/log-survey.sh <codex|claude> [--link <name>] --log <jq filter> ... [--jobs <n>] [dir|file ...]" >&2
 	exit 2
 }
 
@@ -25,6 +25,7 @@ filters=()
 by_paths=()
 block=
 jobs=
+link=
 filter_kind=false
 kind_pattern=
 key_path='^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$'
@@ -70,6 +71,10 @@ while [ $# -gt 0 ]; do
 		mode=log
 		filters+=("$2")
 		;;
+	--link)
+		[ $# -ge 2 ] && [ -z "$link" ] && [ -n "$2" ] || usage
+		link=$2
+		;;
 	--block)
 		[ $# -ge 2 ] && [ -z "$block" ] && [ -n "$2" ] || usage
 		block=$2
@@ -84,6 +89,12 @@ while [ $# -gt 0 ]; do
 	shift 2
 done
 
+# Codex links follow first session_meta fields; Claude Code links a subagent to its main log.
+case $agent:$link in
+*:) ;;
+codex:parent|codex:root|codex:fork|claude:main) [ "$mode" = log ] || usage ;;
+*) usage ;;
+esac
 [ "$mode" != log ] || { [ "$filter_kind" = false ] && [ -z "$recent$block" ] || usage; }
 [ -z "$jobs$block" ] || [ -n "${filters[0]+set}" ] || usage
 by='[]'
@@ -111,7 +122,7 @@ source "$worker_dir/where.sh"
 
 if [ -n "${filters[0]+set}" ]; then
 	[ -z "$recent" ] || usage
-	for setting in LOG_SURVEY_CPU_SECONDS LOG_SURVEY_MEMORY_MB LOG_SURVEY_WALL_SECONDS; do
+	for setting in LOG_SURVEY_CPU_SECONDS LOG_SURVEY_MEMORY_MB LOG_SURVEY_WALL_SECONDS LOG_SURVEY_LINK_MB; do
 		if [[ ${!setting+x} && ! ${!setting} =~ ^0*[1-9][0-9]*$ ]]; then
 			echo "log-survey: invalid $setting" >&2
 			exit 2
@@ -144,7 +155,7 @@ fi
 [ $# -eq 0 ] && set -- "$default"
 if [ -n "${filters[0]+set}" ]; then
 	python3 "$worker_dir/supervise.py" "$survey_tmp" "$survey_jq" "$agent" "$vocab" \
-		"$filter_kind" "$kind_pattern" "$block" "${#filters[@]}" "${jobs:-1}" "$by" "$mode" "$@"
+		"$filter_kind" "$kind_pattern" "$block" "${#filters[@]}" "${jobs:-1}" "$by" "$mode" "$link" "$@"
 	exit $?
 fi
 
