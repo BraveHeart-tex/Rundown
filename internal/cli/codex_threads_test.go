@@ -365,6 +365,63 @@ func TestCodexTurnsKeepReviewThreadWithConflictingTurnIDsUnassigned(t *testing.T
 	}
 }
 
+// installCodexSubagentTurnReview installs a spawned thread whose turn-early
+// records root as its root turn, and a review of turn-early under turn-root.
+func installCodexSubagentTurnReview(t *testing.T, root string) map[string]string {
+	t.Helper()
+	env, _ := installCodexLive(t, codexSpawnLog)
+	early := installCodexThread(t, env, codexChildID, "spawn-early")
+	rewriteCodexSpawnRoot(t, early, `"turn_id":"turn-early"`,
+		`{"timestamp":"2026-11-01T10:00:03Z","type":"event_msg","ordinal":3,"payload":{"type":"task_started","turn_attribution":{"turn_id":"turn-early","parent_turn_id":"turn-root"},"turn_id":"turn-early","root_turn_id":"`+root+`"}}
+`)
+	review := installCodexThread(t, env, codexReviewID, codexReviewTurnLog)
+	data, err := os.ReadFile(review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := strings.ReplaceAll(string(data), `"parent_turn_id":"turn-1"`, `"parent_turn_id":"turn-early"`)
+	log = strings.ReplaceAll(log, `"turn-1"`, `"turn-root"`)
+	if err := os.WriteFile(review, []byte(log), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return env
+}
+
+func TestCodexTurnsAttributeReviewOfSubagentTurnToItsRootTurn(t *testing.T) {
+	env := installCodexSubagentTurnReview(t, "turn-root")
+	out := turnsJSON(t, env, codexLiveID)
+	if out.Unassigned != nil {
+		t.Fatalf("unassigned = %+v, want absent", out.Unassigned)
+	}
+	for _, row := range out.Rows {
+		if row.ID == "turn-root" {
+			if got := string(row.value("subagent_total_tokens").Value); got != "400" {
+				t.Errorf("turn-root subagent_total_tokens = %s, want 400: the spawn's 200 and the review's 200", got)
+			}
+			if got := string(row.value("subagent_runs").Value); got != "2" {
+				t.Errorf("turn-root subagent_runs = %s, want 2", got)
+			}
+			return
+		}
+	}
+	t.Fatalf("no turn-root row in %+v", out.Rows)
+}
+
+func TestCodexTurnsKeepReviewOfSubagentTurnWithAnotherRootTurnUnassigned(t *testing.T) {
+	env := installCodexSubagentTurnReview(t, "turn-request")
+	out := turnsJSON(t, env, codexLiveID)
+	if out.Unassigned == nil {
+		t.Fatal("unassigned is absent, want the review thread")
+	}
+	if r := out.Unassigned.Reason; !strings.Contains(r, "conflicting") || !strings.Contains(r, "turn-root") ||
+		!strings.Contains(r, "turn-early") || !strings.Contains(r, "turn-request") {
+		t.Errorf("unassigned.reason = %q, want the conflict naming turn-root, turn-early and turn-request", r)
+	}
+	if got := string(out.Unassigned.Tokens.Value); got != "200" {
+		t.Errorf("unassigned.tokens = %s, want 200", got)
+	}
+}
+
 func TestCodexOverviewNamesMissingReviewTurnIDForConcentration(t *testing.T) {
 	env, _ := installCodexLive(t, finishedLog)
 	review := installCodexThread(t, env, codexReviewID, codexReviewTurnLog)

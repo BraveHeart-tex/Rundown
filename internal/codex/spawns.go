@@ -104,10 +104,33 @@ func (index spawnIndex) match(meta payload) (*analysis.ToolCall, string) {
 	return call, ""
 }
 
-// reviewedTurn returns the one turn ID that every task_started record of a
-// thread without a spawn link names in both root_turn_id and
-// turn_attribution.parent_turn_id, or why there is none.
-func reviewedTurn(starts []startRecord) (string, string) {
+// turnRoots maps each turn ID that a thread's task_started records to the
+// root_turn_id recorded with it. A turn recorded without one, or with
+// different ones, maps to "".
+func turnRoots(threads [][]startRecord) map[string]string {
+	roots := map[string]string{}
+	for _, starts := range threads {
+		for _, start := range starts {
+			id := start.p.TurnID
+			if id == "" {
+				continue
+			}
+			if root, seen := roots[id]; seen && root != start.p.RootTurnID {
+				roots[id] = ""
+				continue
+			}
+			roots[id] = start.p.RootTurnID
+		}
+	}
+	return roots
+}
+
+// reviewedTurn returns the one root turn ID that every task_started record of
+// a thread without a spawn link names, or why there is none. Each record's
+// turn_attribution.parent_turn_id must equal its root_turn_id, or name a turn
+// that threadRoots, built from the session's other threads, maps to that same
+// root_turn_id: a review of a subagent thread's turn.
+func reviewedTurn(starts []startRecord, threadRoots map[string]string) (string, string) {
 	if len(starts) == 0 {
 		return "", "thread records no task_started naming its turn"
 	}
@@ -124,8 +147,17 @@ func reviewedTurn(starts []startRecord) (string, string) {
 		case parent == "":
 			return "", fmt.Sprintf("task_started at %s:%d records no turn_attribution.parent_turn_id", start.ref.Log, start.ref.Line)
 		case root != parent:
-			return "", fmt.Sprintf("task_started at %s:%d records conflicting turn IDs: root_turn_id %s, turn_attribution.parent_turn_id %s",
-				start.ref.Log, start.ref.Line, root, parent)
+			parentRoot, recorded := threadRoots[parent]
+			if !recorded {
+				return "", fmt.Sprintf("task_started at %s:%d records conflicting turn IDs: root_turn_id %s, turn_attribution.parent_turn_id %s",
+					start.ref.Log, start.ref.Line, root, parent)
+			}
+			if parentRoot != root {
+				return "", fmt.Sprintf("task_started at %s:%d records conflicting turn IDs: root_turn_id %s, turn_attribution.parent_turn_id %s, whose own task_started records root_turn_id %q",
+					start.ref.Log, start.ref.Line, root, parent, parentRoot)
+			}
+		}
+		switch {
 		case id == "":
 			id, first = root, start.ref
 		case root != id:

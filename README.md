@@ -329,9 +329,11 @@ and Claude Code track endpoints.
   totals still include the run.
   A thread with no recorded `thread_spawn.agent_path`, such as a review,
   belongs to the turn its own `task_started` records name: every one must
-  name one turn ID in both `root_turn_id` and
-  `turn_attribution.parent_turn_id`, and that ID must be a covered turn of
-  the root session. Its token evidence names that turn and both fields.
+  name one turn ID in `root_turn_id`, and that ID must be a covered turn of
+  the root session. Each record's `turn_attribution.parent_turn_id` must be
+  that same ID, or, for a review of a subagent thread's turn, a turn whose
+  own `task_started` in another thread of the session records that same
+  `root_turn_id`. Its token evidence names that turn and both fields.
   Conflicting, missing or uncovered turn IDs leave the run unassigned with a
   reason that names the problem.
   Each included thread also contributes its own tool calls and outcomes.

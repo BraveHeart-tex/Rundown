@@ -84,6 +84,11 @@ func ReadThreads(s *analysis.Session, logs []string) {
 			rootTurns[call.Line] = call.Turn
 		}
 	}
+	starts := make([][]startRecord, 0, len(threads))
+	for _, thread := range threads {
+		starts = append(starts, thread.starts)
+	}
+	threadRoots := turnRoots(starts)
 	for _, thread := range threads {
 		link := links[thread.meta.ID]
 		rootCall, rootReason := rootSpawn(links, s.ID, thread.meta.ID)
@@ -92,7 +97,7 @@ func ReadThreads(s *analysis.Session, logs []string) {
 		var reviewed *analysis.Turn
 		var reviewedID string
 		if thread.err == nil && agentPath(thread.meta) == "" {
-			id, reason := reviewedTurn(thread.starts)
+			id, reason := reviewedTurn(thread.starts, threadRoots)
 			if reason == "" {
 				if reviewed = coveredTurn(s, id); reviewed == nil {
 					reason = fmt.Sprintf("turn %s is not a covered turn of root session %s", id, s.ID)
