@@ -180,6 +180,36 @@ Gotchas:
 Use the survey to inspect log structure. Build fixtures by hand from the shapes above,
 with sanitized ids, paths and text ([engineering](engineering.md#behavioral-tests)).
 
+Answer each question about real logs with the survey mode for its class:
+
+- Record shapes: the default mode, narrowed with `--kind`. "Which scalar paths
+  does a Codex `response_item:function_call` record carry?"
+- Recent logs: `--recent <n>` with the default, `--grep` or `--field` mode.
+  "Do the last 20 Claude Code logs still write `message.stop_reason`?"
+- Record predicates: `--where`. "How many Codex
+  `response_item:function_call_output` records start with `Script failed`?"
+- Block predicates: `--block` with `--where`. "How many Claude Code
+  `tool_result` blocks have `is_error == true`?"
+- Raw-line patterns: repeated `--grep`, one pattern per signal, in one read.
+  "Which record kinds mention `rate_limit` or `permission`?"
+- Field presence: `--field`. "How many Claude Code `assistant` records carry
+  `message.usage`?"
+- Field values: repeated `--by`. "Which `message.stop_reason` values do
+  Claude Code `assistant` records report?"
+- Per-log questions: `--log`. "How many logs contain a failed tool call?"
+- Joins between logs: `--link` with `--log`. "How many Codex subagent logs
+  have a parent log whose final record is an error?"
+
+Write an ad hoc `jq` or shell loop over real logs only when no mode answers
+the question, and print only counts or booleans from it, never values.
+
+Keep `--jobs` at 1 or 2 while other agents share the machine.
+
+Only predicate modes have a built-in wall-clock limit. macOS has no `timeout`,
+so bound an unsupervised default, `--grep`, `--field` or `--by` pass without
+`--where` with `perl -e 'alarm 300; exec @ARGV' <command>`. The alarm stops the
+pass with exit 142.
+
 ```sh
 scripts/log-survey.sh <codex|claude> [--kind <ERE>] [[--recent <n>] [--grep <ERE> ... | --field <path>] | [--by <path> ...] [--where <jq filter> ... [--block <type>] [--jobs <n>]]] [dir|file ...]
 scripts/log-survey.sh <codex|claude> [--link <name>] --log <jq filter> ... [--jobs <n>] [dir|file ...]

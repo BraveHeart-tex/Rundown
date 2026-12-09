@@ -33,9 +33,11 @@ approval of the exact write plan.
    duplicated, conflicting or externally owned work; find related issues with
    [find](../../../docs/agents/issue-tracker.md). Distinguish missing product
    decisions from questions research can answer. Check each claim about a log record or
-   field against real logs with `scripts/log-survey.sh <codex|claude>` (shapes, never
-   values; `--grep <ERE>` counts a signal per record kind), including the link fields a
-   record lacks (`--field <path>` counts the records carrying a field per kind).
+   field against real logs with a `scripts/log-survey.sh <codex|claude>` mode (counts and
+   shapes, never values): the default with `--kind`, `--recent`, `--where`, `--block`,
+   `--grep`, `--field`, `--by`, `--log` or `--link`, chosen by the
+   [routing list](../../../docs/log-formats.md#surveying-real-logs), including the link
+   fields a record lacks.
    _Done when_ each material claim has a current source or an explicit unknown, and each
    log-format claim has a survey result.
 
