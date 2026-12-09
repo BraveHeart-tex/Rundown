@@ -181,9 +181,10 @@ session logs to fill a gap.
 
 These steps are the whole diagnosis. Each measurement carries its basis, so
 cite it without further evidence requests, and never add `--limit 0`. The one
-optional request: to cite where the recorded cost or `model_time_ms` and `tool_time_ms` came from, run
-`rundown evidence --json <ref> cost-estimate`: its one item is the snapshot
-behind all three. Do not search `turn-timing` evidence for it.
+optional request: to cite where the recorded cost or `model_time_ms` and
+`tool_time_ms` came from, run `rundown evidence --json <ref> cost-estimate`:
+its one item is the snapshot behind all three. Do not search `turn-timing`
+evidence for it.
 
 ## Comparisons
 
