@@ -15,6 +15,7 @@ import (
 	"github.com/BraveHeart-tex/Rundown/internal/analysis"
 	"github.com/BraveHeart-tex/Rundown/internal/claude"
 	"github.com/BraveHeart-tex/Rundown/internal/codex"
+	"github.com/BraveHeart-tex/Rundown/internal/logfile"
 )
 
 // maxMatches caps the matches an AmbiguousError lists.
@@ -372,7 +373,7 @@ func stableRef(e Entry) string {
 // detect picks the provider whose reader recognizes the first recognizable
 // record in the log.
 func detect(path string) (provider, error) {
-	f, err := os.Open(path)
+	f, err := logfile.Open(path)
 	if err != nil {
 		return provider{}, err
 	}

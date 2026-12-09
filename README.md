@@ -20,7 +20,12 @@ neither recognizes fails with exit `1`.
 An id is looked up in both places:
 
 - Codex: by rollout file name under `$CODEX_HOME/sessions`, or under
-  `~/.codex/sessions` when `CODEX_HOME` is unset.
+  `~/.codex/sessions` when `CODEX_HOME` is unset. A rollout is
+  `rollout-<timestamp>-<id>.jsonl`, or the same name with `.zst` when Codex
+  has compressed it. A compressed rollout with a plain copy beside it is
+  skipped, so each rollout is read once. Evidence names the file read, and
+  its line numbers count lines of the decompressed content. A compressed log
+  that fails to decompress fails with exit `1`, naming the file.
 - Claude Code: as `<id>.jsonl` in a project directory under
   `$CLAUDE_CONFIG_DIR/projects`, or under `~/.claude/projects` when
   `CLAUDE_CONFIG_DIR` is unset.

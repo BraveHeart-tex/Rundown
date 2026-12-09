@@ -5,13 +5,13 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/BraveHeart-tex/Rundown/internal/analysis"
+	"github.com/BraveHeart-tex/Rundown/internal/logfile"
 )
 
 const costUnavailable = "Codex logs record no cost estimate"
@@ -215,7 +215,7 @@ func read(path string, before int, records *threadRecords) (*analysis.Session, e
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(path)
+	f, err := logfile.Open(path)
 	if err != nil {
 		return nil, err
 	}
@@ -409,7 +409,7 @@ func read(path string, before int, records *threadRecords) (*analysis.Session, e
 // that session_meta records none. When no record carries that ordinal it
 // returns 0 and the unmatched marker.
 func forkPoint(path string) (line int, unmatched *int64, err error) {
-	f, err := os.Open(path)
+	f, err := logfile.Open(path)
 	if err != nil {
 		return 0, nil, err
 	}

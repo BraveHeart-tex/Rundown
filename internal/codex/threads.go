@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/BraveHeart-tex/Rundown/internal/analysis"
+	"github.com/BraveHeart-tex/Rundown/internal/logfile"
 )
 
 // ReadThreads adds the usage and tool activity of rollouts whose first
@@ -195,7 +195,7 @@ func rootSpawn(links map[string]spawnLink, rootID, threadID string) (*analysis.T
 }
 
 func firstMeta(path string) (payload, error) {
-	f, err := os.Open(path)
+	f, err := logfile.Open(path)
 	if err != nil {
 		return payload{}, err
 	}

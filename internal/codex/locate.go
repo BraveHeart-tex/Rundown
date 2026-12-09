@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/BraveHeart-tex/Rundown/internal/logfile"
 )
 
 // Root returns the directory searched for Codex rollout logs:
@@ -24,9 +27,11 @@ func Root(getenv func(string) string) string {
 }
 
 // LogID returns the session id carried in a rollout log's file name,
-// rollout-<timestamp>-<id>.jsonl, or "" when the name has another form.
+// rollout-<timestamp>-<id>.jsonl or its compressed .jsonl.zst, or "" when
+// the name has another form.
 func LogID(path string) string {
-	name := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), "rollout-"), ".jsonl")
+	name := strings.TrimSuffix(filepath.Base(path), logfile.Compressed)
+	name = strings.TrimSuffix(strings.TrimPrefix(name, "rollout-"), ".jsonl")
 	// The timestamp is YYYY-MM-DDTHH-MM-SS.
 	const stamp = len("2006-01-02T15-04-05")
 	if len(name) <= stamp+1 || name[stamp] != '-' {
@@ -35,9 +40,25 @@ func LogID(path string) string {
 	return name[stamp+1:]
 }
 
-// List returns every rollout log under root. A missing root has none.
+// List returns every rollout log under root, plain or compressed. A
+// compressed rollout with a plain copy beside it is left out, so each
+// rollout is listed once. A missing root has none.
 func List(root string) ([]string, error) {
-	return walk(root, func(name string) bool { return strings.HasSuffix(name, ".jsonl") })
+	logs, err := walk(root, func(name string) bool {
+		return strings.HasSuffix(name, ".jsonl") || strings.HasSuffix(name, ".jsonl"+logfile.Compressed)
+	})
+	if err != nil {
+		return nil, err
+	}
+	plain := map[string]bool{}
+	for _, log := range logs {
+		if strings.HasSuffix(log, ".jsonl") {
+			plain[log] = true
+		}
+	}
+	return slices.DeleteFunc(logs, func(log string) bool {
+		return strings.HasSuffix(log, logfile.Compressed) && plain[strings.TrimSuffix(log, logfile.Compressed)]
+	}), nil
 }
 
 // walk returns the rollout logs under root whose file name keep accepts.
