@@ -75,9 +75,8 @@ last recorded event first:
 {"schema_version": 1, "outcome": "ambiguous_session", "session": "<ref>", "matches": [{"id": "<id>", "agent": "codex", "cwd": "<dir>", "last_event_at": "<time>", "log": "<path>"}], "total": 17, "truncated": true}
 ```
 
-Match fields mean the same as in [listing sessions](#listing-sessions). A match
-whose log cannot be read carries only `log`. `total` counts every matching log;
-`truncated` is true when `matches` lists fewer than `total`.
+[Outcome JSON](#outcome-json) describes each field. A match whose log cannot be
+read carries only `log`.
 
 Text output and `--json` render the same findings. Use the `evidence_command`
 on a finding to see the source records that support it.
@@ -127,18 +126,20 @@ A log that cannot be read is skipped with a warning on stderr. No matching
 sessions is still a result: exit `0` with an empty `sessions` array, or
 `No sessions.` in text output.
 
-`rundown sessions --json` returns one object with a `sessions` array, `total`,
-the number of rows before `--limit`, and `truncated`, true when `--limit` left
-rows out. Each row has:
+`rundown sessions --json` returns one object:
 
 | Field | Meaning |
 | --- | --- |
-| `id` | Session id as recorded by the coding agent. Pass it to `overview` or `evidence`. |
-| `agent` | `codex` or `claude-code`. |
-| `cwd` | Working directory the session recorded. |
-| `last_event_at` | Timestamp of the latest record in the log (RFC 3339, UTC). |
-| `log` | Path to the session log. |
-| `is_live` | True only for the live session of the coding agent running Rundown; false on every row when no requesting agent is detected. Drop it for "my last N sessions". |
+| `schema_version` | JSON schema version, `1`. |
+| `sessions[]` | One row per listed session, in listing order. |
+| `sessions[].id` | Session id as recorded by the coding agent. Pass it to `overview` or `evidence`. |
+| `sessions[].agent` | `codex` or `claude-code`. |
+| `sessions[].cwd` | Working directory the session recorded. |
+| `sessions[].last_event_at` | Timestamp of the latest record in the log (RFC 3339, UTC). |
+| `sessions[].log` | Path to the session log. |
+| `sessions[].is_live` | True only for the live session of the coding agent running Rundown; false on every row when no requesting agent is detected. Drop it for "my last N sessions". |
+| `total` | Number of rows before `--limit`. |
+| `truncated` | True when `--limit` left rows out. |
 
 Text output prints one session per line: id, agent, last event time, cwd, log.
 When `--limit` left rows out, a final `Showing N of M sessions.` line follows.
@@ -148,26 +149,13 @@ When `--limit` left rows out, a final `Showing N of M sessions.` line follows.
 
 | Field | Meaning |
 | --- | --- |
-| `session.id`, `session.agent`, `session.agent_version`, `session.cwd` | Session identity as recorded by the coding agent. `agent` is `codex` or `claude-code`. |
-| `session.logs` | Log files the report covers. |
-| `coverage.first_event_at`, `coverage.last_event_at` | Earliest and latest recorded timestamps (RFC 3339, UTC). |
-| `coverage.turns_started`, `turns_completed`, `turns_interrupted`, `turns_without_outcome` | Developer turn counts by established outcome. With `injected_turns`, `null` when unavailable. |
-| `coverage.turns_reason` | Why the turn counts are `null`; omitted when they are available. |
-| `coverage.injected_turns` | Injected turns: turns started by input the coding agent wrote, such as a Claude Code background-task notification. Their responses and tool calls still count in every total. |
-| `coverage.records_read`, `coverage.records_skipped` | Log records analyzed, and records that could not be parsed. |
-| `coverage.cutoff` | Only for `current`: the request turn's start record, `turn_id`, `at` (RFC 3339, UTC), `log` and `line`. The report covers only records before it. |
-| `findings[]` | One entry per finding, in a fixed order. |
-| `findings[].id`, `title`, `summary` | Stable id, display title, one-line readable summary. |
-| `findings[].measurements[]` | Labeled values: `name`, `value`, `unit`, `basis`, and `reason` when unavailable. |
-| `findings[].evidence_command` | Shell-quoted command that returns the finding's supporting records as text. Add `--json` for JSON. |
+| `schema_version` | JSON schema version, `1`. |
+| `session` | Session identity as recorded by the coding agent, a [Session](#session). |
+| `coverage` | What the report covers, a [Coverage](#coverage). |
+| `findings[]` | One [Finding](#finding) per finding, in the fixed order of the Findings table below. |
 
-`basis` is one of:
-
-- `recorded`: supplied directly by the session log.
-- `derived`: calculated from recorded values.
-- `hypothesis`: calculated from recorded values under an assumption the log
-  does not record, such as that a subsequent attempt retries its failure.
-- `unavailable`: the log lacks the evidence. `value` is `null` and `reason` says why.
+Shared shapes such as a finding or a measurement are described once under
+[JSON shapes](#json-shapes).
 
 ### Findings
 
@@ -394,12 +382,16 @@ build.jsonl:3  2026-11-03T09:00:05Z  user  Bash call toolu_1 failed
 
 #### Evidence JSON
 
-`rundown evidence --json <session> <finding-id>` returns `session_id`, the full
-`finding`, and `evidence[]`. Each evidence item has a `log`, `line` (1-based),
-`timestamp`, `record` (record type such as `event_msg:task_complete` or
-`system:turn_duration`), and a short `detail` of at most 300 characters.
-Longer details are cut to end in `…`. An untimestamped record has an empty
-`timestamp` string.
+`rundown evidence --json <session> <finding-id>` returns one object:
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version` | JSON schema version, `1`. |
+| `session_id` | Resolved session id. |
+| `finding` | The full finding as overview reports it, a [Finding](#finding). |
+| `evidence[]` | Supporting records in log order, each an [Evidence item](#evidence-item). |
+| `total` | Number of supporting items before `--limit`. |
+| `truncated` | True when `evidence[]` holds fewer than `total`. |
 
 For `cost-estimate`, snapshot evidence cites the latest covered main-log
 `cost-state` line. A legacy estimate cites the records used in the sum.
@@ -488,14 +480,20 @@ a negative or nonnumeric limit exits `2` with empty stdout.
 
 | JSON field | Meaning |
 | --- | --- |
+| `schema_version` | JSON schema version, `1`. |
 | `session` | Resolved session ID. |
 | `rows[]` | Returned rows in the requested order, or an empty array. |
-| `rows[].id`, `kind`, `outcome` | Turn ID, kind (`developer` or `injected`), and outcome (`completed`, `interrupted`, or `without-outcome`). An `unattributed` row contains work recorded before the first turn and has no ID or outcome. |
-| `rows[].start` | Start record with `log`, `line`, `record`, and `timestamp` when available. The value is `null` when there is no start record. |
-| `rows[].measurements[]` | Each measurement has `name`, `value`, `unit`, and `basis` as in [overview JSON](#overview-json). An unavailable value is `null` with a field-specific `reason`. |
+| `rows[].id`, `rows[].kind`, `rows[].outcome` | Turn ID, kind (`developer` or `injected`), and outcome (`completed`, `interrupted`, or `without-outcome`). An `unattributed` row contains work recorded before the first turn and has no ID or outcome. |
+| `rows[].start` | Start record, or `null` when there is no start record. |
+| `rows[].start.log`, `rows[].start.line` | Log file and 1-based line of the start record. |
+| `rows[].start.record` | Record type, as in an evidence item. |
+| `rows[].start.timestamp` | Start time; omitted when the record has none. |
+| `rows[].measurements[]` | Each a [Measurement](#measurement). An unavailable value is `null` with a field-specific `reason`. |
 | `total`, `truncated` | Number of rows before the limit, and whether any rows were omitted. |
-| `cutoff` | For `current`, the request turn's `turn_id`, `at`, `log`, and `line`. |
-| `unassigned` | Present when runs lack a proven spawning turn or run coverage is incomplete. Contains the `runs` and `tokens` measurements and a `reason`. It is excluded from the rows and `total`. |
+| `cutoff` | For `current`, the request turn's start, a [Cutoff](#cutoff). |
+| `unassigned` | Present when runs lack a proven spawning turn or run coverage is incomplete. It is excluded from the rows and `total`. |
+| `unassigned.runs`, `unassigned.tokens` | The unassigned runs and their total tokens, each a [Measurement](#measurement). |
+| `unassigned.reason` | Why the runs are unassigned. |
 | `reason` | Present when the report cannot establish turn coverage. |
 
 `completion_duration_ms` measures completed turns. `observed_activity_ms`
@@ -523,21 +521,27 @@ percentages or ranking.
 
 | Field | Meaning |
 | --- | --- |
+| `schema_version` | JSON schema version, `1`. |
 | `sessions[]` | One entry per ref, in ref order. |
-| `sessions[].session`, `sessions[].coverage` | That session's identity and coverage, as in [overview JSON](#overview-json). |
+| `sessions[].session` | That session's identity, a [Session](#session). |
+| `sessions[].coverage` | That session's coverage, a [Coverage](#coverage). |
 | `findings[]` | One entry per finding, in overview order. |
-| `findings[].id`, `title` | As in overview. |
+| `findings[].id`, `findings[].title` | As in overview. |
 | `findings[].evidence_commands[]` | One per session, in ref order: that session's overview `evidence_command`. |
 | `findings[].rows[]` | One row per measurement name reported by any session. |
-| `rows[].name`, `unit` | Measurement name and unit. |
-| `rows[].cells[]` | One per session, in ref order: that session's `value`, `basis`, and `reason` when unavailable. |
-| `rows[].cells[].absent` | `true` when that session reports no measurement of that name, such as `failed_calls:<tool>` for a tool it never called. `value` is `null`. Absent is not zero. |
-| `rows[].differs` | `true` only when every cell holds an available value and the values are not all equal. |
-| `rows[].comparable` | `true` only when every cell holds an available value. `differs: false` means the values are equal only when `comparable` is `true`; with an absent or unavailable cell the row is not comparable and never differs. |
+| `findings[].rows[].name`, `findings[].rows[].unit` | Measurement name and unit. |
+| `findings[].rows[].cells[]` | One per session, in ref order, each a [Compare cell](#compare-cell). |
+| `findings[].rows[].differs` | `true` only when every cell holds an available value and the values are not all equal. |
+| `findings[].rows[].comparable` | `true` only when every cell holds an available value. `differs: false` means the values are equal only when `comparable` is `true`; with an absent or unavailable cell the row is not comparable and never differs. |
+| `recurring` | Tools with repeated failures in several sessions, and the sessions that cannot be counted. |
 | `recurring.tools[]` | Each tool that failed at least twice in one main-session turn, Codex thread or Claude Code subagent run in 2 or more covered sessions, sorted by name. Tool names match as recorded; Codex and Claude Code names are not mapped to each other. |
 | `recurring.tools[].tool` | The recorded tool name. |
-| `recurring.tools[].sessions[]` | Each session where that tool failed at least twice in one main-session turn, Codex thread or Claude Code subagent run, in ref order: `id`, `repeated_failures` (that tool's failed calls in the turns or runs where it failed at least twice, `derived`) and `evidence_command` (that session's `failed-attempts` evidence command). |
-| `recurring.not_covered[]` | Each session whose `failed-attempts` finding is unavailable, in ref order: `id` and `reason`. It counts toward no tool. |
+| `recurring.tools[].sessions[]` | Each session where that tool failed at least twice in one main-session turn, Codex thread or Claude Code subagent run, in ref order. |
+| `recurring.tools[].sessions[].id` | That session's id. |
+| `recurring.tools[].sessions[].repeated_failures` | That tool's failed calls in the turns or runs where it failed at least twice, `derived`. |
+| `recurring.tools[].sessions[].evidence_command` | That session's `failed-attempts` evidence command. |
+| `recurring.not_covered[]` | Each session whose `failed-attempts` finding is unavailable, in ref order. It counts toward no tool. |
+| `recurring.not_covered[].id`, `recurring.not_covered[].reason` | That session's id, and why its `failed-attempts` finding is unavailable. |
 
 Text output renders the same rows: `- <name> (<unit>): <cell> | <cell>`, each
 cell its value, `unavailable` or `absent`, followed by `differs` when the row
@@ -559,13 +563,108 @@ An ambiguous ref gives the `ambiguous_session` outcome for that ref.
 
 stdout carries the result. Diagnostics and usage errors go to stderr. On
 failure stdout stays empty, except for the JSON ambiguous-session,
-cutoff-unavailable and duplicate-session outcomes.
+cutoff-unavailable and duplicate-session [outcomes](#outcome-json).
 
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Completed. A report can include unavailable measurements. |
 | `1` | The request could not be completed, such as an unknown session, an unknown finding id, or an unreadable log. |
 | `2` | Invalid invocation, such as an unknown flag or a missing argument. |
+
+### Outcome JSON
+
+The ambiguous-session, cutoff-unavailable and duplicate-session outcomes exit
+`1` and, with `--json`, write one object to stdout:
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version` | JSON schema version, `1`. |
+| `outcome` | `ambiguous_session`, `cutoff_unavailable` or `duplicate_session`. |
+| `session` | The ambiguous ref, `current` for an unavailable cutoff, or the session id two compare refs resolve to. |
+| `matches[]` | `ambiguous_session` only: at most 10 matching logs, newest last recorded event first. |
+| `matches[].id`, `matches[].agent`, `matches[].cwd`, `matches[].last_event_at`, `matches[].log` | As in [listing sessions](#listing-sessions). A match whose log cannot be read carries only `log`. |
+| `total` | `ambiguous_session` only: every matching log. |
+| `truncated` | `ambiguous_session` only: true when `matches[]` lists fewer than `total`. |
+| `reason` | `cutoff_unavailable` only: why the cutoff is unavailable. |
+| `refs[]` | `duplicate_session` only: the refs that resolve to the same session, in the order given. |
+
+### JSON shapes
+
+Objects that appear in several JSON results. A field table row that links to a
+shape documents every field of that shape below its path, so
+`findings[].measurements[].basis` in overview and `finding.measurements[].basis`
+in evidence are both the Measurement `basis` field.
+
+#### Session
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `agent`, `agent_version`, `cwd` | Session identity as recorded by the coding agent. `agent` is `codex` or `claude-code`. |
+| `logs[]` | Log files the report covers. |
+
+#### Coverage
+
+| Field | Meaning |
+| --- | --- |
+| `first_event_at`, `last_event_at` | Earliest and latest recorded timestamps (RFC 3339, UTC). |
+| `turns_started`, `turns_completed`, `turns_interrupted`, `turns_without_outcome` | Developer turn counts by established outcome. With `injected_turns`, `null` when unavailable. |
+| `turns_reason` | Why the turn counts are `null`; omitted when they are available. |
+| `injected_turns` | Injected turns: turns started by input the coding agent wrote, such as a Claude Code background-task notification. Their responses and tool calls still count in every total. |
+| `records_read`, `records_skipped` | Log records analyzed, and records that could not be parsed. |
+| `cutoff` | Only for `current`: the request turn's start, a [Cutoff](#cutoff). The report covers only records before it. |
+
+#### Cutoff
+
+| Field | Meaning |
+| --- | --- |
+| `turn_id` | The request turn's id. |
+| `at` | Its start time (RFC 3339, UTC). |
+| `log`, `line` | Log file and 1-based line of its start record. |
+
+#### Finding
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `title`, `summary` | Stable id from the [Findings](#findings) table, display title, one-line readable summary. |
+| `measurements[]` | Labeled values, each a [Measurement](#measurement). |
+| `evidence_command` | Shell-quoted command that returns the finding's supporting records as text. Add `--json` for JSON. |
+
+#### Measurement
+
+| Field | Meaning |
+| --- | --- |
+| `name` | Measurement name, as listed in the [Findings](#findings) table. |
+| `value` | The value, or `null` when unavailable. Fields inside an object value, such as `suggestion_signature`, are described with its finding. |
+| `unit` | Unit of the value. |
+| `basis` | How the value was established, one of the bases below. |
+| `reason` | Why the value is unavailable; omitted when it is available. |
+
+`basis` is one of:
+
+- `recorded`: supplied directly by the session log.
+- `derived`: calculated from recorded values.
+- `hypothesis`: calculated from recorded values under an assumption the log
+  does not record, such as that a subsequent attempt retries its failure.
+- `unavailable`: the log lacks the evidence. `value` is `null` and `reason` says why.
+
+#### Evidence item
+
+| Field | Meaning |
+| --- | --- |
+| `log`, `line` | Log file and 1-based line of the record. |
+| `timestamp` | Record timestamp; an empty string when the record has none. |
+| `record` | Record type, such as `event_msg:task_complete` or `system:turn_duration`. |
+| `detail` | Short detail of at most 300 characters. Longer details are cut to end in `…`. |
+| `expected_exit`, `denial_source`, `error`, `exit_code`, `input`, `output_empty` | Optional failure fields of `failed-attempts` and `next-step` items, described under [Evidence JSON](#evidence-json). |
+
+#### Compare cell
+
+| Field | Meaning |
+| --- | --- |
+| `value` | That session's measurement value, `null` when unavailable or absent. |
+| `basis` | That session's measurement basis; omitted when absent. |
+| `reason` | Why the value is unavailable; omitted otherwise. |
+| `absent` | `true` when that session reports no measurement of that name, such as `failed_calls:<tool>` for a tool it never called. Absent is not zero. |
 
 ### Surveying log shapes
 

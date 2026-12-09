@@ -28,7 +28,7 @@ stops at the first failure:
 - Keep command parsing and output formatting in the CLI. Keep provider-specific log details in their readers and shared report semantics in the analysis. Render human-readable output and JSON from the same findings.
 - Read [log formats](log-formats.md) before changing a reader, and update it in the same change.
 - A value the source log omits is `unavailable`, with a reason, whether it is missing from every record or only from some. Never report a zero, an empty value, or a total over the records that have it. A partial sum looks recorded and understates the truth.
-- Document public command inputs, JSON fields and their meanings, error outcomes, and how to request evidence for a finding. Treat that documented behavior as the contract for both developers and agents. A new or changed finding updates the README Findings table (`TestReadmeFindingsMatchOverview` checks ids and measurement names) and, when its meaning needs caution, [the Rundown skill](../skills/rundown/SKILL.md).
+- Document public command inputs, JSON fields and their meanings, error outcomes, and how to request evidence for a finding. Treat that documented behavior as the contract for both developers and agents. A new or changed finding updates the README Findings table (`TestReadmeFindingsMatchOverview` checks ids and measurement names) and, when its meaning needs caution, [the Rundown skill](../skills/rundown/SKILL.md). A new JSON field adds its full key path to the README field table of its command, or to the shared shape table its path links to (`TestReadmeDocumentsEveryJSONKeyPath` fails on an undocumented path).
 
 ## CLI streams and exit codes
 
