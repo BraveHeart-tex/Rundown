@@ -21,6 +21,8 @@ and suggest updating the skill.
    exit codes below.
 3. Report per [result meanings](#result-meanings).
 4. On a follow-up asking why or for proof, run an [evidence request](#evidence-requests).
+   When the user asks why a session was slow or token-heavy, follow
+   [diagnosis](#diagnosis).
 
 `rundown sessions --json [--agent codex|claude-code] [--project <dir> | --all-projects]
 [--limit <n>]` lists sessions, newest first, when the user wants to choose one.
@@ -140,6 +142,39 @@ reason given for the unavailable token and tool findings.
 - `retry_overhead_tokens` has basis `hypothesis`: it counts the responses that issued
   subsequent attempts, assuming they were spent on retries. Report it as an estimate.
 
+## Diagnosis
+
+For "why was this slow", "where did the tokens go" or "how do I make it cheaper":
+
+1. Run `rundown overview --json <ref>`. From `turn-concentration`, report
+   `top_token_turn_id` with `top_token_turn_share`, `top_activity_turn_id` with
+   `top_activity_turn_share`, and `subagent_token_share`.
+2. Run `rundown turns --json --sort tokens --limit 5 <ref>`, and
+   `--sort activity` when the activity leader differs. Per leading row, report
+   `total_tokens`, `observed_activity_ms`, `completion_duration_ms`,
+   `model_calls`, `tool_calls`, `failed_calls` and `subagent_total_tokens`.
+   A leader can be an injected turn: one started by agent-written input, such as
+   a background-task notification, not by a developer prompt. Say so.
+3. Run the `turn-concentration` `evidence_command` with `--json` and cite the
+   leader's start, largest response and last record.
+4. Explain contributing factors from the report:
+   - Cache writes: `token-usage` `cache_write_input_tokens` over
+     `input_tokens`, a derived share; give both values and their basis.
+   - Cost: `cost-estimate` `source_reported_cost_usd` with its basis.
+   - Model versus tool time (Claude Code): `model_time_ms` and `tool_time_ms`.
+   - Failures: run the `failed-attempts` `evidence_command` with `--json --limit 1`
+     and quote the item's `error` and `input`. `error` is the first line of the
+     call's captured output, which can be ordinary output: quote it, and do not
+     claim a cause the line does not show.
+5. Give the `next-step` `summary` and its evidence as the improvement. With no
+   suggestion, say the report supports none and skip its evidence; do not invent
+   one.
+
+Name the basis for each number. Observed activity spans start to last record
+and can include gaps; completion duration covers completed turns only. Report
+an unavailable leader, share or measurement with its `reason`. Never read
+session logs to fill a gap.
+
 ## Comparisons
 
 - Report each row's cells per session; `differs` only says the values are unequal.
@@ -162,7 +197,8 @@ offer a longer prefix.
 
 ## Evidence requests
 
-Run the finding's `evidence_command` with `--json` added. Answer from its `evidence[]`
+Run the finding's `evidence_command` with `--json` inserted after `evidence`
+(`rundown evidence --json <session> <finding-id>`). Answer from its `evidence[]`
 items, citing each `log`, `line` and `detail`. It returns at most 20 items; when
 `truncated` is true, say it shows that many of `total`, and add `--limit 0` only if the
 answer needs every item.
