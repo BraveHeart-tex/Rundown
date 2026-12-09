@@ -476,12 +476,19 @@ check "plain and compressed copies read once under --log" "--log 1
 	"$("$survey" codex --log true "$tmp/zst/both" 2>&1)"
 
 # Without zstd a pass that selects a compressed log exits 2 before reading.
+# The PATH mirrors the system tool dirs minus zstd, which some hosts (Ubuntu)
+# install in /usr/bin.
 mkdir "$tmp/nozstd"
 for tool in jq python3; do
 	ln -s "$(command -v "$tool")" "$tmp/nozstd/$tool"
 done
+for tool in /usr/bin/* /bin/*; do
+	name=${tool##*/}
+	case $name in *zstd*) continue ;; esac
+	[ -e "$tmp/nozstd/$name" ] || ln -s "$tool" "$tmp/nozstd/$name"
+done
 for args in '' '--log true'; do
-	PATH="$tmp/nozstd:/usr/bin:/bin" "$survey" codex $args "$tmp/zst/compressed" >"$tmp/out" 2>"$tmp/err"
+	PATH="$tmp/nozstd" "$survey" codex $args "$tmp/zst/compressed" >"$tmp/out" 2>"$tmp/err"
 	check "${args:-default} without zstd exits 2" "2 log-survey: .zst logs require zstd" "$? $(cat "$tmp/err")"
 	check "${args:-default} without zstd has empty stdout" "" "$(cat "$tmp/out")"
 done
