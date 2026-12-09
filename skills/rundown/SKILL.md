@@ -119,6 +119,13 @@ reason given for the unavailable token and tool findings.
   with an empty timestamp when the record has none. If no snapshot is
   covered, older logs can supply a sum of assistant `costUSD` values
   (`derived`). Use the reported reason when the estimate is unavailable.
+- Claude Code turn IDs, such as `coverage.cutoff.turn_id` and `longest_turn_id`,
+  are the turn-start record's `promptId` when present and its `uuid` otherwise.
+  Codex turn IDs are the recorded `turn_id`.
+- A failed call is a call whose log records an error or a non-zero exit,
+  including routine non-zero exits. `failed_calls` is `derived`: each agent
+  has its own failure and deduplication rules. `permission_denials` is
+  `recorded`: it counts linked refusal signals.
 - `failed-attempts` pairs each failed call with the next call of the same tool in its
   main-session turn, Codex thread or Claude Code subagent run. Call it a
   subsequent attempt. Whether it retries the failure is a hypothesis.

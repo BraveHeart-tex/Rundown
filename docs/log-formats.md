@@ -17,7 +17,7 @@ Both formats are JSON Lines: one record per line, appended as the session runs. 
 | `session_meta` | `payload.id`, `cwd`, `cli_version`, `source`, `session_id`, `parent_thread_id`, `thread_source` | Session identity, root membership, immediate parent, run type |
 | first `session_meta` | `subagent_history_start_ordinal`, `forked_from_id` | Fork point: the record whose top-level `ordinal` equals it |
 | `event_msg:task_started` | `turn_id` | Turn start |
-| `event_msg:task_complete` | `turn_id`, `duration_ms` | Turn completion and recorded duration |
+| `event_msg:task_complete` | `turn_id`, `duration_ms` | Turn completion and recorded duration, which can exceed the timestamp span |
 | `event_msg:turn_aborted` | `turn_id` | Interrupted turn |
 | `token_usage_record` | `response_id`, `turn_id`, `usage`, `thread_token_usage` | Response usage and turn attribution, plus the running total |
 | `event_msg:token_count` | `info.total_token_usage` | Running total |
@@ -46,6 +46,7 @@ diagnostic citation when it records those fields.
 Gotchas:
 
 - For `current`, the request turn is the last `task_started`; it must have no `task_complete` or `turn_aborted` yet.
+- `task_complete.duration_ms` is the agent's recorded turn duration. The elapsed span comes from the first and last record `timestamp`. The recorded duration can exceed that span; Rundown keeps both measurements as they are.
 - Codex repeats `token_count` events. Running totals only grow, so the reader keeps the highest total and never sums them.
 - `token_usage_record` can repeat a `response_id`. Count each response once. An explicit `turn_id` identifies the response's turn only when it matches one covered start, even if the response is logged during a later turn. Without an explicit ID, attribute usage only when its records fall in one unambiguous log-order span, from a covered start to the next covered start or the end of coverage. Usage with no explicit turn ID that is entirely before the first covered start retains its log position as pre-turn work. Conflicting IDs and unresolved spans retain a reason. A distinct response ID supplies model-call evidence even when the record omits usage. Running totals alone provide neither per-response usage nor model-call counts.
 - `input_tokens` includes cached tokens. `total_tokens` is input plus output.
@@ -75,7 +76,7 @@ Gotchas:
 | Record | Fields used | Feeds |
 | --- | --- | --- |
 | any | `sessionId`, `cwd`, `version` (first seen) | Session identity |
-| `user`, main thread, text content | `promptId`, or `uuid` | Turn start |
+| `user`, main thread, text content | `promptId`, or `uuid` when `promptId` is absent | Turn start and its turn ID |
 | `user`, turn start with `origin.kind` present and not `human`, or with no `origin` and text starting `<task-notification>` | `origin.kind` | Injected turn start |
 | `user`, text starting `[Request interrupted by user` | none | Interrupted turn |
 | `user`, `tool_result` block | `is_error`, `tool_use_id` | Tool outcome, linked to its call |
