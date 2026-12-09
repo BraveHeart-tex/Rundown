@@ -162,10 +162,18 @@ fi
 files=()
 while IFS= read -r -d '' file; do
 	files+=("$file")
-done < <(find "$@" -type f -name '*.jsonl' -print0 2>/dev/null)
+done < <(log_paths "$@")
 if [ -z "${files[0]:-}" ]; then
 	echo "log-survey: no .jsonl logs under: $*" >&2
 	exit 1
+fi
+if ! command -v zstd >/dev/null; then
+	for file in "${files[@]}"; do
+		if [[ $file == *.zst ]]; then
+			echo 'log-survey: .zst logs require zstd' >&2
+			exit 2
+		fi
+	done
 fi
 
 if [ -n "$recent" ]; then

@@ -20,6 +20,7 @@ stops at the first failure:
   `scripts/test/log-survey-where.sh`, `scripts/test/log-survey-log.sh` and
   `scripts/test/log-survey-link.sh` must pass. The fixture lint runs on `internal/cli/testdata`
   and rejects home paths, email addresses and source-generated ids copied from real logs.
+  The log-survey tests need `jq`, Python 3 and `zstd` on `PATH`.
 
 ## Structure and code
 

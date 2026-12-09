@@ -1,6 +1,6 @@
 """Run the predicate pass and publish only a validated report."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
@@ -17,8 +17,11 @@ import time
 POLL_SECONDS = 0.05
 TOKENS = {b"true\n", b"false\n", b"null\n", b"other\n", b"error\n"}
 WORKER_DIR = Path(__file__).resolve().parent
-ROLLOUT = re.compile(r"\Arollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)\.jsonl\Z", re.S)
+ROLLOUT = re.compile(r"\Arollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)\.jsonl(?:\.zst)?\Z", re.S)
 SUBAGENT = re.compile(rb"\Aagent-(.+)\.jsonl\Z", re.S)
+# Shell commands that list logs and write their decompressed content, from where.sh.
+LOG_PATHS = ["bash", "-c", 'source "$1"; shift; log_paths "$@"', "log-paths", str(WORKER_DIR / "where.sh")]
+CAT_LOGS = ["bash", "-c", 'source "$1"; shift; cat_logs "$@"', "cat-logs", str(WORKER_DIR / "where.sh")]
 # Codex links name a log by a field of its first session_meta payload.
 CODEX_LINKS = {"parent": "parent_thread_id", "root": "session_id", "fork": "forked_from_id"}
 
@@ -276,12 +279,13 @@ class Pass:
     def run(self, agent, vocab, filter_kind, kind_pattern, block, filter_count, jobs, by, mode, link,
             paths):
         with (self.directory / "paths").open("w+b") as files:
-            self.wait(self.start(
-                ["find", *paths, "-type", "f", "-name", "*.jsonl", "-print0"],
-                stdout=files,
-            ))
+            self.wait(self.start([*LOG_PATHS, *paths], stdout=files))
             if files.tell() == 0:
                 raise PassFailure(1, "no .jsonl logs under: " + " ".join(paths))
+            files.seek(0)
+            if any(path.endswith(b".zst") for path in files.read().split(b"\0")) \
+                    and shutil.which("zstd") is None:
+                raise PassFailure(2, ".zst logs require zstd")
             files.seek(0)
             if mode == "log":
                 return self.count_logs(files, agent, filter_count, jobs, link)
@@ -290,7 +294,7 @@ class Pass:
     def read_text(self, path):
         copy = self.directory / "log"
         with copy.open("wb") as output:
-            if self.wait(self.start(["cat", "--", path], stdout=output)) != 0:
+            if self.wait(self.start([*CAT_LOGS, path], stdout=output)) != 0:
                 raise PassFailure(1, "could not read logs")
         return copy.read_bytes().decode("utf-8", "replace")
 
@@ -300,9 +304,36 @@ class Pass:
             lines.pop()
         return lines
 
+    @contextmanager
+    def open_log(self, path):
+        """Yield the log's decompressed content as a binary stream."""
+        if not path.endswith(b".zst"):
+            with open(path, "rb") as log:
+                yield log
+            return
+        child = self.start([*CAT_LOGS, path], stdout=subprocess.PIPE)
+        try:
+            yield child.stdout
+        finally:
+            child.stdout.close()
+            if child.poll() is None:
+                child.kill()
+            child.wait()
+
+    def log_size(self, path):
+        """Return the log's size in bytes, decompressed for a .zst log."""
+        if not path.endswith(b".zst"):
+            return os.stat(path).st_size
+        size = 0
+        with self.open_log(path) as log:
+            while chunk := log.read(1 << 20):
+                self.remaining()
+                size += len(chunk)
+        return size
+
     def codex_header(self, path, field):
         """Return the first session_meta's payload id and the link field. Ids are join keys only."""
-        with open(path, "rb") as log:
+        with self.open_log(path) as log:
             for line in log:
                 self.remaining()
                 try:
@@ -359,7 +390,7 @@ class Pass:
         for position, path in enumerate(paths):
             name = os.path.basename(path).decode("utf-8", "replace")
             if agent == "claude":
-                file_id = name[:-len(".jsonl")]
+                file_id = name.removesuffix(".zst")[:-len(".jsonl")]
             else:
                 found = ROLLOUT.match(name)
                 file_id = found.group(1) if found else None
@@ -372,7 +403,7 @@ class Pass:
             if metas[position] is not None:
                 linked.append(metas[position])
             # Measure the linked set before reading any of it.
-            if sum(os.stat(other).st_size for other in linked) > self.link_bytes:
+            if sum(self.log_size(other) for other in linked) > self.link_bytes:
                 yield json.dumps({"id": file_id, "over": True}).encode("ascii")
                 continue
             yield json.dumps({
@@ -417,7 +448,7 @@ class Pass:
         with (self.directory / "tokens").open("w+b") as tokens, \
                 (self.directory / "report").open("w+b") as report:
             histogram = by != "[]"
-            read_command = ["xargs", "-0", "cat", "--"]
+            read_command = ["xargs", "-0", *CAT_LOGS]
             if histogram:
                 read_command = ["bash", "-c", 'source "$1"; read_matching_lines ""',
                                 "read-lines", WORKER_DIR / "where.sh"]

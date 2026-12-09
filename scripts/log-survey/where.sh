@@ -88,14 +88,51 @@ matching_lines() {
 }
 
 read_matching_lines() {
-	# grep keeps a final unterminated line separate from the next file's first line.
-	xargs -0 sh -c '
+	# grep keeps a final unterminated line separate from the next file's first
+	# line. Each compressed log is decompressed through its own grep.
+	xargs -0 bash -c '
 		pattern=$1
 		shift
-		grep -haE -- "$pattern" "$@"
+		plain=()
+		for path; do
+			case $path in
+			*.zst)
+				zstd -dcq -- "$path" | grep -aE -- "$pattern"
+				status=("${PIPESTATUS[@]}")
+				[ "${status[0]}" -eq 0 ] && [ "${status[1]}" -le 1 ] || exit 1
+				;;
+			*) plain+=("$path") ;;
+			esac
+		done
+		[ -n "${plain[0]+set}" ] || exit 0
+		grep -haE -- "$pattern" "${plain[@]}"
 		case $? in
 		0|1) exit 0 ;;
 		*) exit 1 ;;
 		esac
-	' sh "$1"
+	' bash "$1"
+}
+
+# log_paths prints the logs under the given paths, NUL-delimited and sorted:
+# *.jsonl and zstd-compressed *.jsonl.zst, leaving out a compressed log whose
+# plain copy is also listed. In the C locale a plain copy sorts just before it.
+log_paths() {
+	local path previous=
+	find "$@" -type f \( -name '*.jsonl' -o -name '*.jsonl.zst' \) -print0 2>/dev/null |
+		LC_ALL=C sort -z |
+		while IFS= read -r -d '' path; do
+			[ "$path" = "$previous.zst" ] || printf '%s\0' "$path"
+			previous=$path
+		done
+}
+
+# cat_logs writes each log's content in order, decompressing .zst logs.
+cat_logs() {
+	local path
+	for path; do
+		case $path in
+		*.zst) zstd -dcq -- "$path" || return 1 ;;
+		*) cat -- "$path" || return 1 ;;
+		esac
+	done
 }

@@ -8,7 +8,7 @@ Both formats are JSON Lines: one record per line, appended as the session runs. 
 
 ## Codex
 
-- **Location**: `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<timestamp>-<id>.jsonl`. When `CODEX_HOME` is unset, the root is `~/.codex/sessions`.
+- **Location**: `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<timestamp>-<id>.jsonl`. When `CODEX_HOME` is unset, the root is `~/.codex/sessions`. Codex compresses older rollouts with zstd to the same name plus `.zst`.
 - **Shape**: every record is `{"timestamp", "type", "payload"}`. Rundown recognizes a Codex log by the `payload`. Event records carry their own type in `payload.type`. Evidence names a record as `type:payload.type`, such as `event_msg:task_complete`.
 - **Reader**: [internal/codex/reader.go](../internal/codex/reader.go)
 
@@ -215,6 +215,13 @@ scripts/log-survey.sh <codex|claude> [--kind <ERE>] [[--recent <n>] [--grep <ERE
 scripts/log-survey.sh <codex|claude> [--link <name>] --log <jq filter> ... [--jobs <n>] [dir|file ...]
 ```
 
+- Every mode discovers `*.jsonl` logs and zstd-compressed `*.jsonl.zst` logs
+  under the given paths, and reads a compressed log as its decompressed
+  content. A compressed log whose plain copy is also discovered is skipped.
+  Reading a compressed log needs the `zstd` command: without it, a pass that
+  selects one exits 2 with `log-survey: .zst logs require zstd` before reading.
+  A compressed log that fails to decompress fails the pass like an unreadable
+  log.
 - The default mode counts records by rendered kind and counts each rendered
   scalar path and JSON type once per record. Array steps use `[]`. A path stops
   at its first unlisted step, marked `{?}`.
@@ -288,7 +295,7 @@ scripts/log-survey.sh <codex|claude> [--link <name>] --log <jq filter> ... [--jo
   order. Malformed and non-object lines are skipped, and an empty log supplies an
   empty array. Select records with jq inside the predicate. Each predicate also
   receives a private `$file_id` from the basename alone. Codex uses the id suffix
-  of `rollout-<timestamp>-<id>.jsonl` or null for any other filename. Claude Code
+  of `rollout-<timestamp>-<id>.jsonl` or `.jsonl.zst`, or null for any other filename. Claude Code
   uses the filename stem, keeping the `agent-` prefix on subagent logs. Each
   group starts with `--log <number>` in argument order and has one row,
   `<true> of <logs> logs (false <n>, null <n>, other <n>, error <n>)`. Outcomes
@@ -316,7 +323,8 @@ scripts/log-survey.sh <codex|claude> [--link <name>] --log <jq filter> ... [--jo
   its first `session_meta`. Each log is then read once for itself and once per
   linked set it belongs to. Linked logs reach workers on stdin, never as
   arguments. A log whose linked set (`$parent`, `$children` and `$meta`) exceeds
-  `LOG_SURVEY_LINK_MB` (default 64, a positive decimal integer) counts as error
+  `LOG_SURVEY_LINK_MB` (default 64, a positive decimal integer) of decompressed
+  content counts as error
   for every predicate without reading the set. After the `--log` groups, a
   `--link <name>` group reports `<links> links (unresolved <n>, ambiguous <n>)`:
   logs whose link names another log, those with no target and those with

@@ -133,6 +133,36 @@ run "raising linked values" 0 "--log 1
 2 links (unresolved 1, ambiguous 0)" \
 	claude --link main --log '$meta | halt_error' --log 'error($parent)' --log '$children' "$tmp/claude"
 
+# Compressed rollouts join like plain ones, and $file_id reads a .jsonl.zst name.
+mkdir "$tmp/compressed"
+zstd -q "$tmp/kinds/main.jsonl" -o "$tmp/compressed/rollout-2026-11-01T10-00-00-main.jsonl.zst"
+zstd -q "$tmp/kinds/thread.jsonl" -o "$tmp/compressed/rollout-2026-11-01T10-00-01-thread.jsonl.zst"
+run "compressed --link parent" 0 "--log 1
+1 of 2 logs (false 1, null 0, other 0, error 0)
+--log 2
+1 of 2 logs (false 1, null 0, other 0, error 0)
+--link parent
+1 links (unresolved 0, ambiguous 0)" \
+	codex --link parent --log '$parent|length == 1' \
+	--log '$file_id == "thread" and ($parent[0][0].payload.id | startswith("SENTINEL-main"))' "$tmp/compressed"
+
+# The link budget measures decompressed bytes: a 2.8 MB thread compresses to
+# a few kilobytes but still puts its parent's linked set over a 1 MB budget.
+mkdir "$tmp/compressed-large"
+{
+	session_meta '"id":"SENTINEL-big","parent_thread_id":"SENTINEL-main"'
+	for _ in $(seq 20000); do
+		printf '{"type":"event_msg","payload":{"type":"padding","text":"%s"}}\n' \
+			'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+	done
+} | zstd -q -o "$tmp/compressed-large/rollout-2026-11-01T10-00-02-big.jsonl.zst"
+cp "$tmp/compressed/rollout-2026-11-01T10-00-00-main.jsonl.zst" "$tmp/compressed-large/"
+LOG_SURVEY_LINK_MB=1 "$survey" codex --link parent --log true "$tmp/compressed-large" >"$tmp/out" 2>"$tmp/err"
+check "compressed link budget uses decompressed bytes" "--log 1
+1 of 2 logs (false 0, null 0, other 0, error 1)
+--link parent
+1 links (unresolved 0, ambiguous 0)" "$(cat "$tmp/out")"
+
 # Invalid invocations exit 2 with empty stdout before any log is read.
 "$survey" codex --link '' --log true "$tmp/kinds" >"$tmp/out" 2>/dev/null
 check "an empty --link exits 2" "2 0" "$? $(wc -c <"$tmp/out" | tr -d ' ')"

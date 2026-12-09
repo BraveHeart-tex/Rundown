@@ -454,5 +454,45 @@ for mode in default grep repeated-grep field; do
 	check "$mode read failure has empty stdout" "" "$(cat "$tmp/out")"
 done
 
+# Codex stores older rollouts zstd-compressed as .jsonl.zst. Every mode reads
+# a compressed log like its plain copy.
+mkdir -p "$tmp/zst/plain" "$tmp/zst/compressed" "$tmp/zst/both" "$tmp/zst/corrupt"
+cp "$tmp/codex/2026/11/01/rollout.jsonl" "$tmp/zst/plain/rollout.jsonl"
+zstd -q "$tmp/zst/plain/rollout.jsonl" -o "$tmp/zst/compressed/rollout.jsonl.zst"
+for args in '' '--grep exec' '--field type' '--by .payload.type' '--where .type=="response_item"' \
+	'--log length>2'; do
+	want=$("$survey" codex $args "$tmp/zst/plain" 2>&1)
+	check "compressed ${args:-default} reads like plain" "$want" "$("$survey" codex $args "$tmp/zst/compressed" 2>&1)"
+done
+check "compressed default reads the log" "Read 1 logs, 3 records, 1 skipped lines" \
+	"$("$survey" codex "$tmp/zst/compressed" 2>&1 | tail -1)"
+
+# A compressed log whose plain copy is also selected is read once.
+cp "$tmp/zst/plain/rollout.jsonl" "$tmp/zst/compressed/rollout.jsonl.zst" "$tmp/zst/both/"
+check "plain and compressed copies read once" "Read 1 logs, 3 records, 1 skipped lines" \
+	"$("$survey" codex "$tmp/zst/both" 2>&1 | tail -1)"
+check "plain and compressed copies read once under --log" "--log 1
+1 of 1 logs (false 0, null 0, other 0, error 0)" \
+	"$("$survey" codex --log true "$tmp/zst/both" 2>&1)"
+
+# Without zstd a pass that selects a compressed log exits 2 before reading.
+mkdir "$tmp/nozstd"
+for tool in jq python3; do
+	ln -s "$(command -v "$tool")" "$tmp/nozstd/$tool"
+done
+for args in '' '--log true'; do
+	PATH="$tmp/nozstd:/usr/bin:/bin" "$survey" codex $args "$tmp/zst/compressed" >"$tmp/out" 2>"$tmp/err"
+	check "${args:-default} without zstd exits 2" "2 log-survey: .zst logs require zstd" "$? $(cat "$tmp/err")"
+	check "${args:-default} without zstd has empty stdout" "" "$(cat "$tmp/out")"
+done
+
+# A compressed log that fails to decompress fails the pass.
+printf 'SENTINEL_NOT_ZSTD\n' >"$tmp/zst/corrupt/rollout.jsonl.zst"
+for args in '' '--log true'; do
+	"$survey" codex $args "$tmp/zst/corrupt" >"$tmp/out" 2>"$tmp/err"
+	check "${args:-default} corrupt compressed log fails" "1 log-survey: could not read logs" "$? $(cat "$tmp/err")"
+	check "${args:-default} corrupt compressed log has empty stdout" "" "$(cat "$tmp/out")"
+done
+
 [ "$failures" -eq 0 ] && echo "ok  scripts/test/log-survey.sh"
 exit $((failures > 0))
