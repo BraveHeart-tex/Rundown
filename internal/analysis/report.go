@@ -263,6 +263,9 @@ func elapsedSpan(s *Session) Finding {
 	f := Finding{ID: "elapsed-span", Title: "Elapsed span"}
 	if s.First == nil {
 		f.Summary = "No timestamped records."
+		if noEarlierTurns(s) {
+			f.Summary = noEarlierTurnsSummary
+		}
 		f.Measurements = []Measurement{unavailable("elapsed_ms", "ms", "no timestamped records")}
 		return f
 	}
@@ -282,7 +285,19 @@ func elapsedSpan(s *Session) Finding {
 		f.Summary += " Injected turns extend it: " + strings.Join(names, ", ") + "."
 		sort.SliceStable(f.evidence, func(i, j int) bool { return f.evidence[i].Line < f.evidence[j].Line })
 	}
+	if noEarlierTurns(s) {
+		f.Summary = noEarlierTurnsSummary
+	}
 	return f
+}
+
+const noEarlierTurnsSummary = "No earlier turns to analyze."
+
+// noEarlierTurns reports whether a current-conversation analysis establishes
+// that no developer or injected turn started before its cutoff. Records
+// before the first prompt can still give the span a measurement.
+func noEarlierTurns(s *Session) bool {
+	return s.Cutoff != nil && s.OwnWorkUnavailableReason == "" && len(s.Turns) == 0
 }
 
 // extendingInjected returns the injected turns that start before the first
