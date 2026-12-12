@@ -1,6 +1,7 @@
 """Run the predicate pass and publish only a validated report."""
 
 from contextlib import ExitStack, contextmanager
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -78,11 +79,13 @@ class Pass:
         self.children.append(child)
         return child
 
-    def wait(self, child):
+    def wait(self, child, monitor=None):
         while True:
             try:
                 status = child.wait(timeout=min(POLL_SECONDS, self.remaining()))
             except subprocess.TimeoutExpired:
+                if monitor is not None:
+                    monitor()
                 continue
             self.remaining()
             return status
@@ -183,7 +186,60 @@ class Pass:
             if tokens.read(1):
                 raise PassFailure(3, "invalid worker stream")
 
-    def dispatch(self, source, jobs, filter_count, feed=()):
+    def ready(self, fd, event, monitor):
+        poller = select.poll()
+        poller.register(fd, event)
+        while True:
+            monitor()
+            timeout = min(POLL_SECONDS, self.remaining())
+            if poller.poll(max(1, int(timeout * 1000))):
+                return
+
+    def record_rows(self, source, monitor):
+        # records.jq emits newline-terminated rows, including units larger than a pipe read.
+        pending = bytearray()
+        source_fd = source.fileno()
+        while True:
+            self.ready(source_fd, select.POLLIN, monitor)
+            chunk = os.read(source_fd, 65536)
+            if not chunk:
+                break
+            *units, tail = chunk.split(b"\n")
+            if not units:
+                pending.extend(tail)
+                continue
+            if pending:
+                pending.extend(units[0])
+                units[0] = pending
+            pending = bytearray(tail)
+            yield from units
+        if pending:
+            raise PassFailure(1, "could not read logs")
+
+    def selected_units(self, source, metadata, kind_pattern, monitor):
+        matches = {}
+        for row in self.record_rows(source, monitor):
+            # Compact JSON escapes literal tabs and newlines. Only jq supplies the delimiters.
+            fields = row.split(b"\t", 2)
+            if len(fields) < 2:
+                raise PassFailure(1, "could not read logs")
+            kind = bytes(fields[0])
+            if kind_pattern is not None:
+                if kind not in matches:
+                    monitor()
+                    # Use Bash's ERE and locale, just as the launcher does.
+                    matcher = self.start(["bash", "-c", '[[ $1 =~ $2 ]]', "match-kind",
+                                          kind, kind_pattern], stdin=subprocess.DEVNULL)
+                    status = self.wait(matcher, monitor)
+                    if status not in (0, 1):
+                        raise PassFailure(1, "could not read logs")
+                    matches[kind] = status == 0
+                if not matches[kind]:
+                    continue
+            metadata.write((fields[2] if len(fields) == 3 else kind) + b"\n")
+            yield fields[1]
+
+    def dispatch(self, jobs, filter_count, feed):
         workers = []
         next_sample = 0
 
@@ -196,15 +252,6 @@ class Pass:
                 for worker in workers:
                     if worker.child.returncode is None:
                         self.poll_worker(worker, filter_count)
-
-        def ready(fd, event):
-            poller = select.poll()
-            poller.register(fd, event)
-            while True:
-                monitor()
-                timeout = min(POLL_SECONDS, self.remaining())
-                if poller.poll(max(1, int(timeout * 1000))):
-                    return
 
         index = 0
 
@@ -220,7 +267,7 @@ class Pass:
                 try:
                     data = data[os.write(fd, data):]
                 except BlockingIOError:
-                    ready(fd, select.POLLOUT)
+                    self.ready(fd, select.POLLOUT, monitor)
                 except BrokenPipeError:
                     # The reaped status can explain the failure (e.g. CPU limit).
                     while worker.child.returncode is None:
@@ -230,31 +277,10 @@ class Pass:
             worker.units += 1
             index = (index + 1) % jobs
 
-        # The selector writes one compact JSON unit per line. Retain any
-        # partial unit across reads and keep draining pipes under supervision.
-        pending = bytearray()
-        source_fd = source.fileno() if source is not None else None
-        while source_fd is not None:
-            ready(source_fd, select.POLLIN)
-            chunk = os.read(source_fd, 65536)
-            if not chunk:
-                break
-            *units, tail = chunk.split(b"\n")
-            if not units:
-                pending.extend(tail)
-                continue
-            if pending:
-                pending.extend(units[0])
-                units[0] = pending
-            pending = bytearray(tail)
-            for unit in units:
-                send(unit)
-        for unit in feed:
+        for unit in feed(monitor):
             monitor()
             send(unit)
 
-        if pending:
-            raise PassFailure(1, "could not read logs")
         for worker in workers:
             worker.child.stdin.close()
         while True:
@@ -420,7 +446,7 @@ class Pass:
         index = self.link_index(paths, agent, link) if link else None
         with (self.directory / "tokens").open("w+b") as tokens, \
                 (self.directory / "report").open("w+b") as report:
-            workers = self.dispatch(None, jobs, filter_count, self.log_units(paths, agent, index))
+            workers = self.dispatch(jobs, filter_count, lambda _: self.log_units(paths, agent, index))
             with units.open("wb") as metadata:
                 metadata.write(b"logs\n" * sum(worker.units for worker in workers))
             self.merge_tokens(workers, filter_count, tokens)
@@ -460,15 +486,11 @@ class Pass:
                 stdin=reader.stdout, stdout=subprocess.PIPE, env=self.worker_env,
             )
             reader.stdout.close()
-            selector = self.start(
-                ["bash", "-c", 'source "$1"; filter_kind=$2; kind_pattern=$3; selected_units 3>"$4"',
-                 "select-units", WORKER_DIR / "where.sh", filter_kind, kind_pattern, units],
-                stdin=records.stdout, stdout=subprocess.PIPE,
-            )
-            records.stdout.close()
-            with selector.stdout:
-                workers = self.dispatch(selector.stdout, jobs, filter_count)
-            if any(self.wait(child) != 0 for child in (reader, records, selector)):
+            pattern = kind_pattern if filter_kind == "true" else None
+            with records.stdout, units.open("wb") as metadata:
+                feed = partial(self.selected_units, records.stdout, metadata, pattern)
+                workers = self.dispatch(jobs, filter_count, feed)
+            if any(self.wait(child) != 0 for child in (reader, records)):
                 raise PassFailure(1, "could not read logs")
 
             self.merge_tokens(workers, filter_count, tokens)

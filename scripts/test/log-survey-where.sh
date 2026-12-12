@@ -98,6 +98,29 @@ LOG
 	check "block without a predicate hides fixture text" "" "$(grep -h 'BLOCK_SENTINEL' "$tmp/out" "$tmp/err")"
 }
 
+large_block_rows() {
+	# Both selected and rejected units cross multiple 64 KiB reads. The escaped
+	# tab and newline belong to the JSON payload, before the histogram metadata.
+	python3 - >"$tmp/large-blocks.jsonl" <<'PYTHON'
+import json
+
+large = "x" * 150000 + "\t\nend"
+for kind, content, bucket in [
+    ("user", large, True), ("assistant", large, None),
+    ("user", "short", None), ("user", large, False),
+]:
+    block = {"type": "tool_result", "content": content, "bucket": bucket}
+    print(json.dumps({"type": kind, "message": {"content": [block]}}))
+PYTHON
+	"$survey" claude --kind '^user:[[:alpha:]_]+$' --block tool_result --jobs 2 \
+		--where '(.content | length == 150005 and endswith("\t\nend"))' --by bucket \
+		"$tmp/large-blocks.jsonl" >"$tmp/out" 2>"$tmp/err"
+	check "large block rows exit successfully" 0 "$?"
+	check "large block decisions stay aligned with selected histogram rows" \
+		$'--by 1\n1 user:tool_result false\n1 user:tool_result true' "$(cat "$tmp/out")"
+	check "large block rows have empty diagnostics" "" "$(cat "$tmp/err")"
+}
+
 codex_block_text() {
 	cat >"$tmp/codex-blocks.jsonl" <<'LOG'
 {"type":"response_item","payload":{"type":"message","content":[{"text":"match BLOCK_SENTINEL","type":"input_text"},{"type":"input_text","text":"other BLOCK_SENTINEL"},{"type":"input_text_extra","text":"match BLOCK_SENTINEL"},"input_text"]}}
@@ -673,6 +696,7 @@ invalid_jobs() {
 }
 
 block_counts
+large_block_rows
 codex_block_text
 missing_block_text
 install_parallel_probe
