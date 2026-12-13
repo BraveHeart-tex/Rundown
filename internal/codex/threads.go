@@ -243,6 +243,14 @@ func addRun(s, thread *analysis.Session, path string, meta payload, link spawnLi
 	}
 	s.ToolOutcomes = append(s.ToolOutcomes, thread.ToolOutcomes...)
 	s.SubagentRuns = append(s.SubagentRuns, run)
+	if thread.CallResponsesUnavailableReason != "" && s.CallResponsesUnavailableReason == "" {
+		s.CallResponsesUnavailableReason = thread.CallResponsesUnavailableReason
+	}
+	for _, response := range thread.MainThreadResponses {
+		if response.Usage == nil {
+			run.ResponsesWithoutUsage++
+		}
+	}
 	if thread.Cumulative == nil && len(thread.Responses) == 0 {
 		if s.UsageUnavailableReason == "" {
 			s.UsageUnavailableReason = fmt.Sprintf("Codex thread %s cannot be included: no token usage recorded", path)
@@ -252,6 +260,7 @@ func addRun(s, thread *analysis.Session, path string, meta payload, link spawnLi
 	for _, response := range thread.Responses {
 		response.Run = run
 		s.Responses = append(s.Responses, response)
+		run.Responses = append(run.Responses, response)
 	}
 	return nil
 }

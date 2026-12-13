@@ -104,7 +104,9 @@ reason given for the unavailable token and tool findings.
   `tool_result` record, so it includes any permission-prompt wait: a slow
   call can be one the developer took time to approve. A Codex call uses the
   wall time its output records (`slowest_call_ms` is then `recorded`), else
-  the same record gap. Codex context growth stays unavailable. Image blocks count in
+  the same record gap. A Codex call's issuing response is the next usage
+  record before its output, so context growth is unavailable for a Codex
+  log with calls but no usage records. Image blocks count in
   `image_results` and `image_result_bytes`, not in the character counts.
   `largest_context_growth_call_id` names the result whose step grew the
   next response's input the most, and `largest_carried_tokens` estimates

@@ -370,18 +370,26 @@ func retryOverhead(s *Session, name string, attempts map[*ToolCall]bool) Measure
 		}
 	}
 	issuers := map[issuer]bool{}
+	unissued := 0
 	for c := range attempts {
+		if c.ResponseID == "" {
+			unissued++
+			continue
+		}
 		issuers[issuer{c.Run, c.ResponseID}] = true
+	}
+	if unissued > 0 {
+		// A sum over the other responses would understate the overhead.
+		return unavailable(name, unit, fmt.Sprintf("%d of %d subsequent attempts have no issuing response", unissued, len(attempts)))
 	}
 	var sum int64
 	missing := 0
 	for response := range issuers {
-		total, ok := usage[response]
-		if response.id == "" || !ok {
+		if _, ok := usage[response]; !ok {
 			missing++
 			continue
 		}
-		sum += total
+		sum += usage[response]
 	}
 	if missing > 0 {
 		// A sum over the other responses would understate the overhead.

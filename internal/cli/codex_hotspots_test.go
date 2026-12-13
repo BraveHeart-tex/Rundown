@@ -57,21 +57,6 @@ func TestCodexToolHotspotsRankTheLargestOutputs(t *testing.T) {
 	assertValue(t, f, "largest_result_call_id", "call_big", "recorded")
 }
 
-// Catches Codex context growth reported although Codex calls carry no
-// issuing response, and a hotspots measurement dropped.
-func TestCodexToolHotspotsLeaveContextGrowthUnavailable(t *testing.T) {
-	f := findFinding(t, overviewJSON(t, nil, codexHotspotsLog), "tool-hotspots")
-	if len(f.Measurements) != len(toolHotspotsMeasurements) {
-		t.Errorf("measurements = %+v, want %v", f.Measurements, toolHotspotsMeasurements)
-	}
-	for _, name := range toolHotspotsMeasurements[10:] {
-		assertUnavailable(t, f, name)
-		if m := findMeasurement(t, f, name); !strings.Contains(m.Reason, "Codex") {
-			t.Errorf("%s reason = %q, want it to name Codex", name, m.Reason)
-		}
-	}
-}
-
 // Catches an output with no matching call in its log timed, ranked or cited.
 func TestCodexToolHotspotsIgnoreUnmatchedOutputs(t *testing.T) {
 	f := findFinding(t, overviewJSON(t, nil, codexHotspotsLog), "tool-hotspots")

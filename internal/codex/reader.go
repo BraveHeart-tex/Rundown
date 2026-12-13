@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -266,13 +267,12 @@ func read(path string, before int, records *threadRecords) (*analysis.Session, e
 	defer f.Close()
 
 	s := &analysis.Session{
-		Agent:                          "codex",
-		Logs:                           []string{path},
-		CostUnavailableReason:          costUnavailable,
-		ToolResultsLinked:              true,
-		TracksObservedActivity:         true,
-		DenialsUnavailableReason:       "Codex logs record no permission denial signal",
-		CallResponsesUnavailableReason: "Codex logs do not link tool calls to the response that issued them",
+		Agent:                    "codex",
+		Logs:                     []string{path},
+		CostUnavailableReason:    costUnavailable,
+		ToolResultsLinked:        true,
+		TracksObservedActivity:   true,
+		DenialsUnavailableReason: "Codex logs record no permission denial signal",
 	}
 	if unmatched != nil {
 		s.OwnWorkUnavailableReason = fmt.Sprintf(
@@ -297,6 +297,10 @@ func read(path string, before int, records *threadRecords) (*analysis.Session, e
 	}
 	startCounts := map[string]int{}
 	responses := responseUsageReader{byID: map[string]*responseUsage{}}
+	// unissued holds the calls with no output yet that await the next
+	// token_usage_record, which names the response that issued them.
+	var unissued []int
+	usageRecords := 0
 	// Only the first session_meta describes this log; a fork repeats its
 	// parent's after it.
 	seenMeta := false
@@ -373,6 +377,11 @@ func read(path string, before int, records *threadRecords) (*analysis.Session, e
 		case "session_meta":
 			identify(p)
 		case "token_usage_record":
+			usageRecords++
+			for _, i := range unissued {
+				s.ToolCalls[i].ResponseID = p.ResponseID
+			}
+			unissued = unissued[:0]
 			responses.record(p, ref, activity)
 			if p.ThreadTokenUsage != nil {
 				recordCumulative(s, ref, *p.ThreadTokenUsage)
@@ -420,10 +429,14 @@ func read(path string, before int, records *threadRecords) (*analysis.Session, e
 				s.ToolCalls = append(s.ToolCalls, analysis.ToolCall{Ref: ref, Name: name, ID: p.CallID, Turn: current, Input: p.inputSummary(name)})
 				if p.CallID != "" {
 					open[p.CallID] = true
+					unissued = append(unissued, len(s.ToolCalls)-1)
 				}
 			}
 			if toolOutputTypes[p.Type] {
 				delete(open, p.CallID)
+				// An output before the next usage record leaves its call
+				// without an issuing response.
+				unissued = slices.DeleteFunc(unissued, func(i int) bool { return s.ToolCalls[i].ID == p.CallID })
 				if outcome, ok := p.outputOutcome(ref); ok {
 					s.ToolOutcomes = append(s.ToolOutcomes, outcome)
 				}
@@ -435,6 +448,9 @@ func read(path string, before int, records *threadRecords) (*analysis.Session, e
 	}
 	if s.RecordsRead == 0 && before == 0 {
 		return nil, fmt.Errorf("%s contains no Codex log records", path)
+	}
+	if len(s.ToolCalls) > 0 && usageRecords == 0 {
+		s.CallResponsesUnavailableReason = fmt.Sprintf("%s records tool calls but no token_usage_record, so no call has an issuing response", path)
 	}
 	if s.Thread && s.RecordsSkipped > 0 {
 		s.ToolActivityUnavailableReason = fmt.Sprintf("%d records could not be read", s.RecordsSkipped)
