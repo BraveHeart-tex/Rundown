@@ -388,6 +388,9 @@ func readSubagents(s *analysis.Session, logs []string, later map[string]bool) []
 		if later != nil && run.CallID == "" && s.ToolActivityUnavailableReason == "" {
 			s.ToolActivityUnavailableReason = "subagent run " + run.ID + " cannot be placed against the request turn: " + run.UnlinkedReason
 		}
+		for i := range sub.Responses {
+			sub.Responses[i].Run = run
+		}
 		run.Responses = sub.Responses
 		s.SubagentRuns = append(s.SubagentRuns, run)
 		s.Logs = append(s.Logs, l)
@@ -408,7 +411,6 @@ func readSubagents(s *analysis.Session, logs []string, later map[string]bool) []
 				}
 				seen[r.ResponseID] = true
 			}
-			r.Run = run
 			s.Responses = append(s.Responses, r)
 			thinking = append(thinking, subThinking[i])
 		}

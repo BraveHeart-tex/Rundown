@@ -52,12 +52,9 @@ func measureContextGrowth(s *Session, results map[callKey]*ToolOutcome) contextG
 	}
 
 	// Each turn on the main thread, and each subagent run, is one sequence of
-	// endpoints in log order.
-	type sequence struct {
-		run     *SubagentRun
-		records []*UsageRecord
-	}
-	var sequences []sequence
+	// endpoints in log order. A record's Run names its sequence's run, or is
+	// nil on the main thread.
+	var sequences [][]*UsageRecord
 	byTurn := map[*Turn]int{}
 	for i := range s.MainThreadResponses {
 		r := &s.MainThreadResponses[i]
@@ -67,21 +64,21 @@ func measureContextGrowth(s *Session, results map[callKey]*ToolOutcome) contextG
 		}
 		if r.TurnUnlinkedReason != "" {
 			// An unplaced response ends no step and starts none.
-			sequences = append(sequences, sequence{records: []*UsageRecord{r.Usage}})
+			sequences = append(sequences, []*UsageRecord{r.Usage})
 			continue
 		}
 		seq, ok := byTurn[r.Turn]
 		if !ok {
 			seq = len(sequences)
 			byTurn[r.Turn] = seq
-			sequences = append(sequences, sequence{})
+			sequences = append(sequences, nil)
 		}
-		sequences[seq].records = append(sequences[seq].records, r.Usage)
+		sequences[seq] = append(sequences[seq], r.Usage)
 	}
 	for _, run := range s.SubagentRuns {
-		seq := sequence{run: run}
+		var seq []*UsageRecord
 		for i := range run.Responses {
-			seq.records = append(seq.records, &run.Responses[i])
+			seq = append(seq, &run.Responses[i])
 		}
 		sequences = append(sequences, seq)
 	}
@@ -94,7 +91,7 @@ func measureContextGrowth(s *Session, results map[callKey]*ToolOutcome) contextG
 	steps := map[responseKey]*contextStep{}
 	for _, seq := range sequences {
 		var endpoints []*UsageRecord
-		for _, r := range seq.records {
+		for _, r := range seq {
 			if r.Usage.CacheWriteMissing {
 				g.reason = "at least one model response omits cache write tokens"
 				return g
@@ -111,7 +108,7 @@ func measureContextGrowth(s *Session, results map[callKey]*ToolOutcome) contextG
 				g.resets++
 				continue
 			}
-			steps[responseKey{seq.run, from.ResponseID}] = step
+			steps[responseKey{from.Run, from.ResponseID}] = step
 		}
 	}
 

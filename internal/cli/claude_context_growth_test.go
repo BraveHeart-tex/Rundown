@@ -99,3 +99,22 @@ func TestClaudeToolHotspotsContextGrowthNeedsUsage(t *testing.T) {
 	}
 	assertValue(t, f, "largest_result_call_id", "toolu_a", "recorded")
 }
+
+// Catches a subagent run's responses keyed to the main thread, so a run's
+// results attribute nothing or match a main-thread step.
+func TestClaudeToolHotspotsMeasureContextGrowthInSubagentRuns(t *testing.T) {
+	// msg_s2 now reads 90500 cached tokens: 90501 after msg_s1's 505.
+	log := subagentSession(t, map[string][]string{"a1": {`"cache_read_input_tokens":500`, `"cache_read_input_tokens":90500`}})
+	// The main log's msg_3 records no usage, which would make growth unavailable.
+	copyFile(t, rewriteLog(t, log, `"input":{}}]}}`,
+		`"input":{}}],"usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}`), log)
+	f := findFinding(t, overviewJSON(t, nil, log), "tool-hotspots")
+	growth := findMeasurement(t, f, "largest_context_growth_tokens")
+	id := findMeasurement(t, f, "largest_context_growth_call_id")
+	if growth.Basis != "derived" || (id.Value != "toolu_s1" && id.Value != "toolu_read") {
+		t.Fatalf("largest growth = %v on %v, want a subagent run a1 call", growth.Value, id.Value)
+	}
+	if !strings.Contains(f.Summary, "in subagent run a1 added") {
+		t.Errorf("summary = %q, want it to name subagent run a1", f.Summary)
+	}
+}
