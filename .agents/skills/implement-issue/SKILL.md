@@ -38,18 +38,20 @@ Work **lean** throughout:
    tool, run `git worktree add -b issue-<n> ../rundown-<n> origin/main` and start every
    command with `cd ../rundown-<n>`, because the shell returns to the main checkout. Then run
    `scripts/start-issue.sh <n|url>` ([tickets](../../../docs/tickets.md#selecting-work)) and
-   record `base=<its base>`. State the issue title. Read the spec sections the issue
-   relies on with `scripts/spec.sh "<heading>"`, never the whole spec.
-   _Done when_ the script exits 0, the title is stated and `base` is recorded. A refusal
-   (closed issue or open blocker) stops the run: report it and ask. A `ready-for-human`
-   label stops here: report what needs the human.
+   record `base=<its base>`. State the issue title. Read a cited spec section with
+   `scripts/spec.sh "<heading>"` only when it governs the change or answers a named question.
+   _Done when_ the script exits 0, the title is stated and `base` is recorded. Preflight
+   requires an open, unblocked, ready-for-agent leaf, no conflicting triage label and a
+   passing leaf lint. A refusal stops the run: report
+   its reason and ask. Missing triage metadata alone is allowed for legacy issues.
 
-2. **Check the size.** Before reading code, count the issue against the
-   [size limits](../../../docs/tickets.md#size), from its Size line or its body. Over a
-   limit, or a scope that will not fit one context window: stop, propose a split by layer,
-   and ask. On approval, rewrite the issue to the slice you will build and create the
-   follow-up per [changing scope](../../../docs/tickets.md#changing-scope).
-   _Done when_ the issue is within every limit, or the user approved building it as it is.
+2. **Check the scope.** Preflight already checks the template, declared size limits and
+   evidence declarations. Do not repeat those checks. Judge whether the actual work
+   contradicts the issue, exceeds the [size limits](../../../docs/tickets.md#size), or
+   will not fit one context window. If so, stop, propose a split by layer, and ask. On
+   approval, rewrite the issue to the slice you will build and create the follow-up per
+   [changing scope](../../../docs/tickets.md#changing-scope).
+   _Done when_ the actual scope fits, or the user approved building it as it is.
 
 3. **Find the owner and its rules.** Locate the owning code (the issue's Ownership or
    Current state, else `rg` under `cmd/` and `internal/`) and read it. Open the sections
@@ -62,7 +64,8 @@ Work **lean** throughout:
 4. **Name the proof.** Each criterion names its evidence: an existing test, or a new test
    where [one is required](../../../docs/verification.md#when-a-test-is-required), at the
    [cheapest level](../../../docs/verification.md#cheapest-proof), naming the regression it
-   catches. A criterion without `- Evidence:` gets one chosen here. Ask the user only when
+   catches. Preflight has checked that each criterion declares evidence; assess whether
+   that proof actually covers the outcome. Ask the user only when
    an ambiguity changes scope; otherwise pick the reading that matches the cited docs and
    name it in the evidence.
    _Done when_ every criterion names its evidence. Start building now; a further read

@@ -74,6 +74,9 @@ issue() {
 
 body=$'## What to build\n\n- [ ] not a criterion\n\n## Acceptance criteria\n\n- [ ] One - Evidence: a test\n- [x] Two - Evidence: a test\n\n## Notes\n\n- [ ] keep'
 
+# A legacy leaf has no triage metadata, but meets the leaf template.
+start_body=$'## What to build\n\nStart safely.\n\n## Ownership\n\n- Owns: start preflight\n- Out of scope: none\n\n## Size\n\nCommands 0 · Sources 0 · Proofs 4\n\n## Acceptance criteria\n\n- [ ] Refuse unsafe starts - Evidence: fake-gh start cases'
+
 # start-issue.sh
 fresh_repo
 issue CLOSED "$body"
@@ -87,11 +90,60 @@ expect_code 1 'start refuses an open blocker'
 expect_err '#7 has open blockers: #2.' 'start refuses an open blocker'
 no_writes 'start refusals'
 
-issue OPEN "$body" CLOSED
+# Readiness is mandatory, even when other labels are present. Every conflicting
+# triage role is refused both alone and alongside ready-for-agent.
+for labels in '[]' '["priority: P1"]' \
+	'["needs-triage"]' '["needs-info"]' '["ready-for-human"]' '["wontfix"]' \
+	'["ready-for-agent","needs-triage"]' '["ready-for-agent","needs-info"]' \
+	'["ready-for-agent","ready-for-human"]' '["ready-for-agent","wontfix"]'; do
+	fresh_repo
+	issue OPEN "$start_body"
+	jq --argjson labels "$labels" '.labels = [$labels[] | {name: .}]' \
+		"$FAKE_GH_DIR/issue.json" >"$tmp/issue.json"
+	mv "$tmp/issue.json" "$FAKE_GH_DIR/issue.json"
+	run "$scripts/start-issue.sh" 7
+	expect_code 1 "start refuses unready labels $labels"
+	expect_err 'Not starting:' "start explains unready labels $labels"
+	[ ! -s "$tmp/out" ] || fail "start prints success JSON for unready labels $labels"
+	no_writes "start refuses unready labels $labels"
+done
+
+# A ready label cannot bypass the leaf template, size or proof requirements.
+for invalid_body in "$body" "${start_body/Proofs 4/Proofs 7}" \
+	"${start_body/ - Evidence: fake-gh start cases/}"; do
+	fresh_repo
+	issue OPEN "$invalid_body"
+	run "$scripts/start-issue.sh" 7
+	expect_code 1 'start refuses an invalid ready leaf'
+	expect_err 'leaf lint failed' 'start explains invalid ready leaf'
+	[ ! -s "$tmp/out" ] || fail 'start prints success JSON for an invalid ready leaf'
+	no_writes 'start refuses an invalid ready leaf'
+done
+
+# Even closed children make this a parent, rather than an implementable leaf.
+for child_state in OPEN CLOSED; do
+	fresh_repo
+	issue OPEN "$start_body"
+	jq --arg state "$child_state" '.subIssues.nodes = [{number: 8, state: $state}]' \
+		"$FAKE_GH_DIR/issue.json" >"$tmp/issue.json"
+	mv "$tmp/issue.json" "$FAKE_GH_DIR/issue.json"
+	run "$scripts/start-issue.sh" 7
+	expect_code 1 'start refuses a parent'
+	expect_err '#7 is a parent' 'start explains parent refusal'
+	no_writes 'start refuses a parent'
+done
+
+fresh_repo
+issue OPEN "$start_body" CLOSED
+jq '.comments = [{author: {login: "maintainer"}, createdAt: "2026-12-13T00:00:00Z", body: "Go ahead"}]' \
+	"$FAKE_GH_DIR/issue.json" >"$tmp/issue.json"
+mv "$tmp/issue.json" "$FAKE_GH_DIR/issue.json"
 run "$scripts/start-issue.sh" 7
 expect_code 0 'start prints an open issue'
-jq -e --arg base "$(git rev-parse HEAD)" '.base == $base and .issue.number == 7
-	and .issue.labels == ["ready-for-agent"] and .parent.number == 1
+jq -e --arg body "$start_body" --arg base "$(git rev-parse HEAD)" '.base == $base and .issue.number == 7
+	and .issue.body == $body and .issue.labels == ["ready-for-agent"]
+	and .issue.comments == [{author: "maintainer", createdAt: "2026-12-13T00:00:00Z", body: "Go ahead"}]
+	and .parent == {number: 1, state: "OPEN"} and .subIssues == []
 	and .blockedBy == [{number: 2, state: "CLOSED"}]' "$tmp/out" >/dev/null ||
 	fail "start prints issue JSON: $(cat "$tmp/out")"
 jq -e '.projectItems == [{title: "Rundown", status: {name: "In Progress"}}]' \
@@ -100,12 +152,18 @@ jq -e '.projectItems == [{title: "Rundown", status: {name: "In Progress"}}]' \
 ! grep -qE '^issue (edit|comment|close)' "$FAKE_GH_DIR/calls.log" || fail 'start wrote to the issue'
 pinned 'start'
 
-issue OPEN "$body" '' '[{"title": "Rundown", "status": {"name": "Todo"}}]'
+issue OPEN "$start_body" '' '[{"title": "Rundown", "status": {"name": "Todo"}}]'
 run "$scripts/start-issue.sh" 7
 expect_code 0 'start moves a Todo item'
 jq -e '.projectItems == [{title: "Rundown", status: {name: "In Progress"}}]' \
 	"$FAKE_GH_DIR/issue.json" >/dev/null ||
 	fail "start moves a Todo item to In Progress: $(jq -c .projectItems "$FAKE_GH_DIR/issue.json")"
+
+issue OPEN "$start_body"
+FAKE_GH_SKIP_STATUS=1 run "$scripts/start-issue.sh" 7
+expect_code 1 'start rejects a failed project status read-back'
+expect_err 'Read-back failed for #7' 'start rejects a failed project status read-back'
+[ ! -s "$tmp/out" ] || fail 'start prints success JSON after a failed read-back'
 
 # ship-issue.sh
 fresh_repo

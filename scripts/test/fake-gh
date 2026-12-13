@@ -27,6 +27,7 @@ case "$1 $2" in
 	echo '{"fields": [{"id": "F_TITLE", "name": "Title"}, {"id": "F_STATUS", "name": "Status",
 		"options": [{"id": "OPT_IP", "name": "In Progress"}, {"id": "OPT_DONE", "name": "Done"}]}]}' ;;
 'project item-edit')
+	[ -z "${FAKE_GH_SKIP_STATUS:-}" ] || exit 0
 	args="$*" option=${args##*--single-select-option-id }
 	name=$( [ "$option" = OPT_IP ] && echo 'In Progress' || echo Done)
 	update --arg n "$name" '.projectItems |= map(if .title == "Rundown" then .status = {name: $n} else . end)' ;;

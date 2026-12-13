@@ -26,12 +26,16 @@ and the lowest number. Start it with:
 scripts/start-issue.sh <n|url>
 ```
 
-It refuses a closed issue or one with an open blocker, naming the reason and writing
-nothing. Otherwise it sets the issue's Status on the Rundown project to In Progress,
+It requires an open, unblocked leaf with `ready-for-agent`, no conflicting triage label
+(`needs-triage`, `needs-info`, `ready-for-human` or `wontfix`), and a passing
+`scripts/ticket-lint.sh` leaf check. Any sub-issue makes an issue a parent, even when
+all children are closed. A refusal names the reason and writes nothing. Missing triage
+metadata alone is permitted for legacy issues; readiness and leaf lint still apply.
+
+After preflight it sets the issue's Status on the Rundown project to In Progress,
 adding the issue to the project if it is missing, and fails if the read-back disagrees.
 Then it prints JSON: the issue with its body, labels and comments, `parent`,
-`subIssues`, `blockedBy` and the review baseline commit `base`. A `ready-for-human` issue
-is for the maintainer: report what it needs and stop.
+`subIssues`, `blockedBy` and the review baseline commit `base`.
 
 ## Shape
 

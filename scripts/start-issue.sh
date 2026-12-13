@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Starts work on an issue (docs/tickets.md#selecting-work). Refuses a closed issue or one
-# with an open blocker, writing nothing. Otherwise sets the issue's Status on the Rundown
+# Starts work on an issue (docs/tickets.md#selecting-work). Requires an open, unblocked,
+# ready-for-agent leaf with no conflicting triage label and a passing leaf lint, writing
+# nothing on refusal. Otherwise sets the issue's Status on the Rundown
 # project to In Progress, adding it to the project if missing, and reads that back. Then
 # prints JSON: the issue with its body, labels and comments, its parent, sub-issues and
 # blockers, and the review baseline `base`.
@@ -20,7 +21,15 @@ refusal=$(jq -r '
 	if .state != "OPEN" then "#\(.number) is \(.state | ascii_downcase)."
 	else [.blockedBy.nodes[]? | select(.state == "OPEN") | "#\(.number)"] as $open
 		| if ($open | length) > 0 then "#\(.number) has open blockers: \($open | join(", "))."
-		  else empty end
+		  elif ([.subIssues.nodes[]?] | length) > 0 then "#\(.number) is a parent with sub-issues."
+		  else [.labels[].name | select(. == "needs-triage" or . == "needs-info"
+			or . == "ready-for-human" or . == "wontfix")] as $conflicts
+			| if ($conflicts | length) > 0 then
+				"#\(.number) has conflicting triage labels: \($conflicts | join(", "))."
+			  elif ([.labels[].name] | index("ready-for-agent")) == null then
+				"#\(.number) needs ready-for-agent."
+			  else empty end
+		  end
 	end' <<<"$issue")
 
 if [ -n "$refusal" ]; then
@@ -29,6 +38,14 @@ if [ -n "$refusal" ]; then
 fi
 
 number=$(jq -r .number <<<"$issue")
+body=$(mktemp)
+trap 'rm -f "$body"' EXIT
+jq -r .body <<<"$issue" >"$body"
+if ! "$(dirname "$0")/ticket-lint.sh" "$body"; then
+	echo "Not starting: #$number leaf lint failed." >&2
+	exit 1
+fi
+
 item=$(gh project item-add "$project" --owner "$owner" --url "$(jq -r .url <<<"$issue")" \
 	--format json | jq -r .id)
 read -r project_id project_title < <(gh project view "$project" --owner "$owner" \
