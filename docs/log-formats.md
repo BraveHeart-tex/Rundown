@@ -151,6 +151,34 @@ order. Before any start, it retains its location with no turn link. When blocks
 of the same response have different owners, including pre-turn and turn
 ownership, the response carries an unresolved attribution reason.
 
+The reader also fills the session's accounting input from the same parsed
+values, one pass for the usage fields above and for it:
+
+- **Calls.** Each log holds one model call per response, with the usage of its
+  last record that reports usage, or none. A `message.id` or `requestId` is
+  unique across the session, so a response a subagent log repeats counts once, in
+  the main log first. A response with neither is identified by its line and
+  unique only within its log. A subagent log's calls, sidechain records
+  included, belong to that run.
+- **Fields.** `input_tokens`, `cache_read_input_tokens`,
+  `cache_creation_input_tokens`, `output_tokens` and `thinking_tokens` are
+  recorded when present. Shared input and total are derived from them. A missing
+  `cache_creation_input_tokens` makes cache writes, input and total absent for
+  that call, and an explicit zero stays present. Missing `output_tokens_details`
+  makes reasoning absent for that call alone.
+- **Links.** A main-log call links the turn its blocks fall in, or says why none
+  is linked. A call before any turn has neither. Placement is left unset, with
+  one exception: an inline sidechain call, which an older version wrote into the
+  main log with or without usage, stays a main-log call with unknown placement
+  and a reason.
+- **Gaps.** A skipped record is a gap on its own log, at its line. A subagent log
+  that cannot be read is a gap on its run. A subagent directory that cannot be
+  listed is a gap on a run log of its own with unknown placement, so the main
+  thread's totals stay available. Under a `current` cutoff, a run spawned at or
+  after it is left out as known-excluded work, and a run with no spawning call
+  cannot be placed against the cutoff: it adds a gap of unknown placement and
+  none of its calls.
+
 Gotchas:
 
 - **One record per content block.** An assistant response with thinking, text and two tool calls is written as four records with the same `message.id`, and each repeats the full `usage` and `costUSD`. Count each response once, keeping its last record.

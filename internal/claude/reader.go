@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/BraveHeart-tex/Rundown/internal/accounting"
 	"github.com/BraveHeart-tex/Rundown/internal/analysis"
 	"github.com/BraveHeart-tex/Rundown/internal/logref"
 )
@@ -195,13 +196,20 @@ func (m message) parts() (text string, blocks []contentBlock) {
 }
 
 type usage struct {
-	InputTokens              int64  `json:"input_tokens"`
+	InputTokens              *int64 `json:"input_tokens"`
 	CacheCreationInputTokens *int64 `json:"cache_creation_input_tokens"`
-	CacheReadInputTokens     int64  `json:"cache_read_input_tokens"`
-	OutputTokens             int64  `json:"output_tokens"`
+	CacheReadInputTokens     *int64 `json:"cache_read_input_tokens"`
+	OutputTokens             *int64 `json:"output_tokens"`
 	OutputTokensDetails      *struct {
 		ThinkingTokens int64 `json:"thinking_tokens"`
 	} `json:"output_tokens_details"`
+}
+
+func orZero(n *int64) int64 {
+	if n == nil {
+		return 0
+	}
+	return *n
 }
 
 // toAnalysis maps Anthropic usage onto the shared meanings: input counts
@@ -209,10 +217,10 @@ type usage struct {
 // the cache reads within it. Total is input plus output.
 func (u usage) toAnalysis() analysis.TokenUsage {
 	t := analysis.TokenUsage{
-		UncachedInput:     u.InputTokens,
-		CachedInput:       u.CacheReadInputTokens,
+		UncachedInput:     orZero(u.InputTokens),
+		CachedInput:       orZero(u.CacheReadInputTokens),
 		CacheWriteMissing: u.CacheCreationInputTokens == nil,
-		Output:            u.OutputTokens,
+		Output:            orZero(u.OutputTokens),
 	}
 	if u.CacheCreationInputTokens != nil {
 		t.CacheWriteInput = *u.CacheCreationInputTokens
@@ -244,6 +252,16 @@ type response struct {
 	thinkingRecorded bool
 	seenOnMainThread bool
 	sidechain        bool // a model response on a sidechain
+
+	id    string
+	hasID bool // id is a message or request id, not a line id
+	// call reports a model call: a model response or a record with usage.
+	call bool
+	// ref is the first record that showed the call, and lastUsage the usage of
+	// the last record that reports it, at usageRef.
+	ref       logref.Ref
+	lastUsage *usage
+	usageRef  logref.Ref
 }
 
 // Read parses one Claude Code session log. Lines that are not JSON objects,
@@ -261,7 +279,7 @@ func Read(path string) (*analysis.Session, error) {
 // usage and tool activity are unavailable when a run cannot be placed
 // against that line.
 func ReadBefore(path string, before int) (*analysis.Session, error) {
-	s, thinking, _, err := readLog(path, before)
+	s, thinking, _, err := readLog(path, before, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -269,10 +287,16 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 	switch {
 	case err != nil:
 		s.ToolActivityUnavailableReason = err.Error()
+		s.Accounting.Gaps = append(s.Accounting.Gaps, analysis.AccountedGap{Gap: accounting.Gap{
+			Scope:     accounting.RunLog(unlistableRuns),
+			Placement: accounting.Unknown("the subagent logs cannot be listed, so the runs they hold are unknown"),
+			Ref:       logref.Ref{Log: subagentDir(path)},
+			Reason:    err.Error(),
+		}})
 	case len(logs) > 0:
 		var later map[string]bool
 		if before > 0 {
-			full, _, _, err := readLog(path, 0)
+			full, _, _, err := readLog(path, 0, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -339,10 +363,15 @@ func linkRun(mainCalls []analysis.ToolCall, run *analysis.SubagentRun) string {
 	return m.ToolUseID
 }
 
+// subagentDir is the directory of the subagent logs of the session log at path.
+func subagentDir(path string) string {
+	return filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents")
+}
+
 // subagentLogs returns the subagent logs Claude Code wrote for the session
 // log at path: <id>/subagents/agent-<agentId>.jsonl beside it.
 func subagentLogs(path string) ([]string, error) {
-	dir := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents")
+	dir := subagentDir(path)
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -380,15 +409,29 @@ func readSubagents(s *analysis.Session, logs []string, later map[string]bool) []
 		if id := linkRun(mainCalls, run); later[id] {
 			continue
 		}
-		sub, subThinking, unmeasured, err := readLog(l, 0)
+		// A run the cutoff cannot place may or may not lie before it.
+		placement := accounting.Placement{}
+		if later != nil && run.CallID == "" {
+			placement = accounting.Unknown("subagent run " + run.ID + " cannot be placed against the request turn: " + run.UnlinkedReason)
+		}
+		sub, subThinking, unmeasured, err := readLog(l, 0, run)
 		if err != nil {
 			if s.ToolActivityUnavailableReason == "" {
 				s.ToolActivityUnavailableReason = "a subagent log cannot be read: " + err.Error()
 			}
+			s.Accounting.Gaps = append(s.Accounting.Gaps, runGap(run, placement, "subagent run "+run.ID+" cannot be read: "+err.Error()))
 			continue
 		}
-		if later != nil && run.CallID == "" && s.ToolActivityUnavailableReason == "" {
-			s.ToolActivityUnavailableReason = "subagent run " + run.ID + " cannot be placed against the request turn: " + run.UnlinkedReason
+		if later != nil && run.CallID == "" {
+			if s.ToolActivityUnavailableReason == "" {
+				s.ToolActivityUnavailableReason = "subagent run " + run.ID + " cannot be placed against the request turn: " + run.UnlinkedReason
+			}
+			// Its calls are neither in nor out of the covered work.
+			s.Accounting.Gaps = append(s.Accounting.Gaps, runGap(run, placement,
+				"inclusion of subagent run "+run.ID+" in the covered work is undetermined: "+run.UnlinkedReason))
+		} else {
+			s.Accounting.Calls = append(s.Accounting.Calls, sub.Accounting.Calls...)
+			s.Accounting.Gaps = append(s.Accounting.Gaps, sub.Accounting.Gaps...)
 		}
 		for i := range sub.Responses {
 			sub.Responses[i].Run = run
@@ -494,8 +537,9 @@ func snapshotDuration(raw *json.RawMessage, field string) analysis.SnapshotDurat
 
 // readLog parses one log and returns whether each response records thinking
 // tokens, in Responses order, and how many sidechain responses record no
-// usage, which Responses cannot hold.
-func readLog(path string, before int) (*analysis.Session, []bool, int, error) {
+// usage, which Responses cannot hold. Its accounting input belongs to run's
+// log, or to the main log when run is nil.
+func readLog(path string, before int, run *analysis.SubagentRun) (*analysis.Session, []bool, int, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, nil, 0, err
@@ -510,6 +554,7 @@ func readLog(path string, before int) (*analysis.Session, []bool, int, error) {
 	var costs costSnapshots
 	responses := map[string]*response{}
 	var order []*response
+	var calls []*response // every model call, in the order its first record appears
 	seenToolUses := map[string]bool{}
 
 	sc := bufio.NewScanner(f)
@@ -526,12 +571,14 @@ func readLog(path string, before int) (*analysis.Session, []bool, int, error) {
 		var r record
 		if json.Unmarshal(sc.Bytes(), &r) != nil || r.Type == "" {
 			s.RecordsSkipped++
+			s.Accounting.Gaps = append(s.Accounting.Gaps, skippedGap(run, path, line, "is not a Claude Code log record"))
 			continue
 		}
 		var ts time.Time
 		if r.Timestamp != "" {
 			if ts, err = time.Parse(time.RFC3339Nano, r.Timestamp); err != nil {
 				s.RecordsSkipped++
+				s.Accounting.Gaps = append(s.Accounting.Gaps, skippedGap(run, path, line, "has an unparsable timestamp"))
 				continue
 			}
 		}
@@ -582,11 +629,15 @@ func readLog(path string, before int) (*analysis.Session, []bool, int, error) {
 			}
 			resp, ok := responses[id]
 			if !ok {
-				resp = &response{main: -1, usage: -1, cost: -1}
+				resp = &response{main: -1, usage: -1, cost: -1, id: id, hasID: hasResponseID}
 				responses[id] = resp
 			}
 			var main *analysis.ModelResponse
 			isModelResponse := m.Model != "<synthetic>" && (hasResponseID || m.Model != "" || m.Usage != nil)
+			if (isModelResponse || m.Usage != nil) && !resp.call {
+				resp.call, resp.ref = true, ref
+				calls = append(calls, resp)
+			}
 			if r.IsSidechain && isModelResponse {
 				resp.sidechain = true
 			}
@@ -621,6 +672,7 @@ func readLog(path string, before int) (*analysis.Session, []bool, int, error) {
 					s.Responses[resp.usage] = rec
 				}
 				resp.thinkingRecorded = m.Usage.OutputTokensDetails != nil
+				resp.lastUsage, resp.usageRef = m.Usage, ref
 			}
 			if r.CostUSD != nil {
 				rec := analysis.CostRecord{Ref: ref, USD: *r.CostUSD}
@@ -748,6 +800,7 @@ func readLog(path string, before int) (*analysis.Session, []bool, int, error) {
 		s.Costs = nil
 	}
 	s.CostSnapshot = costs.latest
+	s.Accounting.Calls = accountedCalls(s, run, calls)
 	return s, thinking, unmeasured, nil
 }
 

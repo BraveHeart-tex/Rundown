@@ -6,6 +6,7 @@ package analysis
 import (
 	"fmt"
 
+	"github.com/BraveHeart-tex/Rundown/internal/accounting"
 	"github.com/BraveHeart-tex/Rundown/internal/logref"
 )
 
@@ -181,6 +182,38 @@ type SnapshotDuration struct {
 	Reason string
 }
 
+// AccountedCall is a model call the reader resolved, with the reader's links
+// to the session's turns and runs. Its placement is left unset unless the
+// reader names an exception.
+type AccountedCall struct {
+	accounting.ModelCall
+	// Turn is the main-thread turn the call was made in. A nil Turn with no
+	// TurnUnlinkedReason denotes pre-turn work, and so does a call in a run:
+	// the run's own Turn links its spawning call.
+	Turn *Turn
+	// TurnUnlinkedReason explains why a main-thread call has no turn link.
+	TurnUnlinkedReason string
+	// Run is the subagent run that made the call, or nil for the main thread.
+	Run *SubagentRun
+}
+
+// AccountedGap is a coverage gap the reader declared, with the reader's links.
+type AccountedGap struct {
+	accounting.Gap
+	// Run is the subagent run whose log the gap lies in. It is nil for a gap
+	// in the main log and for one on a run log with no run, such as an
+	// unlistable subagent directory.
+	Run *SubagentRun
+}
+
+// AccountingInput is what a reader states for token accounting: each model
+// call once per log, in log order, and the coverage gaps. Readers fill it from
+// the same parsed values as the usage fields above.
+type AccountingInput struct {
+	Calls []AccountedCall
+	Gaps  []AccountedGap
+}
+
 // Session is everything a provider reader extracted from a session's logs.
 type Session struct {
 	ID           string
@@ -220,6 +253,8 @@ type Session struct {
 	// ReasoningUnavailableReason explains why reasoning output token counts
 	// are missing even though other usage is recorded.
 	ReasoningUnavailableReason string
+	// Accounting is the reader's token accounting input.
+	Accounting AccountingInput
 
 	ToolCalls    []ToolCall
 	ToolOutcomes []ToolOutcome
