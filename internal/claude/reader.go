@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BraveHeart-tex/Rundown/internal/analysis"
 )
@@ -74,6 +75,30 @@ type contentBlock struct {
 	ToolUseID string          `json:"tool_use_id"`
 	IsError   *bool           `json:"is_error"`
 	Content   json.RawMessage `json:"content"`
+	Source    *struct {
+		Data string `json:"data"`
+	} `json:"source"`
+}
+
+// resultSize counts the characters of a tool result's text content and,
+// apart from them, its image blocks and their encoded bytes.
+func (b contentBlock) resultSize() (chars int64, images int, imageBytes int64) {
+	text, blocks := message{Content: b.Content}.parts()
+	if blocks == nil {
+		return int64(utf8.RuneCountInString(text)), 0, 0
+	}
+	for _, block := range blocks {
+		switch block.Type {
+		case "text":
+			chars += int64(utf8.RuneCountInString(block.Text))
+		case "image":
+			images++
+			if block.Source != nil {
+				imageBytes += int64(len(block.Source.Data))
+			}
+		}
+	}
+	return chars, images, imageBytes
 }
 
 // denialSource classifies the decoded text of a failed tool result.
@@ -619,6 +644,7 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 				}
 				hasToolResult = true
 				o := analysis.ToolOutcome{Ref: ref, Kind: "tool_result", Failed: b.IsError != nil && *b.IsError, CallID: b.ToolUseID}
+				o.ResultChars, o.ResultImages, o.ResultImageBytes = b.resultSize()
 				if o.Failed {
 					o.Error, o.ExitCode, o.OutputEmpty, o.DenialSource = b.failureOutput()
 					o.Detail = "tool_result " + b.ToolUseID + " recorded is_error"

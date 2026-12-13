@@ -99,6 +99,11 @@ reason given for the unavailable token and tool findings.
   `longest_observed_activity_turn_id` include injected turns.
   `injected_observed_activity_ms` gives their subtotal. Report unavailable
   aggregates with their reasons.
+- `tool-hotspots` names the slowest Claude Code tool calls and the largest
+  tool results. A call's duration runs from its `tool_use` record to its
+  `tool_result` record, so it includes any permission-prompt wait: a slow
+  call can be one the developer took time to approve. Image blocks count in
+  `image_results` and `image_result_bytes`, not in the character counts.
 - `turn-concentration` names the covered token and observed-activity leaders
   in `top_token_turn_id` and `top_activity_turn_id`. Injected turns qualify,
   and ties use covered start order. `top_token_turn_share` and

@@ -147,6 +147,12 @@ type ToolOutcome struct {
 	Error       string
 	ExitCode    *int
 	OutputEmpty bool
+	// ResultChars counts the characters of the result's text content.
+	// ResultImages and ResultImageBytes count its image blocks and their
+	// encoded bytes apart from the text.
+	ResultChars      int64
+	ResultImages     int
+	ResultImageBytes int64
 }
 
 // CostRecord is a dollar estimate the source recorded for usage at one point
@@ -223,6 +229,9 @@ type Session struct {
 	// DenialsUnavailableReason explains why the source records no
 	// permission denial signal.
 	DenialsUnavailableReason string
+	// ToolHotspotsUnavailableReason explains why the reader does not pair
+	// tool calls with result times and sizes.
+	ToolHotspotsUnavailableReason string
 	// CallResponsesUnavailableReason explains why tool calls carry no
 	// ResponseID.
 	CallResponsesUnavailableReason string

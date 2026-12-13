@@ -174,6 +174,7 @@ func Build(s *Session, ref string) *Report {
 		tokens,
 		costEstimate(s),
 		toolActivity(s),
+		toolHotspots(s),
 		failedAttempts(s),
 		nextStep(s),
 		turnConcentration(s, &timing, &tokens),

@@ -34,7 +34,7 @@ func readmeFindings(t *testing.T) (ids []string, rows map[string]string) {
 // documented contract, in step with what overview reports.
 func TestReadmeFindingsMatchOverview(t *testing.T) {
 	ids, rows := readmeFindings(t)
-	wantOrder := []string{"elapsed-span", "turn-timing", "token-usage", "cost-estimate", "tool-activity", "failed-attempts", "next-step", "turn-concentration"}
+	wantOrder := []string{"elapsed-span", "turn-timing", "token-usage", "cost-estimate", "tool-activity", "tool-hotspots", "failed-attempts", "next-step", "turn-concentration"}
 	if !slices.Equal(ids, wantOrder) {
 		t.Errorf("README finding order = %v, want %v", ids, wantOrder)
 	}

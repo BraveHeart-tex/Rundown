@@ -80,6 +80,7 @@ Gotchas:
 | `user`, turn start with `origin.kind` present and not `human`, or with no `origin` and text starting `<task-notification>` | `origin.kind` | Injected turn start |
 | `user`, text starting `[Request interrupted by user` | none | Interrupted turn |
 | `user`, `tool_result` block | `is_error`, `tool_use_id` | Tool outcome, linked to its call |
+| `user`, `tool_result` block | `timestamp`, `content` text (a string or `text` blocks), `image` blocks' `source.data` length | Tool call duration from the call's `tool_use` record, result characters, image results and encoded bytes |
 | `user`, `tool_result` block with `is_error: true` | `content` text starting with a refusal prefix below | Permission denial and its source |
 | `user`, `tool_result` block with `is_error: true` | `content` text, optionally starting with a line `Exit code N` | Failure error line, exit code, empty-output indicator |
 | `assistant` | `message.id` or `requestId`, `message.model`, `message.usage` | Per-response usage and main-thread model-response evidence |

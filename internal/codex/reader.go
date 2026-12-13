@@ -229,6 +229,7 @@ func read(path string, before int, records *threadRecords) (*analysis.Session, e
 		TracksObservedActivity:         true,
 		DenialsUnavailableReason:       "Codex logs record no permission denial signal",
 		CallResponsesUnavailableReason: "Codex logs do not link tool calls to the response that issued them",
+		ToolHotspotsUnavailableReason:  "Rundown does not yet read Codex tool call durations and result sizes",
 	}
 	if unmatched != nil {
 		s.OwnWorkUnavailableReason = fmt.Sprintf(
