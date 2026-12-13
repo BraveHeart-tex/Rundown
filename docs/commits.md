@@ -10,3 +10,11 @@ usage`. Work with no issue uses `type: subject`. Types: `feat`, `fix`, `docs`, `
   comment ([closing](tickets.md#closing)).
 - No trailers or attribution (`Co-Authored-By`, `Generated with ...`); the commit-msg hook
   from `make hooks` rejects them.
+
+The installed hook checks the documented types, an optional positive issue number
+(`(#n)`, without leading zeros), a nonempty subject and the 72-character header
+limit. Subject wording remains the author's responsibility. Git comment lines are
+ignored. Git-generated `Merge ...`, `Revert "..."`, `fixup! ...`, `squash! ...` and
+`amend! ...` headers bypass the ordinary header checks so native maintenance
+workflows work, including prefixes that push a target past the length limit.
+Attribution rejection still applies to those messages.

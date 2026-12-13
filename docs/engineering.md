@@ -5,7 +5,7 @@
 Use **Go 1.27.4** for development and verification. When the first slice initializes the module, record `go 1.27.4` in `go.mod`. Use the same toolchain for CI when it is introduced. Check the active version with `go version`.
 
 Run `make hooks` once per clone. The pre-commit hook runs `make check-format`, and
-the commit-msg hook rejects attribution footers.
+the commit-msg hook checks [commit headers](commits.md) and rejects attribution footers.
 
 For issue work, run focused checks while iterating. `scripts/ship-issue.sh` runs the
 full `make check` before pushing the final commit. CI runs the same suite on pushes
@@ -15,6 +15,8 @@ stops at the first failure:
 - `gofmt -l .` must print no file names. Format changed Go files with `gofmt -w`.
 - `go vet ./...` must pass.
 - `go test ./...` must pass.
+- `scripts/test/commit-msg.sh` must pass. It exercises the installed commit hook
+  against ordinary headers, attribution and Git-generated maintenance messages.
 - `scripts/test/issue-scripts.sh`, `scripts/test/ticket-lint.sh`, `scripts/test/publish-tickets.sh` and `scripts/test/edit-issue-body.sh` must pass. They test the issue scripts, the ticket lint, the breakdown publisher and the body editor.
 - `scripts/test/fixture-lint.sh`, `scripts/test/log-survey.sh`,
   `scripts/test/log-survey-where.sh`, `scripts/test/log-survey-log.sh` and

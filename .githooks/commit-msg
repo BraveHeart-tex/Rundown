@@ -1,5 +1,5 @@
 #!/bin/sh
-# Reject attribution footers in commit messages.
+# Enforce ordinary commit headers and reject attribution in all messages.
 # Install with `make hooks`.
 
 msg_file="$1"
@@ -10,5 +10,22 @@ matches=$(grep -v '^#' "$msg_file" | grep -inE '^[[:space:]]*co-authored-by:|gen
 if [ -n "$matches" ]; then
 	echo "commit-msg: remove attribution footers (Co-Authored-By:, Generated with ...):" >&2
 	echo "$matches" >&2
+	exit 1
+fi
+
+# Git comments are not part of the committed header.
+header=$(grep -v '^#' "$msg_file" | sed -n '1p')
+# Keep Git's generated merge, revert and autosquash messages intact. Their
+# prefixes (or quoted target) can push an otherwise valid target past 72 chars.
+if printf '%s\n' "$header" | grep -Eq '^(Merge .+|Revert ".+"|(fixup|squash|amend)! .+)$'; then
+	exit 0
+fi
+
+if ! printf '%s\n' "$header" | grep -Eq '^(feat|fix|docs|test|refactor|build|chore)(\(#[1-9][0-9]*\))?: [^[:space:]].*$'; then
+	echo 'commit-msg: expected type(#n): subject or type: subject (docs/commits.md).' >&2
+	exit 1
+fi
+if [ "$(printf '%s' "$header" | wc -m)" -gt 72 ]; then
+	echo 'commit-msg: header exceeds 72 characters (docs/commits.md).' >&2
 	exit 1
 fi

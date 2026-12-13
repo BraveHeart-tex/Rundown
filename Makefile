@@ -13,6 +13,7 @@ check-format:
 check: check-format
 	go vet ./...
 	go test ./...
+	@scripts/test/commit-msg.sh
 	@scripts/test/issue-scripts.sh
 	@scripts/test/ticket-lint.sh
 	@scripts/test/publish-tickets.sh
