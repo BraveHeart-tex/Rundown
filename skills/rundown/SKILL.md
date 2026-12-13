@@ -183,9 +183,13 @@ For "why was this slow", "where did the tokens go" or "how do I make it cheaper"
      and quote the item's `error` and `input`. `error` is the first line of the
      call's captured output, which can be ordinary output: quote it, and do not
      claim a cause the line does not show.
-5. Give the `next-step` `summary` and its evidence as the improvement. With no
-   suggestion, say the report supports none and skip its evidence; do not invent
-   one.
+5. Give the `next-step` `summary` and its evidence as the improvement. Before
+   relaying a `suggestion_kind` of `slow_call` or `carried_result`, run the
+   `tool-hotspots` `evidence_command` with `--json` and read the call's ranking
+   and context-growth notes: a slow call's duration includes any
+   permission-prompt wait, and carried tokens are a hypothesis. With no
+   suggestion, say the report supports none and skip its evidence; do not
+   invent one.
 
 Name the basis for each number. Observed activity spans start to last record
 and can include gaps; completion duration covers completed turns only. Report

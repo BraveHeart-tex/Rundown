@@ -176,7 +176,7 @@ func Build(s *Session, ref string) *Report {
 		toolActivity(s),
 		toolHotspots(s),
 		failedAttempts(s),
-		nextStep(s),
+		nextStep(s, &timing, &tokens),
 		turnConcentration(s, &timing, &tokens),
 	}
 	for i := range r.Findings {

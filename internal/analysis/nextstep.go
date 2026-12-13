@@ -8,13 +8,19 @@ import (
 	"strings"
 )
 
+// minRivalShare is the share a slow call or carried result needs to be
+// suggested.
+const minRivalShare = 0.05
+
 // nextStep suggests at most one improvement. The largest group of at least
 // two permission denials sharing a denial signature in one failure scope gets
 // a suggestion to pre-approve its input, after user denials, or to review the
-// recorded refusals. Otherwise, the largest group of at least two ordinary
-// failures sharing a failure signature in one scope gets a suggestion to
-// check why it fails. Ties go to the earliest first failure.
-func nextStep(s *Session) Finding {
+// recorded refusals, whatever else the session holds. Otherwise, the largest
+// group of at least two ordinary failures sharing a failure signature in one
+// scope gets a suggestion to check why it fails, unless a rival (a slow call
+// or carried result) holds a larger share. Ties between groups go to the
+// earliest first failure.
+func nextStep(s *Session, timing, tokens *Finding) Finding {
 	const savings, unit = "potential_savings_tokens", "tokens"
 	f := Finding{ID: "next-step", Title: "Next step"}
 	failures, reason := linkFailures(s)
@@ -41,11 +47,38 @@ func nextStep(s *Session) Finding {
 	if group == nil {
 		group = largestSignatureGroup(failures, failureSignature)
 	}
+	totalTokens, _ := measurement(tokens, "total_tokens")
+	totalActivity, _ := measurement(timing, "total_observed_activity_ms")
+	rival, absent := bestRival(s, totalTokens, totalActivity)
 	if group == nil {
-		reason := "no tool failed at least twice with the same input and error in one " + scope
+		if rival != nil {
+			return rival.suggest(f)
+		}
+		parts := append([]string{"no tool failed at least twice with the same input and error in one " + scope}, absent...)
+		reason := parts[len(parts)-1]
+		if len(parts) > 1 {
+			reason = strings.Join(parts[:len(parts)-1], ", ") + " and " + reason
+		}
 		f.Summary = "No suggestion: " + reason + "."
 		f.Measurements = []Measurement{unavailable(savings, unit, reason)}
 		return f
+	}
+
+	attempts := map[*ToolCall]bool{}
+	for _, fl := range group.failures {
+		if fl.attempt != nil {
+			attempts[fl.attempt] = true
+		}
+	}
+	m := retryOverhead(s, savings, attempts)
+	savedTokens, _ := m.Value.(int64)
+	share := concentrationShare("suggestion_share", savedTokens, totalTokens, m.Reason)
+	// A denial group always wins. A rival outranks a failure group only with
+	// a larger share; a group whose share is unknown does not compete.
+	if group.key.denialSource == "" && rival != nil {
+		if groupShare, ok := share.Value.(float64); !ok || rival.share > groupShare {
+			return rival.suggest(f)
+		}
 	}
 
 	kind, scopeID := s.scopeIdentity(group.failures[0])
@@ -67,24 +100,139 @@ func nextStep(s *Session) Finding {
 		signature = map[string]string{"input": group.input, "denial_source": source}
 	}
 
-	attempts := map[*ToolCall]bool{}
 	for _, fl := range group.failures {
 		f.evidence = append(f.evidence, failureEvidence(fl)...)
-		if fl.attempt != nil {
-			attempts[fl.attempt] = true
-		}
 	}
 	sort.SliceStable(f.evidence, func(i, j int) bool { return f.evidence[i].Line < f.evidence[j].Line })
 
-	m := retryOverhead(s, savings, attempts)
+	suggestionKind := "failures"
+	if group.key.denialSource != "" {
+		suggestionKind = "denials"
+	}
 	f.Measurements = []Measurement{m,
 		{Name: "suggestion_signature", Value: signature, Unit: "signature", Basis: Derived},
 		{Name: "suggestion_scope_kind", Value: kind, Unit: "scope", Basis: Derived},
 		{Name: "suggestion_scope_id", Value: scopeID, Unit: "id", Basis: Derived},
-		{Name: "suggestion_failures", Value: n, Unit: "calls", Basis: Derived}}
+		{Name: "suggestion_failures", Value: n, Unit: "calls", Basis: Derived},
+		{Name: "suggestion_kind", Value: suggestionKind, Unit: "kind", Basis: Derived},
+		share}
 	if m.Basis == Hypothesis {
 		f.Summary += fmt.Sprintf(" If that removes its subsequent attempts, a run might save the %d tokens of the responses that issued them; this is a hypothesis.", m.Value)
 	}
+	return f
+}
+
+// rival is a slow call or carried result that competes with a failure group.
+type rival struct {
+	kind  string // slow_call or carried_result
+	spot  *hotspot
+	share float64
+	// carried is a carried result's tokens; later counts the responses that
+	// carried them.
+	carried int64
+	later   int
+}
+
+// bestRival returns the slow call or carried result with the largest share
+// of at least minRivalShare, preferring the carried result on a tie, or nil.
+// absent explains, per rival kind, why none qualified. Only Claude Code
+// sessions have rivals.
+func bestRival(s *Session, totalTokens, totalActivity Measurement) (best *rival, absent []string) {
+	if s.Agent != "claude-code" {
+		return nil, nil
+	}
+	reason := hotspotsUnavailableReason(s)
+	var results map[callKey]*ToolOutcome
+	var spots []*hotspot
+	if reason == "" {
+		results, spots = linkHotspots(s)
+	}
+
+	carriedReason := reason
+	var carried *rival
+	if reason == "" {
+		g := measureContextGrowth(s, results)
+		_, top := topGrowth(g, spots)
+		carriedReason = g.reason
+		if carriedReason == "" && top == nil {
+			carriedReason = "no tool result's context growth is carried by a later response"
+		}
+		if carriedReason == "" {
+			share := g.byResult[top.result]
+			carried = &rival{kind: "carried_result", spot: top, carried: share.carried(), later: share.step.later}
+		}
+	}
+
+	// The slowest call that does not wait on the user: AskUserQuestion's
+	// duration is the user's think time.
+	slowReason := reason
+	var slow *rival
+	if reason == "" {
+		for _, h := range spots {
+			if h.timed && h.call.Name != "AskUserQuestion" && (slow == nil || h.duration > slow.spot.duration) {
+				slow = &rival{kind: "slow_call", spot: h}
+			}
+		}
+		if slow == nil {
+			slowReason = "no tool call other than AskUserQuestion has a timestamped linked result"
+		}
+	}
+
+	var carriedTokens, slowMS int64
+	if carried != nil {
+		carriedTokens = carried.carried
+	}
+	if slow != nil {
+		slowMS = slow.spot.duration.Milliseconds()
+	}
+	for _, c := range []struct {
+		rival       *rival
+		value       int64
+		reason      string
+		denominator Measurement
+		name, below string
+	}{
+		{carried, carriedTokens, carriedReason, totalTokens, "carried result", "no carried result reached 5% of session tokens"},
+		{slow, slowMS, slowReason, totalActivity, "slow call", "no slow call reached 5% of observed activity"},
+	} {
+		share := concentrationShare("", c.value, c.denominator, c.reason)
+		value, ok := share.Value.(float64)
+		switch {
+		case !ok:
+			absent = append(absent, "the "+c.name+" share is unavailable ("+share.Reason+")")
+		case value < minRivalShare:
+			absent = append(absent, c.below)
+		case best == nil || value > best.share:
+			c.rival.share = value
+			best = c.rival
+		}
+	}
+	return best, absent
+}
+
+// suggest fills f with the rival's suggestion, measurements and evidence.
+func (r *rival) suggest(f Finding) Finding {
+	h := r.spot
+	savings := unavailable("potential_savings_tokens", "tokens", "a slow call costs time, not tokens")
+	detail := "took " + formatMS(h.duration.Milliseconds())
+	if r.kind == "slow_call" {
+		f.Summary = fmt.Sprintf("Look into the slowest call: %s took %s, %.3g%% of observed activity; the duration includes any permission-prompt wait.",
+			h.named(), formatMS(h.duration.Milliseconds()), 100*r.share)
+	} else {
+		f.Summary = fmt.Sprintf("Trim the result of %s: %d later responses carried its context growth, %d tokens or %.3g%% of session tokens."+
+			" If a smaller result avoids that, a run might save up to those %d tokens; this is a hypothesis.",
+			h.named(), r.later, r.carried, 100*r.share, r.carried)
+		savings = Measurement{Name: "potential_savings_tokens", Value: r.carried, Unit: "tokens", Basis: Hypothesis}
+		detail = fmt.Sprintf("carried by %d later responses (%d tokens)", r.later, r.carried)
+	}
+	label := h.evidenceLabel()
+	f.evidence = []EvidenceItem{
+		evidence(h.call.Ref, label+": call record; "+detail),
+		evidence(h.result.Ref, label+": result record; "+detail),
+	}
+	f.Measurements = []Measurement{savings,
+		{Name: "suggestion_kind", Value: r.kind, Unit: "kind", Basis: Derived},
+		{Name: "suggestion_share", Value: r.share, Unit: "fraction", Basis: Derived}}
 	return f
 }
 

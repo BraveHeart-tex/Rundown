@@ -31,11 +31,7 @@ type hotspot struct {
 // growth between responses to the results in between.
 func toolHotspots(s *Session) Finding {
 	f := Finding{ID: "tool-hotspots", Title: "Tool hotspots"}
-	reason := s.toolActivityUnavailableReason()
-	if reason == "" && !s.ToolResultsLinked {
-		reason = "this source's tool results are not linked to their calls"
-	}
-	if reason != "" {
+	if reason := hotspotsUnavailableReason(s); reason != "" {
 		f.Summary = "Tool hotspots are unavailable: " + reason + "."
 		f.Measurements = []Measurement{
 			unavailable("timed_calls", "calls", reason),
@@ -53,21 +49,13 @@ func toolHotspots(s *Session) Finding {
 		return f
 	}
 
-	// Each result counts once, from its first record, as in failed-attempts.
-	results := map[callKey]*ToolOutcome{}
+	results, spots := linkHotspots(s)
 	var charsTotal, imageBytes int64
 	images := 0
 	for i := range s.ToolOutcomes {
 		o := &s.ToolOutcomes[i]
-		if o.StatusOnly {
+		if o.StatusOnly || o.CallID != "" && results[callKey{o.Log, o.CallID}] != o {
 			continue
-		}
-		key := callKey{o.Log, o.CallID}
-		if o.CallID != "" {
-			if _, seen := results[key]; seen {
-				continue
-			}
-			results[key] = o
 		}
 		charsTotal += o.ResultChars
 		if o.ResultImages > 0 {
@@ -75,26 +63,11 @@ func toolHotspots(s *Session) Finding {
 		}
 		imageBytes += o.ResultImageBytes
 	}
-
-	spots := make([]*hotspot, 0, len(s.ToolCalls))
 	timed := 0
-	for i := range s.ToolCalls {
-		c := &s.ToolCalls[i]
-		h := &hotspot{call: c}
-		if c.ID != "" {
-			h.result = results[callKey{c.Log, c.ID}]
-		}
-		switch r := h.result; {
-		case r == nil:
-		case r.DurationMS != nil:
-			h.duration, h.timed, h.recorded = time.Duration(*r.DurationMS)*time.Millisecond, true, true
-		case !c.Timestamp.IsZero() && !r.Timestamp.IsZero() && !r.Timestamp.Before(c.Timestamp):
-			h.duration, h.timed = r.Timestamp.Sub(c.Timestamp), true
-		}
+	for _, h := range spots {
 		if h.timed {
 			timed++
 		}
-		spots = append(spots, h)
 	}
 
 	slowest := rankHotspots(spots, func(h *hotspot) (int64, bool) { return h.duration.Milliseconds(), h.timed })
@@ -183,6 +156,49 @@ func toolHotspots(s *Session) Finding {
 		return cmp.Compare(slices.Index(s.Logs, a.Log), slices.Index(s.Logs, b.Log))
 	})
 	return f
+}
+
+// hotspotsUnavailableReason explains why tool hotspots cannot be measured, or
+// is empty when they can.
+func hotspotsUnavailableReason(s *Session) string {
+	reason := s.toolActivityUnavailableReason()
+	if reason == "" && !s.ToolResultsLinked {
+		reason = "this source's tool results are not linked to their calls"
+	}
+	return reason
+}
+
+// linkHotspots links each tool call to its first result record, other than
+// status-only records. It times the call by the duration the result records,
+// or else by the gap between both records when they are timestamped in
+// order. Each result counts once, from its first record, as in
+// failed-attempts.
+func linkHotspots(s *Session) (map[callKey]*ToolOutcome, []*hotspot) {
+	results := map[callKey]*ToolOutcome{}
+	for i := range s.ToolOutcomes {
+		o := &s.ToolOutcomes[i]
+		key := callKey{o.Log, o.CallID}
+		if _, seen := results[key]; o.CallID != "" && !o.StatusOnly && !seen {
+			results[key] = o
+		}
+	}
+	spots := make([]*hotspot, 0, len(s.ToolCalls))
+	for i := range s.ToolCalls {
+		c := &s.ToolCalls[i]
+		h := &hotspot{call: c}
+		if c.ID != "" {
+			h.result = results[callKey{c.Log, c.ID}]
+		}
+		switch r := h.result; {
+		case r == nil:
+		case r.DurationMS != nil:
+			h.duration, h.timed, h.recorded = time.Duration(*r.DurationMS)*time.Millisecond, true, true
+		case !c.Timestamp.IsZero() && !r.Timestamp.IsZero() && !r.Timestamp.Before(c.Timestamp):
+			h.duration, h.timed = r.Timestamp.Sub(c.Timestamp), true
+		}
+		spots = append(spots, h)
+	}
+	return results, spots
 }
 
 // rankHotspots returns at most maxHotspots calls with a value, highest first;

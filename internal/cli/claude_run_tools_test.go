@@ -27,14 +27,18 @@ func TestClaudeOverviewCountsSubagentToolsAndRepeatedFailures(t *testing.T) {
 	if !strings.Contains(failures.Summary, "Bash") || strings.Contains(failures.Summary, "Read") {
 		t.Errorf("only Bash should qualify as repeatedly failed: %q", failures.Summary)
 	}
-	// The fixture's calls record no input, so none has a failure signature.
+	// The fixture's calls record no input, so none has a failure signature;
+	// the Agent call, spanning its run, is the slowest call.
 	next := findFinding(t, o, "next-step")
-	if !strings.HasPrefix(next.Summary, "No suggestion: ") {
-		t.Errorf("next step = %q, want no suggestion", next.Summary)
+	if want := "Look into the slowest call: Agent took 28s, 84.8% of observed activity;"; !strings.HasPrefix(next.Summary, want) {
+		t.Errorf("next step = %q, want prefix %q", next.Summary, want)
+	}
+	if got := findMeasurement(t, next, "suggestion_kind").Value; got != "slow_call" {
+		t.Errorf("suggestion_kind = %v, want slow_call", got)
 	}
 
 	t.Run("matching failures in one run", func(t *testing.T) {
-		log := subagentSession(t, map[string][]string{"a1": {
+		log := subagentSession(t, map[string][]string{"main": quickAgent, "a1": {
 			`"id":"toolu_s1","name":"Bash","input":{}`, `"id":"toolu_s1","name":"Bash","input":{"command":"go test ./..."}`,
 			`"id":"toolu_retry","name":"Bash","input":{}`, `"id":"toolu_retry","name":"Bash","input":{"command":"go test -run X"}`,
 			`"tool_use_id":"toolu_retry","is_error":true,"content":"sanitized retry error"`, `"tool_use_id":"toolu_retry","is_error":true,"content":"sanitized Bash error"`,
@@ -66,20 +70,33 @@ func TestClaudeOverviewCountsSubagentToolsAndRepeatedFailures(t *testing.T) {
 		read := func() []string {
 			return []string{`"id":"toolu_read","name":"Read","input":{}`, `"id":"toolu_read","name":"Read","input":{"file_path":"/work/example/a.go"}`}
 		}
-		log := subagentSession(t, map[string][]string{"a1": read(), "a2": read()})
+		log := subagentSession(t, map[string][]string{"main": quickAgent, "a1": read(), "a2": read()})
 		f := findFinding(t, overviewJSON(t, nil, log), "next-step")
-		if f.Summary != "No suggestion: no tool failed at least twice with the same input and error in one turn or subagent run." {
-			t.Errorf("summary = %q", f.Summary)
+		// With no group across runs, a2's 2s Read is the slowest call.
+		if want := `Look into the slowest call: Read "/work/example/a.go" in subagent run a2 took 2s,`; !strings.HasPrefix(f.Summary, want) {
+			t.Errorf("summary = %q, want prefix %q", f.Summary, want)
+		}
+		if got := findMeasurement(t, f, "suggestion_kind").Value; got != "slow_call" {
+			t.Errorf("suggestion_kind = %v, want slow_call", got)
 		}
 	})
 }
 
+// quickAgent rewrites the subagents fixture's Agent result to arrive 500ms
+// after its call, so the Agent call is no slow-call candidate.
+var quickAgent = []string{`"timestamp":"2026-11-03T09:00:30.000Z"`, `"timestamp":"2026-11-03T09:00:02.500Z"`}
+
 // subagentSession copies the subagents fixture to a temp directory, applying
-// each run's old/new rewrites to its log, and returns the main log's path.
+// each run's old/new rewrites to its log, and the "main" rewrites to the main
+// log, and returns the main log's path.
 func subagentSession(t *testing.T, rewrites map[string][]string) string {
 	t.Helper()
 	log := filepath.Join(t.TempDir(), filepath.Base(claudeSubagentsLog))
-	copyFile(t, claudeSubagentsLog, log)
+	from := claudeSubagentsLog
+	if r := rewrites["main"]; len(r) > 0 {
+		from = rewriteLog(t, from, r...)
+	}
+	copyFile(t, from, log)
 	dir := filepath.Join(strings.TrimSuffix(log, ".jsonl"), "subagents")
 	for _, name := range []string{"agent-a1.jsonl", "agent-a1.meta.json", "agent-a2.jsonl"} {
 		from := claudeSubagentsDir + name

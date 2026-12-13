@@ -2,10 +2,12 @@ package cli_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -14,6 +16,37 @@ import (
 // Bash fails at lines 5, 9 and 13. msg_2 issues one subsequent attempt of
 // each tool; msg_3 issues only Read's; msg_4 and msg_5 only Bash's.
 const claudeRepeatedLog = "testdata/claude/repeated.jsonl"
+
+// claudeNextStepLog has one 40s turn of 3500 tokens. AskUserQuestion
+// (toolu_1, line 2) and Bash "make build" (toolu_2, line 4) each take 100ms.
+// Bash "go test ./..." fails at toolu_3 and toolu_4; msg_4 (70 tokens, 2%)
+// issued the subsequent attempt. Read's result (toolu_5, lines 10 and 11) grew
+// the next response's input by 1050 tokens, carried by msg_7: 30% of tokens.
+const claudeNextStepLog = "testdata/claude/next-step.jsonl"
+
+// noCarriedContext rewrites claudeNextStepLog so msg_6 and msg_7 keep msg_5's
+// input: no result adds carried context.
+var noCarriedContext = []string{`"input_tokens":1110`, `"input_tokens":60`, `"input_tokens":1110`, `"input_tokens":60`}
+
+func assertSuggestionKind(t *testing.T, f finding, kind string, share float64) {
+	t.Helper()
+	if got := findMeasurement(t, f, "suggestion_kind").Value; got != kind {
+		t.Errorf("suggestion_kind = %v, want %q", got, kind)
+	}
+	assertMeasurement(t, f, "suggestion_share", share, "derived")
+}
+
+// assertNoFailureMeasurements checks that a slow call or carried result omits
+// the failure group's suggestion measurements.
+func assertNoFailureMeasurements(t *testing.T, f finding) {
+	t.Helper()
+	for _, m := range f.Measurements {
+		switch m.Name {
+		case "suggestion_signature", "suggestion_scope_kind", "suggestion_scope_id", "suggestion_failures":
+			t.Errorf("unexpected %s for a %v suggestion", m.Name, findMeasurement(t, f, "suggestion_kind").Value)
+		}
+	}
+}
 
 // rewriteLog copies log to a temp file with each old string replaced by its
 // new string, once.
@@ -122,6 +155,19 @@ func TestClaudeNextStepSuggestsPreApprovingARepeatedlyDeniedTool(t *testing.T) {
 		}
 		// msg_2 (120) and msg_4 (400) issued the denied calls' attempts.
 		assertDenialSuggestion(t, f, "go test", "user", 2, 520)
+		assertSuggestionKind(t, f, "denials", 520.0/3584)
+	})
+	t.Run("over a larger carried result", func(t *testing.T) {
+		// The denials save 2% of tokens; Read's carried result holds 30%.
+		log := rewriteLog(t, claudeNextStepLog,
+			failedResult("toolu_3"), deniedResult("toolu_3"),
+			failedResult("toolu_4"), deniedResult("toolu_4"))
+		f := findFinding(t, overviewJSON(t, nil, log), "next-step")
+		if want := `Pre-approve Bash commands starting with "go test": the user denied them 2 times in one turn.`; !strings.HasPrefix(f.Summary, want) {
+			t.Errorf("summary = %q, want prefix %q", f.Summary, want)
+		}
+		assertDenialSuggestion(t, f, "go test", "user", 2, 70)
+		assertSuggestionKind(t, f, "denials", 0.02)
 	})
 
 	readCall := `"id":"toolu_%s","name":"Read","input":{"file_path":"/work/example/a.go"}`
@@ -145,7 +191,7 @@ func TestClaudeNextStepSuggestsPreApprovingARepeatedlyDeniedTool(t *testing.T) {
 		{"different sources", checkRead, []string{
 			failedResult("toolu_2"), deniedResult("toolu_2"),
 			failedResult("toolu_4"), autoDenied("toolu_4")}},
-		{"no qualifying group", "No suggestion: no tool failed at least twice with the same input and error in one turn.", []string{
+		{"no qualifying group", "No suggestion: no tool failed at least twice with the same input and error in one turn,", []string{
 			failedResult("toolu_1"), deniedResult("toolu_1"),
 			failedResult("toolu_3"), autoDenied("toolu_3"),
 			failedResult("toolu_2"), deniedResult("toolu_2"),
@@ -223,6 +269,94 @@ func TestClaudeNextStepChecksTheToolWithMostFailuresAndItsSavings(t *testing.T) 
 		assertMeasurement(t, f, "potential_savings_tokens", 3120, "hypothesis")
 		assertSuggestion(t, f, "/work/example/a.go", "sanitized output", turn, 2)
 	})
+
+	t.Run("a group saving 1% with no rival at 5%", func(t *testing.T) {
+		// msg_4, which issued the subsequent attempt, reports 35 of the
+		// session's 3500 tokens; no result adds carried context.
+		log := rewriteLog(t, claudeNextStepLog, append([]string{
+			`"id":"toolu_4","name":"Bash","input":{"command":"go test ./..."}}],"stop_reason":"tool_use","usage":{"input_tokens":60,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":10`,
+			`"id":"toolu_4","name":"Bash","input":{"command":"go test ./..."}}],"stop_reason":"tool_use","usage":{"input_tokens":30,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":5`,
+			`"output_tokens":920`, `"output_tokens":3055`}, noCarriedContext...)...)
+		o := overviewJSON(t, nil, log)
+		assertMeasurement(t, findFinding(t, o, "token-usage"), "total_tokens", 3500, "derived")
+		f := findFinding(t, o, "next-step")
+		if want := `Check why Bash fails: "go test" failed 2 times with "sanitized output" in one turn.`; !strings.HasPrefix(f.Summary, want) {
+			t.Errorf("summary = %q, want prefix %q", f.Summary, want)
+		}
+		assertMeasurement(t, f, "potential_savings_tokens", 35, "hypothesis")
+		assertSuggestionKind(t, f, "failures", 0.01)
+	})
+}
+
+func TestClaudeNextStepSuggestsTrimmingALargelyCarriedResult(t *testing.T) {
+	// Read's carried result holds 30% of tokens; the Bash group saves 2%.
+	f := findFinding(t, overviewJSON(t, nil, claudeNextStepLog), "next-step")
+	want := `Trim the result of Read "/work/example/big.go": 1 later responses carried its context growth, 1050 tokens or 30% of session tokens.` +
+		" If a smaller result avoids that, a run might save up to those 1050 tokens; this is a hypothesis."
+	if f.Summary != want {
+		t.Errorf("summary = %q, want %q", f.Summary, want)
+	}
+	assertSuggestionKind(t, f, "carried_result", 0.3)
+	assertMeasurement(t, f, "potential_savings_tokens", 1050, "hypothesis")
+	assertNoFailureMeasurements(t, f)
+	items := failureEvidenceJSON(t, claudeNextStepLog, "next-step")
+	for line, detail := range map[int]string{
+		10: "Read call toolu_5 (/work/example/big.go): call record; carried by 1 later responses (1050 tokens)",
+		11: "Read call toolu_5 (/work/example/big.go): result record; carried by 1 later responses (1050 tokens)",
+	} {
+		if got := items[line]["detail"]; got != detail {
+			t.Errorf("evidence line %d = %v, want %q", line, got, detail)
+		}
+	}
+	if len(items) != 2 {
+		t.Errorf("evidence = %v, want the call and result records", items)
+	}
+}
+
+func TestClaudeNextStepSuggestsTheSlowestCallThatDoesNotWaitOnTheUser(t *testing.T) {
+	// AskUserQuestion waits 17s on the user; Bash "make build" takes 16s, 40%
+	// of the 40s of observed activity, beating the 30% carried result.
+	log := rewriteLog(t, claudeNextStepLog,
+		"09:00:01.100Z", "09:00:18.000Z",
+		"09:00:19.100Z", "09:00:35.000Z")
+	o := overviewJSON(t, nil, log)
+	assertMeasurement(t, findFinding(t, o, "tool-hotspots"), "slowest_call_ms", 17000, "derived")
+	f := findFinding(t, o, "next-step")
+	want := `Look into the slowest call: Bash "make build" took 16s, 40% of observed activity; the duration includes any permission-prompt wait.`
+	if f.Summary != want {
+		t.Errorf("summary = %q, want %q", f.Summary, want)
+	}
+	assertSuggestionKind(t, f, "slow_call", 0.4)
+	assertUnavailable(t, f, "potential_savings_tokens")
+	if got := findMeasurement(t, f, "potential_savings_tokens").Reason; got != "a slow call costs time, not tokens" {
+		t.Errorf("savings reason = %q", got)
+	}
+	assertNoFailureMeasurements(t, f)
+	items := failureEvidenceJSON(t, log, "next-step")
+	if len(items) != 2 || items[4] == nil || items[5] == nil {
+		t.Errorf("evidence = %v, want the call (line 4) and result (line 5) records", items)
+	}
+}
+
+func TestClaudeNextStepRanksTheGroupWhenOtherCandidatesAreUnavailable(t *testing.T) {
+	// Every result is stamped 200ms before its call, so no call is timed, and
+	// no result adds carried context.
+	oldNew := slices.Clone(noCarriedContext)
+	for _, s := range []string{"01", "19", "36", "37", "38", "39"} {
+		before, _ := strconv.Atoi(s)
+		oldNew = append(oldNew, "09:00:"+s+".100Z", fmt.Sprintf("09:00:%02d.900Z", before-1))
+	}
+	o := overviewJSON(t, nil, rewriteLog(t, claudeNextStepLog, oldNew...))
+	hotspots := findFinding(t, o, "tool-hotspots")
+	assertUnavailable(t, hotspots, "slowest_call_ms")
+	assertUnavailable(t, hotspots, "largest_carried_tokens")
+	f := findFinding(t, o, "next-step")
+	if want := `Check why Bash fails: "go test" failed 2 times`; !strings.HasPrefix(f.Summary, want) {
+		t.Errorf("summary = %q, want prefix %q", f.Summary, want)
+	}
+	if got := findMeasurement(t, f, "suggestion_kind").Value; got != "failures" {
+		t.Errorf("suggestion_kind = %v, want failures", got)
+	}
 }
 
 func TestClaudeNextStepBreaksTiesByFirstFailure(t *testing.T) {
@@ -329,8 +463,16 @@ func TestCodexNextStepSuggestsWithoutSavingsForUnlinkedCalls(t *testing.T) {
 	// Codex records no response per call, so savings stay unavailable.
 	assertUnavailable(t, f, "potential_savings_tokens")
 	assertScopedSuggestion(t, f, "go test", "FAIL", "turn", "turn-1", 2)
-	if len(f.Measurements) != 5 {
-		t.Errorf("measurements = %+v, want savings and four suggestion measurements", f.Measurements)
+	if len(f.Measurements) != 7 {
+		t.Errorf("measurements = %+v, want savings and six suggestion measurements", f.Measurements)
+	}
+	if got := findMeasurement(t, f, "suggestion_kind").Value; got != "failures" {
+		t.Errorf("suggestion_kind = %v, want failures", got)
+	}
+	// The group's share cannot be computed without its savings.
+	share := findMeasurement(t, f, "suggestion_share")
+	if share.Basis != "unavailable" || share.Reason != findMeasurement(t, f, "potential_savings_tokens").Reason {
+		t.Errorf("suggestion_share = %+v, want unavailable with the savings reason", share)
 	}
 
 	for name, log := range map[string]string{
@@ -352,12 +494,27 @@ func TestCodexNextStepSuggestsWithoutSavingsForUnlinkedCalls(t *testing.T) {
 }
 
 func TestNextStepMakesNoSuggestionWithoutRepeatedFailure(t *testing.T) {
-	// The one failed Bash call is the only failure.
-	f := findFinding(t, overviewJSON(t, nil, claudeFinishedLog), "next-step")
-	if f.Summary != "No suggestion: no tool failed at least twice with the same input and error in one turn." {
+	// No two failures share an error; the slowest call (600ms) and largest
+	// carried result (24 tokens) stay under 5%.
+	f := findFinding(t, overviewJSON(t, nil, rewriteLog(t, claudeRepeatedLog,
+		failedResult("toolu_1"), errorResult("toolu_1", "error A"),
+		failedResult("toolu_3"), errorResult("toolu_3", "error B"),
+		failedResult("toolu_2"), errorResult("toolu_2", "error C"),
+		failedResult("toolu_4"), errorResult("toolu_4", "error D"))), "next-step")
+	const reason = "no tool failed at least twice with the same input and error in one turn," +
+		" no carried result reached 5% of session tokens and no slow call reached 5% of observed activity"
+	if f.Summary != "No suggestion: "+reason+"." {
 		t.Errorf("summary = %q", f.Summary)
 	}
 	assertUnavailable(t, f, "potential_savings_tokens")
+	if got := findMeasurement(t, f, "potential_savings_tokens").Reason; got != reason {
+		t.Errorf("reason = %q, want %q", got, reason)
+	}
+	for _, m := range f.Measurements {
+		if m.Name == "suggestion_kind" || m.Name == "suggestion_share" {
+			t.Errorf("unexpected %s with no suggestion", m.Name)
+		}
+	}
 
 	noInput := func(id, tool string) string {
 		return `"id":"` + id + `","name":"` + tool + `","input":{}`

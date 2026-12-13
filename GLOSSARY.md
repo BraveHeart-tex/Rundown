@@ -50,10 +50,10 @@ A tool result's context growth times the later responses in the same turn or sub
 What makes failures alike: the tool, the input (a shell command's leading words or a file tool's path, built as the README [`next-step`](README.md#findings) row defines) and the first error line. Failures group by signature within one failure scope: a main-session turn, a Codex thread or a Claude Code subagent run.
 
 **Next step**:
-At most one suggested improvement: pre-approve a tool denied at least twice in one failure scope, or else check the largest group of at least two failures sharing a failure signature. It is a hypothesis.
+At most one suggested improvement: pre-approve a tool denied at least twice in one failure scope; or else the largest of the group of at least two failures sharing a failure signature, the slowest Claude Code call that does not wait on the user, and the most carried tool result, ranked by share of session tokens or observed activity, where a slow call or carried result needs 5%. It is a hypothesis.
 
 **Potential savings**:
-The retry overhead of the next step's failure group or denied tool: tokens a run might save if the suggestion works. It is a hypothesis.
+Tokens a run might save if the next step works: the retry overhead of its failure group or denied tool, or the carried tokens of its tool result. A slow call has none, because it costs time. It is a hypothesis.
 
 **Current conversation**:
 The live session of the coding agent running Rundown, analyzed only on explicit request.
