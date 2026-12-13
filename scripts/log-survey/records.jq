@@ -129,9 +129,13 @@ $ARGS.named as $options
 | if $options.mode == "vocabulary" then
     $options.vocabulary | vocabulary($options.agent)
   elif $options.mode == "by" or $options.mode == "where" then
-    inputs | fromjson? | objects
+    def records: inputs | fromjson? | objects;
+    ($options.block // "") as $block
+    | (if $block == "" then records
+       # Stop at the first match here. All matching blocks share the record's kind below.
+       else records | select(first(predicate_units($options.agent; $block))) end)
     | kind($options.agent; $options.vocab.values) as $kind
-    | predicate_units($options.agent; $options.block // "")
+    | predicate_units($options.agent; $block)
     | .prefix as $prefix
     | (.unit | if $options.mode == "by" then "null" else tojson end) as $input
     | $kind + "\t" + $input +
