@@ -230,3 +230,39 @@ func TestTurnsReportsAmbiguousSession(t *testing.T) {
 		t.Errorf("outcome = %+v", out)
 	}
 }
+
+// Catches a turn row whose subagent total silently drops a run response
+// without usage, so the row's tokens look complete when they are not.
+func TestTurnsTokensNeedSubagentRunUsage(t *testing.T) {
+	// The main log's msg_3 records no usage, which would make p1's total unavailable.
+	mainUsage := []string{`"input":{}}]}}`,
+		`"input":{}}],"usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}`}
+	noUsage := func(run string) string {
+		return `{"parentUuid":null,"isSidechain":true,"sessionId":"7c1a0000-0000-4000-8000-000000000010","type":"assistant","message":{"id":"msg_` + run + `_nousage","type":"message","role":"assistant","model":"claude-sanitized","content":[{"type":"text","text":"sanitized"}],"stop_reason":"end_turn"},"uuid":"` + run + `nu","timestamp":"2026-11-03T09:00:20.000Z","agentId":"` + run + `"}`
+	}
+	appendTo := func(run, last string) []string { return []string{last, last + "\n" + noUsage(run)} }
+	a1Last := `"uuid":"s4","timestamp":"2026-11-03T09:00:07.000Z","agentId":"a1"}`
+	a2Last := `"content":"sanitized Read error"}]}}`
+
+	t.Run("run on the row", func(t *testing.T) {
+		log := subagentSession(t, map[string][]string{"main": mainUsage, "a1": appendTo("a1", a1Last)})
+		row := turnsJSON(t, nil, log).Rows[0]
+		for _, name := range []string{"total_tokens", "subagent_total_tokens"} {
+			if m := row.value(name); string(m.Value) != "null" || m.Reason != "subagent run a1 has at least one model response with no recorded token usage" {
+				t.Errorf("%s = %s, reason %q", name, m.Value, m.Reason)
+			}
+		}
+	})
+	t.Run("run off the row", func(t *testing.T) {
+		log := subagentSession(t, map[string][]string{"main": mainUsage, "a2": appendTo("a2", a2Last)})
+		out := turnsJSON(t, nil, log)
+		for _, name := range []string{"total_tokens", "subagent_total_tokens"} {
+			if m := out.Rows[0].value(name); string(m.Value) == "null" || m.Reason != "" {
+				t.Errorf("p1 %s = %s, reason %q; want available", name, m.Value, m.Reason)
+			}
+		}
+		if m := out.Unassigned.Tokens; m.Reason != "subagent run a2 has at least one model response with no recorded token usage" {
+			t.Errorf("unassigned tokens = %s, reason %q", m.Value, m.Reason)
+		}
+	})
+}

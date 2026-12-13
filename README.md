@@ -536,7 +536,10 @@ can include gaps. Token measurements are `input_tokens`, `uncached_input_tokens`
 `reasoning_output_tokens`, and `total_tokens`. The totals include subagent
 usage attributed to the row. Work counts are `model_calls`, `tool_calls`,
 `failed_calls`, `subagent_runs`, and `subagent_total_tokens`. Tool calls and
-failures count main-log calls.
+failures count main-log calls. A Claude Code subagent-run model response
+without usage makes the token measurements and `subagent_total_tokens` of the
+row its run is attributed to, or of `unassigned`, unavailable with a reason
+naming the run.
 
 Text shows the same measurements, their bases and any coverage reasons.
 Ambiguous refs and unavailable current cutoffs use the same exit `1`

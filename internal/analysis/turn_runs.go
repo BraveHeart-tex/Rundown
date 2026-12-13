@@ -54,6 +54,9 @@ func countTurnRuns(s *Session, ownership turnOwnership, resources []turnResource
 		switch {
 		case run.Cumulative != nil:
 			target.usage.add(run.Cumulative.Usage)
+		case s.Agent == "claude-code" && run.ResponsesWithoutUsage > 0:
+			target.reason = firstReason(target.reason,
+				"subagent run "+run.ID+" has at least one model response with no recorded token usage")
 		case hasUsage:
 			target.usage.add(total)
 		case len(run.Responses) == 0:
