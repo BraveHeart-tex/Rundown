@@ -7,6 +7,16 @@ scripts=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 failures=0
+unset $(git rev-parse --local-env-vars)
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com
+export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+git init -q -b main "$tmp/repo"
+cd "$tmp/repo" || exit 1
+git commit -q --allow-empty -m 'chore: reviewed'
+reviewed=$(git rev-parse HEAD)
+git commit -q --allow-empty -m 'chore: main advanced'
+git update-ref refs/remotes/origin/main HEAD
+review_start=2026-12-13T00:00:00Z
 
 mkdir "$tmp/bin"
 ln -s "$scripts/test/fake-gh-issues" "$tmp/bin/gh"
@@ -19,7 +29,7 @@ fail() {
 }
 
 run() {
-	"$scripts/edit-issue-body.sh" "$@" >"$tmp/out" 2>"$tmp/err"
+	"$scripts/edit-issue-body.sh" "$@" --reviewed-sha "$reviewed" --review-start "$review_start" >"$tmp/out" 2>"$tmp/err"
 	code=$?
 }
 
@@ -54,10 +64,31 @@ printf '%s\n' '## What to build' '' 'Usage.' '' '## Ownership' '' '- Reader: #2'
 fresh
 run 1 "$tmp/ticket.md"
 expect_code 0 'a lint-clean body is written'
-jq -e --rawfile want "$tmp/ticket.md" '.body == ($want | rtrimstr("\n"))' "$FAKE_GH_DIR/issues/1.json" >/dev/null ||
+jq -e --rawfile want "$tmp/ticket.md" '(.body | split("\n\n<!-- rundown:review ")[0]) == ($want | rtrimstr("\n"))' "$FAKE_GH_DIR/issues/1.json" >/dev/null ||
 	fail "the body is stored: $(cat "$FAKE_GH_DIR/issues/1.json")"
 grep -qxF '#1 body updated' "$tmp/out" || fail "success is reported: $(cat "$tmp/out")"
 ! grep -vxF BraveHeart-tex/Rundown "$FAKE_GH_DIR/repo.log" >/dev/null || fail 'gh calls are pinned to the repo'
+
+fresh
+jq '.labels = [{name: "ready-for-agent"}]' "$FAKE_GH_DIR/issues/1.json" >"$tmp/i"
+mv "$tmp/i" "$FAKE_GH_DIR/issues/1.json"
+FAKE_GH_FAIL='^issue edit 1 --body-file' run 1 "$tmp/ticket.md"
+expect_code 1 'failed body write leaves an edited ready issue staged'
+jq -e '.labels == []' "$FAKE_GH_DIR/issues/1.json" >/dev/null || fail 'failed edit remains unready'
+run 1 "$tmp/ticket.md"
+expect_code 0 'retry writes supplied stamp'
+gh issue view 1 --json body | jq -e --arg sha "$reviewed" \
+    '.body | contains("\"reviewedSHA\":\"" + $sha + "\"")' >/dev/null || fail 'edited body keeps supplied SHA'
+
+fresh
+jq '.labels = [{name: "ready-for-agent"}]' "$FAKE_GH_DIR/issues/1.json" >"$tmp/i"
+mv "$tmp/i" "$FAKE_GH_DIR/issues/1.json"
+run 1 "$tmp/ticket.md"
+expect_code 0 'successful edit restores approved readiness'
+jq -e '.labels == [{name:"ready-for-agent"}]' "$FAKE_GH_DIR/issues/1.json" >/dev/null || fail 'successful edit restores readiness'
+FAKE_GH_FAIL='^issue view 1 --json body$' run 1 "$tmp/ticket.md"
+expect_code 1 'failed body read-back stops readiness restoration'
+jq -e '.labels == []' "$FAKE_GH_DIR/issues/1.json" >/dev/null || fail 'failed read-back remains unready'
 
 fresh
 run 1 "$tmp/parent.md" --parent

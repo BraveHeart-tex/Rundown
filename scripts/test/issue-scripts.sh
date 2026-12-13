@@ -129,6 +129,65 @@ expect_code 1 'start refuses an open blocker'
 expect_err '#7 has open blockers: #2.' 'start refuses an open blocker'
 no_writes 'start refusals'
 
+# Reviewed snapshots compare cited tracked paths against remote main, not local dirt.
+fresh_repo
+mkdir docs
+for f in changed deleted renamed clean; do echo old >"docs/$f.md"; done
+git add docs && git commit -qm 'docs: baseline' && git push -q origin HEAD:main
+reviewed=$(git rev-parse HEAD)
+stamp="<!-- rundown:review {\"reviewedSHA\":\"$reviewed\",\"reviewStartedAt\":\"2026-12-13T00:00:00Z\"} -->"
+issue OPEN "$start_body
+Cites: [changed](docs/changed.md#section), \`docs/deleted.md\`, docs/renamed.md, docs/clean.md.
+$stamp"
+jq '.comments = [
+ {createdAt:"2026-12-12T23:59:59Z",url:"before",body:"old",author:{login:"t"}},
+ {createdAt:"2026-12-13T00:00:00Z",url:"at",body:"during review",author:{login:"t"}},
+ {createdAt:"2026-12-13T00:00:01Z",url:"after",body:"new requirement",author:{login:"t"}}]' \
+ "$FAKE_GH_DIR/issue.json" >"$tmp/i"
+mv "$tmp/i" "$FAKE_GH_DIR/issue.json"
+echo new >docs/changed.md
+rm docs/deleted.md
+git mv docs/renamed.md docs/moved.md
+echo uncited >owner.txt
+git add -A && git commit -qm 'docs: advance main' && git push -q origin HEAD:main
+echo local-dirt >docs/clean.md
+run "$scripts/read-issue.sh" 7
+expect_code 0 'read reports advisory drift'
+jq -e '.review.comparison == "changed" and .review.changedCitedPaths ==
+ ["docs/changed.md","docs/deleted.md","docs/renamed.md"]' "$tmp/out" >/dev/null || fail 'changed deleted and renamed citations reported with clean control'
+jq -e '[.review.laterComments[].url] == ["at","after"]' "$tmp/out" >/dev/null || fail 'review-start cutoff includes concurrent and later discussion'
+no_writes 'drift read'
+# A clean comparison is distinct from unknown; uncited source changes are not a flag.
+issue OPEN "$start_body
+Cites docs/clean.md.
+$stamp"
+run "$scripts/read-issue.sh" 7
+jq -e '.review.comparison == "clean" and .review.changedCitedPaths == []' "$tmp/out" >/dev/null || fail 'clean cited paths despite uncited source change'
+issue OPEN "$start_body"
+run "$scripts/read-issue.sh" 7
+jq -e '.review.comparison == "unknown" and .review.reason == "unstamped"' "$tmp/out" >/dev/null || fail 'legacy baseline unknown'
+issue OPEN "$start_body
+${stamp/$reviewed/0000000000000000000000000000000000000000}"
+run "$scripts/read-issue.sh" 7
+jq -e '.review.comparison == "unknown"' "$tmp/out" >/dev/null || fail 'missing snapshot unknown'
+issue OPEN "$start_body
+<!-- rundown:review invalid-json -->"
+run "$scripts/read-issue.sh" 7
+expect_code 0 'malformed stamp remains readable'
+jq -e '.review.comparison == "unknown"' "$tmp/out" >/dev/null || fail 'malformed stamp unknown'
+git checkout -q --orphan unrelated
+git rm -qrf .
+echo unrelated >other
+git add other && git commit -qm 'chore: unrelated' && git push -q --force origin HEAD:main
+issue OPEN "$start_body
+$stamp"
+run "$scripts/read-issue.sh" 7
+jq -e '.review.comparison == "unknown" and .review.reason == "unavailable-or-diverged-history"' "$tmp/out" >/dev/null || fail 'diverged history unknown'
+git remote set-url origin "$tmp/missing-origin"
+run "$scripts/read-issue.sh" 7
+expect_code 0 'unavailable remote remains advisory'
+jq -e '.review.comparison == "unknown"' "$tmp/out" >/dev/null || fail 'unavailable remote unknown'
+
 # Readiness is mandatory, even when other labels are present. Every conflicting
 # triage role is refused both alone and alongside ready-for-agent.
 for labels in '[]' '["priority: P1"]' \

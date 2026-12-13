@@ -2,10 +2,46 @@
 # Read-only context shared by triage and implementation. No project/issue writes.
 set -euo pipefail
 export GH_REPO=${GH_REPO:-BraveHeart-tex/Rundown}
-[ $# -eq 1 ] || { echo 'Usage: scripts/issue-context.sh <issue number or URL>' >&2; exit 2; }
+[ $# -eq 1 ] || { echo 'Usage: scripts/read-issue.sh <issue number or URL>' >&2; exit 2; }
 
 issue=$(gh issue view "$1" \
 	--json number,title,url,state,body,labels,comments,parent,subIssues,blockedBy,blocking)
+# A stamp is advisory. Legacy/malformed stamps and inaccessible history stay readable.
+source "$(dirname "$0")/review-stamp.sh"
+stamp=$(jq -r '.body' <<<"$issue" | sed -n 's/^<!-- rundown:review \(.*\) -->$/\1/p' |
+	jq -sc 'if length == 1 and (.[0] | type) == "object" then .[0] else {} end' 2>/dev/null) || stamp='{}'
+reviewed=$(jq -r '.reviewedSHA // empty' <<<"$stamp")
+review_start=$(jq -r '.reviewStartedAt // empty' <<<"$stamp")
+comparison=unknown reason=unstamped current= changed='[]'
+later=null
+if validate_review "$reviewed" "$review_start"; then
+	# Include the instant review began: timestamp resolution can hide concurrent events.
+	later=$(jq -c --arg t "$review_start" '[.comments[]? | select(.createdAt >= $t) |
+		{author: .author.login, createdAt, url, body}]' <<<"$issue")
+	reason=unavailable-or-diverged-history
+	if git fetch --quiet origin main 2>/dev/null; then
+		current=$(git rev-parse --verify 'FETCH_HEAD^{commit}' 2>/dev/null) || current=
+		if [ -n "$current" ] && git cat-file -e "$reviewed^{commit}" 2>/dev/null &&
+			git merge-base --is-ancestor "$reviewed" "$current" 2>/dev/null; then
+			# Intersect citation tokens with tracked names in either tree. --no-renames
+			# exposes both sides of a rename, including a now-deleted cited old name.
+			if paths=$(git diff --no-renames --name-only "$reviewed" "$current" -- 2>/dev/null); then
+				changed=$(jq -cn --arg paths "$paths" --arg body "$(jq -r .body <<<"$issue")" '
+					[$body | scan("[-A-Za-z0-9_.]+(?:/[-A-Za-z0-9_.]+)*")] as $cited |
+					[$paths | split("\n")[] | select(length > 0) | select(. as $p | any($cited[]; . == $p or . == ("./" + $p) or endswith("/" + $p)))] | unique')
+				comparison=clean reason=
+				[ "$changed" = '[]' ] || comparison=changed
+			fi
+		fi
+	fi
+fi
+review=$(jq -cn --arg s "$reviewed" --arg t "$review_start" --arg c "$current" \
+	--arg status "$comparison" --arg reason "$reason" --argjson paths "$changed" --argjson later "$later" '
+	{reviewedSHA: (if $s == "" then null else $s end),
+	 reviewStartedAt: (if $t == "" then null else $t end),
+	 currentMainSHA: (if $c == "" then null else $c end), comparison:$status,
+	 reason: (if $reason == "" then null else $reason end), changedCitedPaths:$paths, laterComments:$later}')
+
 blockers='[]'
 while IFS= read -r blocker; do
 	if [ "$(jq -r .state <<<"$blocker")" = CLOSED ]; then
@@ -23,9 +59,10 @@ while IFS= read -r blocker; do
 	blockers=$(jq --argjson blocker "$blocker" '. + [$blocker]' <<<"$blockers")
 done < <(jq -c '.blockedBy.nodes[]?' <<<"$issue")
 
-jq --argjson blockers "$blockers" '
+jq --argjson review "$review" --argjson blockers "$blockers" '
 	def rel: {number, state};
 	{
+		review: $review,
 		issue: {number, title, url, state, body,
 			labels: [.labels[].name],
 			comments: [.comments[] | {author: .author.login, createdAt, url, body}]},

@@ -25,8 +25,11 @@ approval of the exact write plan.
 
 ## Steps
 
-1. **Inspect.** Load `scripts/read-issue.sh <n>` for the same read-only context start
-   uses: issue body and comments, blockers (including closed-blocker evidence links and
+1. **Inspect.** Before reading issue context, capture the UTC review-start time with
+   `date -u +%Y-%m-%dT%H:%M:%SZ`. Pin the main checkout used for review and record its full
+   `git rev-parse HEAD` SHA. Keep these review inputs through approval; do not replace
+   them with the later write-time SHA or clock. Load `scripts/read-issue.sh <n>` for the
+   same read-only context start uses: issue body and comments, blockers (including closed-blocker evidence links and
    legacy history), open dependents and parent. Read parents and siblings when relevant.
    Verify only **material claims**: those that change scope, criteria, ownership, a shared
    contract, blockers or the chosen proof. Do not survey incidental examples or recount
@@ -107,8 +110,11 @@ approval of the exact write plan.
    _Done when_ the exact writes are visible and the user approves them. On requested
    changes, revise and ask again.
 
-6. **Apply approved writes only.** Create issues, and replace the bodies and labels of the
-   parent and split issues, with
+6. **Apply approved writes only.** Supply the captured `reviewedSHA` and `reviewStartedAt`
+   in the publisher manifest, or `--reviewed-sha` and `--review-start` to the body editor.
+   Keep readiness staged until final bodies and relations pass read-back; demote an
+   already-ready issue before rewriting its approved body or dependencies. Create issues,
+   and replace the bodies and labels of the parent and split issues, with
    [publishing a breakdown](../../../docs/tickets.md#publishing-a-breakdown); edit other
    bodies per [edit a body](../../../docs/agents/issue-tracker.md). A scope change follows
    [changing scope](../../../docs/tickets.md#changing-scope). Commit approved glossary/ADR

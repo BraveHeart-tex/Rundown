@@ -40,7 +40,15 @@ Work **lean** throughout:
    `scripts/start-issue.sh <n|url>` ([tickets](../../../docs/tickets.md#selecting-work)) and
    record `base=<its base>`. State the issue title. Start uses the shared read-only
    `scripts/read-issue.sh <n>` projection: review comments, open dependents and closed
-   blocker evidence links; use retained history when evidence is unidentified. Read a cited
+   blocker evidence links; use retained history when evidence is unidentified. Inspect
+   advisory `review`: revalidate changed cited paths and later comments against the owner,
+   criteria and proof; report unknown baselines honestly. Drift alone is not a refusal.
+   A clean/no-drift signal covers only cited paths and timestamped comments, so still
+   check requirements and the owning source/proof in steps 2-4. For example, an uncited
+   owner can change while every cited doc stays clean: reading that owner in step 3 or
+   running the selected proof must still surface a contradiction and invoke step 2's
+   decision boundary. Changed requirements, malformed/legacy stamps and unavailable or
+   diverged history never establish continued validity. Read a cited
    spec section with
    `scripts/spec.sh "<heading>"` only when it governs the change or answers a named question.
    _Done when_ the script exits 0, the title is stated and `base` is recorded. Preflight

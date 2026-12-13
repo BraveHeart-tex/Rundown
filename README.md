@@ -115,8 +115,11 @@ Start a new agent session to pick up the skill.
 For repository issue work, `scripts/read-issue.sh <issue-number-or-url>` reads the
 shared triage and implementation context without changing issues or project status. Its
 JSON includes the issue and comments, parent, sub-issues, blockers with closed-issue
-evidence/history links, and numbered open dependents. `scripts/start-issue.sh` uses this
-same context and adds the review baseline after checking readiness and setting project
+evidence/history links, and numbered open dependents. Its advisory `review` reports changed
+cited tracked paths against freshly fetched remote main and comments at or after review
+started. Legacy stamps or unavailable/diverged history report an unknown comparison;
+clean cited paths do not establish that requirements or uncited code are unchanged.
+`scripts/start-issue.sh` uses this same context and adds the review baseline after checking readiness and setting project
 status. See [issue tracker](docs/agents/issue-tracker.md) for fields and handoff commands.
 
 ### Listing sessions

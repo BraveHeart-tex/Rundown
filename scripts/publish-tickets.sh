@@ -2,7 +2,8 @@
 # Publishes an approved breakdown from one manifest (docs/tickets.md#publishing-a-breakdown).
 # Before any write it validates the manifest and lints every body with its {{key}}
 # placeholders filled. Phase 1 creates each missing issue with placeholders drafted as #0,
-# then links its parent, blockers and labels. A ticket with a number is an existing issue. Phase 2 writes the real numbers into each body. Every
+# then links its parent, blockers and non-readiness labels. Phase 2 finalizes bodies;
+# phase 3 restores readiness only after all final read-backs. A numbered ticket exists. Every
 # write is read back. <manifest>.state.json records each key's progress, so a rerun resumes
 # unfinished keys and never creates one twice.
 set -euo pipefail
@@ -14,6 +15,7 @@ manifest=$1
 [ -f "$manifest" ] || { echo "$usage" >&2; exit 2; }
 
 scripts=$(cd "$(dirname "$0")" && pwd)
+source "$scripts/review-stamp.sh"
 dir=$(cd "$(dirname "$manifest")" && pwd)
 state=${manifest%.json}.state.json
 tmp=$(mktemp -d)
@@ -32,6 +34,10 @@ fail() {
 }
 
 jq -e . "$manifest" >/dev/null 2>&1 || refuse "$manifest is not JSON."
+
+reviewed=$(jq -r '.reviewedSHA // empty' "$manifest")
+review_start=$(jq -r '.reviewStartedAt // empty' "$manifest")
+validate_review "$reviewed" "$review_start" || refuse 'supply reviewedSHA (full SHA) and reviewStartedAt (UTC review-start time).'
 
 # Validation: every problem is listed, then the run refuses with nothing written.
 problems=$(jq -r '
@@ -100,7 +106,7 @@ mark() {
 render() {
 	local file text name n
 	file=$(field "$1" body | jq -r .)
-	text=$(<"$dir/$file")
+	text=$(stamp_body "$dir/$file" "$reviewed" "$review_start")
 	! grep -qF '#{{' <<<"$text" || { echo "$file writes #{{key}}; {{key}} already becomes #N, so drop the #" >&2; return 1; }
 	for name in $(grep -oE '\{\{[a-z0-9-]+\}\}' <<<"$text" | sort -u | tr -d '{}'); do
 		grep -qxF "$name" <<<"$keys" || { echo "$file names unknown key {{$name}}" >&2; return 1; }
@@ -140,6 +146,31 @@ blockers() {
 	done
 }
 
+# Pin supplied review inputs in the resume state; never recapture main or the clock.
+review=$(jq -cn --arg s "$reviewed" --arg t "$review_start" '{reviewedSHA:$s,reviewStartedAt:$t}')
+if jq -e 'has("_review")' "$state" >/dev/null; then
+	jq -e --argjson r "$review" '._review == $r' "$state" >/dev/null || refuse 'review inputs differ from the saved run; use a new manifest/state for a new approved review.'
+else
+	jq --argjson r "$review" '._review = $r' "$state" >"$state.tmp"
+	mv "$state.tmp" "$state"
+fi
+if [ "$(jq -r '._complete // false' "$state")" = true ]; then
+	jq -c 'del(._review, ._complete) | map_values(.number)' "$state"
+	exit 0
+fi
+# Demote all existing/resumed entries before any approved body or relation is changed.
+for key in $keys; do
+	n=$(number_of "$key")
+	[ -n "$n" ] || n=$(field "$key" number)
+	if [ -n "$n" ]; then
+		if ! jq -e --arg k "$key" '.[$k] | has("stagedReady")' "$state" >/dev/null; then
+			ready=$(gh issue view "$n" --json labels | jq -c '[.labels[]? | .name | select(. == "ready-for-agent" or . == "ready-for-human")]') || fail "could not read #$n."
+			mark "$key" stagedReady "$ready"
+		fi
+		stage_issue "$n" || fail "could not stage #$n."
+	fi
+done
+
 # Phase 1: create missing issues, then link parent and blockers.
 for key in $keys; do
 	if [ -z "$(number_of "$key")" ]; then
@@ -150,15 +181,14 @@ for key in $keys; do
 			render "$key" 0 >"$tmp/draft.md"
 			title=$(field "$key" title | jq -r .)
 			flags=()
-			while IFS= read -r l; do flags+=(--label "$l"); done < <(add_labels "$key")
-			url=$(gh issue create --title "$title" --body-file "$tmp/draft.md" "${flags[@]}") ||
+			while IFS= read -r l; do flags+=(--label "$l"); done < <(add_labels "$key" | grep -vE '^ready-for-(agent|human)$' || true)
+			url=$(gh issue create --title "$title" --body-file "$tmp/draft.md" ${flags[@]+"${flags[@]}"}) ||
 				fail "could not create $key."
 			n=${url##*/}
 			[[ $n =~ ^[0-9]+$ ]] || fail "gh printed no issue URL for $key: $url"
 			mark "$key" number "$n"
 		fi
 	fi
-	[ "$(jq -r --arg k "$key" '.[$k].linked // false' "$state")" = true ] && continue
 
 	n=$(number_of "$key")
 	if [ "$key" = "$parent_key" ]; then
@@ -178,11 +208,11 @@ for key in $keys; do
 	flags=()
 	while IFS= read -r l; do
 		jq -e --arg l "$l" 'any(.labels[]?; .name == $l)' <<<"$view" >/dev/null || flags+=(--add-label "$l")
-	done < <(add_labels "$key")
+	done < <(add_labels "$key" | grep -vE '^ready-for-(agent|human)$' || true)
 	while IFS= read -r l; do
 		jq -e --arg l "$l" 'any(.labels[]?; .name == $l)' <<<"$view" >/dev/null && flags+=(--remove-label "$l")
 	done < <(remove_labels "$key")
-	[ ${#flags[@]} -eq 0 ] || gh issue edit "$n" "${flags[@]}" >/dev/null || fail "could not label #$n."
+	[ ${#flags[@]} -eq 0 ] || gh issue edit "$n" ${flags[@]+"${flags[@]}"} >/dev/null || fail "could not label #$n."
 	view=$(gh issue view "$n" --json parent,blockedBy,labels) || fail "could not read #$n."
 	[ -z "$want_parent" ] || [ "$(jq -r '.parent.number // empty' <<<"$view")" = "$want_parent" ] ||
 		fail "read-back: #$n has no parent #$want_parent."
@@ -193,7 +223,7 @@ for key in $keys; do
 	while IFS= read -r l; do
 		jq -e --arg l "$l" 'any(.labels[]?; .name == $l)' <<<"$view" >/dev/null ||
 			fail "read-back: #$n lacks label $l."
-	done < <(add_labels "$key")
+	done < <(add_labels "$key" | grep -vE '^ready-for-(agent|human)$' || true)
 	while IFS= read -r l; do
 		! jq -e --arg l "$l" 'any(.labels[]?; .name == $l)' <<<"$view" >/dev/null ||
 			fail "read-back: #$n still has label $l."
@@ -203,7 +233,6 @@ done
 
 # Phase 2: write real numbers into each body.
 for key in $keys; do
-	[ "$(jq -r --arg k "$key" '.[$k].published // false' "$state")" = true ] && continue
 	n=$(number_of "$key")
 	if [ -n "$(field "$key" body)" ]; then
 		render "$key" 0 >"$tmp/final.md"
@@ -215,4 +244,19 @@ for key in $keys; do
 	mark "$key" published true
 done
 
-jq -c 'map_values(.number)' "$state"
+# Phase 3: only verified final bodies and relations may become ready.
+for key in $keys; do
+	n=$(number_of "$key")
+	while IFS= read -r l; do
+		gh issue edit "$n" --add-label "$l" >/dev/null || fail "could not ready #$n."
+		gh issue view "$n" --json labels | jq -e --arg l "$l" 'any(.labels[]?; .name == $l)' >/dev/null ||
+			fail "read-back: #$n lacks label $l."
+	done < <(
+		{ add_labels "$key"; jq -r --arg k "$key" '.[$k].stagedReady[]?' "$state"; } |
+			jq -Rn --argjson remove "$(field "$key" removeLabels | jq -sc '.[0] // []')" \
+			'[inputs | select(. == "ready-for-agent" or . == "ready-for-human") | select(. as $l | $remove | index($l) | not)] | unique[]' -r
+	)
+done
+jq '._complete = true' "$state" >"$state.tmp"
+mv "$state.tmp" "$state"
+jq -c 'del(._review, ._complete) | map_values(.number)' "$state"

@@ -7,6 +7,16 @@ scripts=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 failures=0
+unset $(git rev-parse --local-env-vars)
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com
+export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+git init -q -b main "$tmp/repo"
+cd "$tmp/repo" || exit 1
+git commit -q --allow-empty -m 'chore: reviewed'
+reviewed=$(git rev-parse HEAD)
+git commit -q --allow-empty -m 'chore: main advanced'
+git update-ref refs/remotes/origin/main HEAD
+review_start=2026-12-13T00:00:00Z
 
 mkdir "$tmp/bin"
 ln -s "$scripts/test/fake-gh-issues" "$tmp/bin/gh"
@@ -19,6 +29,10 @@ fail() {
 }
 
 run() {
+	if [ $# -eq 1 ] && [ -f "$1" ]; then
+		jq --arg s "$reviewed" --arg t "$review_start" '. + {reviewedSHA:$s,reviewStartedAt:$t}' "$1" >"$tmp/manifest"
+		mv "$tmp/manifest" "$1"
+	fi
 	"$scripts/publish-tickets.sh" "$@" >"$tmp/out" 2>"$tmp/err"
 	code=$?
 }
@@ -80,6 +94,22 @@ fresh() {
 
 new_parent='{"key": "parent", "title": "Usage", "body": "parent.md", "parent": 1}'
 
+# Failed finalization must leave every staged entry unready, including on resume.
+fresh "$new_parent"
+FAKE_GH_FAIL='^issue edit 5 --body-file' run "$tmp/b/breakdown.json"
+expect_code 1 'failed finalization stops publication'
+for n in 4 5 6; do
+	expect_issue "$n" 'all(.labels[]; .name != "ready-for-agent")' 'drafts remain unready'
+done
+git commit -q --allow-empty -m 'chore: advance during resume'
+git update-ref refs/remotes/origin/main HEAD
+run "$tmp/b/breakdown.json"
+expect_code 0 'finalization resumes'
+expect_issue 5 ".body | contains(\"$reviewed\")" 'resume retains reviewed snapshot'
+# All final body read-backs precede the first readiness write.
+awk '/^issue view .*--json body$/ {last=NR} /^issue edit .*--add-label ready-for-agent/ && !first {first=NR}
+ END {exit !(first > last && last > 0)}' "$FAKE_GH_DIR/calls.log" || fail 'readiness follows all final read-backs'
+
 fresh "$new_parent"
 run "$tmp/b/breakdown.json"
 expect_code 0 'publishes a new parent and tickets'
@@ -107,6 +137,16 @@ expect_code 0 'publishes under an existing parent'
 [ "$(creates)" -eq 2 ] || fail "an existing parent is not created: $(creates) creates"
 expect_issue 2 '.body | contains("- Reader: #4")' 'an existing parent body gets real numbers'
 expect_issue 4 '.parent.number == 2' 'tickets link to an existing parent'
+
+# Existing ready entries are demoted before relation/body edits, then restored.
+fresh '{"key":"parent","number":2}'
+jq -n '{number:2,body:"keep",labels:[{name:"ready-for-agent"}],parent:null,blockedBy:{nodes:[]}}' >"$FAKE_GH_DIR/issues/2.json"
+FAKE_GH_FAIL='^issue edit 4 --body-file' run "$tmp/b/breakdown.json"
+expect_code 1 'existing ready issue is staged on failed publication'
+expect_issue 2 '.labels == []' 'existing ready parent remains staged after failure'
+run "$tmp/b/breakdown.json"
+expect_code 0 'existing staged readiness resumes'
+expect_issue 2 'any(.labels[]; .name == "ready-for-agent")' 'existing readiness restored after finalization'
 
 # An existing ticket split under an existing parent: its body is replaced with a new
 # sibling's number, its labels swapped, and the new sibling is blocked by it.

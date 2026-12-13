@@ -23,13 +23,30 @@ zsh does not word-split a variable such as `$R="-R ..."`.
   `Implemented in ` with a commit URL and `Acceptance evidence`. The last matching
   comment with a URL wins, never simply the last comment. Unrecognized legacy evidence
   yields null `evidenceUrl`; its issue history and comments remain available for review.
+  The additional `review` object carries `reviewedSHA`, `reviewStartedAt`,
+  `currentMainSHA`, `comparison` (`clean`, `changed`, `unknown`), `reason`,
+  `changedCitedPaths` and `laterComments` (same comment fields as `issue.comments`).
+  For a valid stamp, a read fetches remote `origin` main and compares cited tracked
+  file paths in the body, including deleted and renamed paths. Relative paths, code
+  spans and full path/URL suffixes are recognized; directory citations are not expanded.
+  This is a snapshot comparison, not a record of transient edits reverted before main.
+  Comments at or after the review-start time are listed, including discussion during
+  review. Edited older comments and body/requirements changes still need normal review.
+  An unstamped/malformed baseline reports `unknown` / `unstamped`, with null later
+  comments; failed fetches, missing commits or a baseline not ancestral to remote main
+  report `unknown` / `unavailable-or-diverged-history`. None blocks legacy readiness.
+  An empty changed-path list proves only that the cited paths match, not that requirements
+  or uncited owners are unchanged. The read mutates no GitHub issue or project state.
   Read parents and siblings separately only when their scope affects the decision.
 - **Read selected fields**: `gh issue view <n> -R BraveHeart-tex/Rundown --json <fields>`.
   `--comments` does not combine with `--json`.
 - **Find**: `gh issue list -R BraveHeart-tex/Rundown --state all --search "<keywords>" --json number,title,state,labels`.
   Add `--label ready-for-agent` for open agent work.
-- **Edit a body**: `scripts/edit-issue-body.sh <n> <file> [--parent]` lints the file,
-  writes it and compares the read-back exactly; it prints `#<n> body updated` or why not.
+- **Edit a body**: `scripts/edit-issue-body.sh <n> <file> [--parent] --reviewed-sha <full-sha> --review-start <UTC-time>`
+  lints and stamps the file with the supplied review inputs, temporarily demotes readiness,
+  writes and compares the read-back exactly, then restores readiness with read-back;
+  it prints `#<n> body updated` or why not. A failed edit leaves the issue unready; after
+  retrying, triage must explicitly restore the approved readiness label.
 - **Relations**: `gh issue edit <n> -R BraveHeart-tex/Rundown --parent <p>` and
   `--add-blocked-by <b>`. A ticket is unblocked when all its blockers are closed.
 - **Labels**: `gh issue edit <n> -R BraveHeart-tex/Rundown --add-label "..."` /

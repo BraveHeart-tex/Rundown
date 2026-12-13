@@ -156,6 +156,8 @@ Write each body to a file in one directory, then a manifest beside them:
 
 ```json
 {
+  "reviewedSHA": "<full SHA from the pinned reviewed main checkout>",
+  "reviewStartedAt": "<UTC time captured before reading issue context>",
   "label": "ready-for-agent",
   "parent": {"key": "parent", "title": "...", "body": "parent.md", "parent": 1},
   "tickets": [
@@ -170,6 +172,11 @@ Write each body to a file in one directory, then a manifest beside them:
 scripts/publish-tickets.sh "$dir/breakdown.json"
 ```
 
+- Before reading issue context, capture `reviewStartedAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)`.
+  Pin the reviewed main checkout and capture `reviewedSHA=$(git rev-parse HEAD)` there.
+  Supply those exact values after approval, even if main has advanced; writers never
+  recapture them. Bodies carry `<!-- rundown:review {"reviewedSHA":"...","reviewStartedAt":"..."} -->`.
+  The timestamp is a conservative discussion cutoff, including comments at that instant.
 - A body names a sibling as `{{key}}`, which becomes `#N`, so write no `#` before it; never
   predict issue numbers.
 - An existing parent is `{"key": "parent", "number": 4, "body": "parent.md"}`; `body` is
@@ -181,12 +188,17 @@ scripts/publish-tickets.sh "$dir/breakdown.json"
   `labels` and drop `removeLabels`, such as `["needs-triage"]`.
 - Before any write, the script validates the manifest and lints every body with its
   placeholders filled; a problem refuses the run with nothing written.
-- Phase 1 creates each missing issue with placeholders drafted as `#0`, then links its
-  parent, blockers and labels. Phase 2 writes the real numbers into each body. Every write is read
-  back.
+- Before rewriting an existing approved body or dependencies, temporarily remove and
+  read back `ready-for-agent` / `ready-for-human`. Phase 1 creates missing issues with
+  placeholders drafted as `#0`, then links parents, blockers and non-readiness labels.
+  Phase 2 writes and reads back final bodies with real numbers and the supplied stamp.
+  Only after all final bodies and relations pass read-back does phase 3 apply intended
+  readiness. Failed finalization leaves entries staged and unready; resume preserves the
+  original stamp and prior readiness unless explicitly removed. Every write is read back.
 - `breakdown.state.json` beside the manifest records each key's progress. Success prints
   `{key: number}`. On failure, fix the cause and rerun the same command: it resumes and
-  never creates a key twice. Keep the state file until the run succeeds.
+  never creates a key twice. Review inputs must match the saved run. Keep the state file
+  until the run succeeds; a different approved plan needs a new manifest/state.
 
 ## Changing scope
 
