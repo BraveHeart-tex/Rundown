@@ -254,6 +254,65 @@ func TestClaudeNextStepBreaksTiesByFirstFailure(t *testing.T) {
 	})
 }
 
+func TestClaudeNextStepGroupsShellFailuresByTheCommandAfterPrefixes(t *testing.T) {
+	// toolu_1 succeeds, so Read fails once; Bash fails at toolu_2, toolu_4
+	// and toolu_6 with "sanitized output", and toolu_6 runs another command.
+	commands := func(first, second string) string {
+		return rewriteLog(t, claudeRepeatedLog,
+			failedResult("toolu_1"), strings.Replace(failedResult("toolu_1"), "true", "false", 1),
+			bashCall("toolu_2", "go test ./..."), bashCall("toolu_2", first),
+			bashCall("toolu_4", "go test ./..."), bashCall("toolu_4", second),
+			bashCall("toolu_6", "go test ./..."), bashCall("toolu_6", "go vet ./..."))
+	}
+	for name, tc := range map[string]struct{ first, second, input string }{
+		"cd semicolon and cd and":  {"cd /x; make build", "cd /x && make build", "make build"},
+		"spaced semicolon":         {"cd /x ; make build", "make build", "make build"},
+		"attached and":             {"cd /x&& make build", "make build", "make build"},
+		"assignments":              {"CGO_ENABLED=0 go build ./...", "cd /x && CGO_ENABLED=0 go build ./...", "go build"},
+		"several prefixes":         {"cd /x; A=1 B=2 go build", "cd /y && cd z && go build", "go build"},
+		"only a cd":                {"cd /x", "cd /x", "cd /x"},
+		"only assignments":         {"A=1 B=2", "A=1 B=2", "A=1 B=2"},
+		"cd and nothing after":     {"cd /x;", "cd /x;", "cd /x;"},
+		"cd without a separator":   {"cd /x make build", "cd /x make build", "cd /x"},
+		"assignment-like argument": {"make A=1", "make A=1", "make A=1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := findFinding(t, overviewJSON(t, nil, commands(tc.first, tc.second)), "next-step")
+			if want := `Check why Bash fails: "` + tc.input + `" failed 2 times with "sanitized output" in one turn.`; !strings.HasPrefix(f.Summary, want) {
+				t.Errorf("summary = %q, want prefix %q", f.Summary, want)
+			}
+			assertSuggestion(t, f, tc.input, "sanitized output", "p1", 2)
+		})
+	}
+
+	t.Run("denials", func(t *testing.T) {
+		// The user denies make build behind two cd prefixes.
+		log := rewriteLog(t, claudeRepeatedLog,
+			bashCall("toolu_2", "go test ./..."), bashCall("toolu_2", "cd /a && make build"),
+			bashCall("toolu_4", "go test ./..."), bashCall("toolu_4", "cd /b; make build"),
+			failedResult("toolu_2"), deniedResult("toolu_2"),
+			failedResult("toolu_4"), deniedResult("toolu_4"))
+		f := findFinding(t, overviewJSON(t, nil, log), "next-step")
+		if want := `Pre-approve Bash commands starting with "make build": the user denied them 2 times in one turn.`; !strings.HasPrefix(f.Summary, want) {
+			t.Errorf("summary = %q, want prefix %q", f.Summary, want)
+		}
+		// msg_2 (120) and msg_4 (400) issued the denied calls' attempts.
+		assertDenialSuggestion(t, f, "make build", "user", 2, 520)
+	})
+}
+
+func TestCodexNextStepGroupsByTheCommandAfterACdPrefix(t *testing.T) {
+	// call_1 fails "go test ./..." with FAIL; call_4 fails "go test -run X"
+	// behind a cd prefix with the same error.
+	log := rewriteLog(t, codexFailuresLog,
+		`{\"cmd\":17}`, `{\"cmd\":\"cd /x && go test -run X\"}`, "command not found", "FAIL")
+	f := findFinding(t, overviewJSON(t, nil, log), "next-step")
+	if want := `Check why exec_command fails: "go test" failed 2 times with "FAIL" in one turn.`; f.Summary != want {
+		t.Errorf("summary = %q, want %q", f.Summary, want)
+	}
+	assertScopedSuggestion(t, f, "go test", "FAIL", "turn", "turn-1", 2)
+}
+
 func TestCodexNextStepSuggestsWithoutSavingsForUnlinkedCalls(t *testing.T) {
 	// call_1 fails "go test ./..." with FAIL. call_4 records no command
 	// (line 10) and fails with "command not found" (line 11).

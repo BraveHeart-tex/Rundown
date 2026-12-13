@@ -162,9 +162,10 @@ func denialSignature(fl failure) (signatureKey, bool) {
 }
 
 // signatureInput is the input a signature groups by. A Claude Code Bash or
-// Codex shell input is its first two words; a file tool's is its full path. It
-// reports false for calls whose input is missing or only the tool name, and
-// for tools without a shell command or file path.
+// Codex shell input is its first two words after any leading directory changes
+// and environment assignments; a file tool's is its full path. It reports false
+// for calls whose input is missing or only the tool name, and for tools without
+// a shell command or file path.
 func signatureInput(call ToolCall) (string, bool) {
 	input := call.Input
 	if input == "" || input == call.Name {
@@ -172,13 +173,56 @@ func signatureInput(call ToolCall) (string, bool) {
 	}
 	switch call.Name {
 	case "Bash", "exec_command", "shell_command":
-		words := strings.Fields(input)
+		words := commandWords(strings.Fields(input))
 		return strings.Join(words[:min(len(words), 2)], " "), true
 	case "Read", "Edit", "Write", "MultiEdit", "NotebookEdit":
 		return input, true
 	default:
 		return "", false
 	}
+}
+
+// commandWords drops, repeatedly, a leading `cd <dir>` followed by `;` or `&&`
+// and leading NAME=value assignments, so a signature describes the command
+// that ran. Words that are only such prefixes are returned unchanged.
+func commandWords(words []string) []string {
+	rest := words
+	for len(rest) > 0 {
+		switch {
+		case rest[0] == "cd" && len(rest) >= 3 && (rest[2] == ";" || rest[2] == "&&"):
+			rest = rest[3:]
+		case rest[0] == "cd" && len(rest) >= 2 && attachedSeparator(rest[1]):
+			rest = rest[2:]
+		case isAssignment(rest[0]):
+			rest = rest[1:]
+		default:
+			return rest
+		}
+	}
+	return words
+}
+
+// attachedSeparator reports whether word is a directory ending in `;` or `&&`.
+func attachedSeparator(word string) bool {
+	dir, ok := strings.CutSuffix(word, ";")
+	if !ok {
+		dir, ok = strings.CutSuffix(word, "&&")
+	}
+	return ok && dir != ""
+}
+
+// isAssignment reports whether word is a shell variable assignment NAME=value.
+func isAssignment(word string) bool {
+	name, _, ok := strings.Cut(word, "=")
+	if !ok || name == "" || name[0] >= '0' && name[0] <= '9' {
+		return false
+	}
+	for _, r := range name {
+		if r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // largestSignatureGroup groups failures by signature and returns the group of

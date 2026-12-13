@@ -41,7 +41,7 @@ A subsequent attempt after a permission denial.
 The tokens of the responses that issued subsequent attempts. It is a hypothesis, because the log does not record that a response was spent on a retry.
 
 **Failure signature**:
-What makes failures alike: the tool, the input (a Claude Code Bash or Codex shell command's first two whitespace-separated words, or a file tool's full path) and the first error line. Failures group by signature within one failure scope: a main-session turn, a Codex thread or a Claude Code subagent run.
+What makes failures alike: the tool, the input (a Claude Code Bash or Codex shell command's first two whitespace-separated words after any leading `cd <dir>;`, `cd <dir> &&` or `NAME=value` prefixes, or a file tool's full path) and the first error line. Failures group by signature within one failure scope: a main-session turn, a Codex thread or a Claude Code subagent run.
 
 **Next step**:
 At most one suggested improvement: pre-approve a tool denied at least twice in one failure scope, or else check the largest group of at least two failures sharing a failure signature. It is a hypothesis.
