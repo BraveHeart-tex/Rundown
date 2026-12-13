@@ -1,14 +1,25 @@
 // Package accounting totals token usage per accounting scope and refuses
-// partial sums. Callers add model calls and coverage gaps to a Builder, then
-// Build an immutable Accounting to query.
+// partial sums. Callers add model calls, coverage gaps and cumulative values
+// to a Builder, then Build an immutable Accounting to query.
 //
 // A total is available only when every model call in its scope supplies the
 // summed field and no coverage gap or unknown placement could hide work from
-// that scope. Otherwise it is unavailable with the first reason found, in the
-// order the work was added.
+// that scope, or when an accepted cumulative value covers the scope's log.
+// Otherwise it is unavailable with the first reason found, in the order the
+// work was added.
+//
+// A model call may declare an identity unique within its log or across the
+// session. Totals count a session-wide identity once, in the first log in
+// session order that holds it: the main log, then run logs in the order their
+// first call or gap was added. Response sets and sequences see each log's own
+// calls, duplicates included.
 package accounting
 
-import "github.com/BraveHeart-tex/Rundown/internal/logref"
+import (
+	"fmt"
+
+	"github.com/BraveHeart-tex/Rundown/internal/logref"
+)
 
 // Basis states where a value comes from.
 type Basis string
@@ -37,6 +48,23 @@ func MainLog() LogScope { return LogScope{} }
 
 // RunLog is the log scope of run k.
 func RunLog(k RunKey) LogScope { return LogScope{run: k, isRun: true} }
+
+func (l LogScope) String() string {
+	if l.isRun {
+		return fmt.Sprintf("run %s", l.run)
+	}
+	return "main thread"
+}
+
+// Position orders gaps and cumulative values within one log. The zero value
+// is no position.
+type Position struct {
+	n     int64
+	known bool
+}
+
+// At is position n in its log. A higher n lies later.
+func At(n int64) Position { return Position{n: n, known: true} }
 
 type placementKind int
 
@@ -91,6 +119,14 @@ func Present(n int64, basis Basis) Amount { return Amount{n: n, basis: basis, pr
 // Absent is a field the source log does not supply.
 func Absent(reason string) Amount { return Amount{reason: reason} }
 
+// Value returns the amount, or unavailable with the reader's reason.
+func (a Amount) Value() Value {
+	if !a.present {
+		return Value{Basis: Unavailable, Reason: orDefault(a.reason, "not supplied")}
+	}
+	return Value{N: a.n, Basis: a.basis}
+}
+
 // Usage is the token usage of one model call, field by field.
 type Usage struct {
 	Input           Amount
@@ -116,53 +152,169 @@ type ModelCall struct {
 	Scope     LogScope
 	Placement Placement
 	Ref       logref.Ref
-	Usage     Usage
+	// ID is the call's identity, empty when the log records none. A call
+	// without one never deduplicates.
+	ID string
+	// SessionWide declares ID unique across the session, so the same ID in
+	// another log is the same call. Otherwise ID is unique within its log.
+	SessionWide bool
+	Usage       Usage
 }
 
 // Gap is work a log could hold that the reader could not account for, such as
 // an unreadable record. It invalidates every total whose scope contains it, or
-// could contain it when its placement is unknown.
+// could contain it when its placement is unknown, and rejects a cumulative in
+// its log unless it is positioned before that cumulative.
 type Gap struct {
 	Scope     LogScope
 	Placement Placement
+	Position  Position
 	Ref       logref.Ref
 	Reason    string
 }
 
-type item struct {
-	scope     LogScope
-	placement Placement
-	ref       logref.Ref
-	usage     [fieldCount]Amount
-	gap       bool
-	reason    string
+// Cumulative is a usage value a log records as a running total of its own
+// model calls. When accepted it replaces the per-call sum of each field it
+// supplies, for its log's scope and the scopes composed of logs.
+type Cumulative struct {
+	Scope    LogScope
+	Position Position
+	Ref      logref.Ref
+	// Proof is the reader's statement of why the value covers every model
+	// call its log records. A cumulative without one is rejected.
+	Proof string
+	Usage Usage
 }
 
-// Builder collects model calls and gaps. Its zero value is ready to use.
+type item struct {
+	scope       LogScope
+	placement   Placement
+	position    Position
+	ref         logref.Ref
+	id          string
+	sessionWide bool
+	usage       Usage
+	gap         bool
+	reason      string
+	// duplicate marks a call whose identity another call owns.
+	duplicate bool
+}
+
+// Builder collects model calls, gaps and cumulative values. Its zero value is
+// ready to use.
 type Builder struct {
-	items []item
+	items       []item
+	cumulatives map[LogScope]Cumulative
 }
 
 // AddModelCall adds one model call.
 func (b *Builder) AddModelCall(c ModelCall) {
-	b.items = append(b.items, item{scope: c.Scope, placement: c.Placement, ref: c.Ref, usage: c.Usage.fields()})
+	b.items = append(b.items, item{scope: c.Scope, placement: c.Placement, ref: c.Ref, id: c.ID,
+		sessionWide: c.SessionWide, usage: c.Usage})
 }
 
 // AddGap adds one coverage gap.
 func (b *Builder) AddGap(g Gap) {
-	b.items = append(b.items, item{scope: g.Scope, placement: g.Placement, ref: g.Ref, gap: true,
-		reason: orDefault(g.Reason, "coverage gap")})
+	b.items = append(b.items, item{scope: g.Scope, placement: g.Placement, position: g.Position, ref: g.Ref,
+		gap: true, reason: orDefault(g.Reason, "coverage gap")})
+}
+
+// AddCumulative sets its log's cumulative value, replacing any added before.
+func (b *Builder) AddCumulative(c Cumulative) {
+	if b.cumulatives == nil {
+		b.cumulatives = map[LogScope]Cumulative{}
+	}
+	b.cumulatives[c.Scope] = c
+}
+
+type callKey struct {
+	log LogScope
+	id  string
+}
+
+// identity is the deduplication key of a call: its ID within its log, or its
+// ID alone when declared session-wide.
+type identity struct {
+	callKey
+	sessionWide bool
+}
+
+func (it item) identity() identity {
+	if it.sessionWide {
+		return identity{callKey: callKey{id: it.id}, sessionWide: true}
+	}
+	return identity{callKey: callKey{it.scope, it.id}}
 }
 
 // Build returns an Accounting of everything added so far. Later additions to
 // the Builder do not change it.
 func (b *Builder) Build() *Accounting {
-	return &Accounting{items: append([]item(nil), b.items...)}
+	a := &Accounting{
+		items:      append([]item(nil), b.items...),
+		calls:      map[callKey]int{},
+		cumulative: map[LogScope][fieldCount]Amount{},
+	}
+	// Session order: the main log, then run logs by their first call or gap.
+	rank := map[LogScope]int{MainLog(): 0}
+	for _, it := range a.items {
+		if _, ok := rank[it.scope]; !ok {
+			rank[it.scope] = len(rank)
+		}
+	}
+	// Each identity's owner is its first call in session order.
+	owner := map[identity]int{}
+	for i, it := range a.items {
+		if it.gap || it.id == "" {
+			continue
+		}
+		if _, ok := a.calls[callKey{it.scope, it.id}]; !ok {
+			a.calls[callKey{it.scope, it.id}] = i
+		}
+		if j, ok := owner[it.identity()]; !ok || rank[it.scope] < rank[a.items[j].scope] {
+			owner[it.identity()] = i
+		}
+	}
+	for i := range a.items {
+		it := &a.items[i]
+		it.duplicate = !it.gap && it.id != "" && owner[it.identity()] != i
+	}
+	for log, c := range b.cumulatives {
+		if a.accepts(c) {
+			a.cumulative[log] = c.Usage.fields()
+		}
+	}
+	return a
 }
 
-// Accounting is the built, immutable record of a session's model calls and gaps.
+// accepts reports whether c is proven to cover its log's own work: the reader
+// proves it, every gap in its log lies before it, and no call in its log is
+// counted in another log.
+func (a *Accounting) accepts(c Cumulative) bool {
+	if c.Proof == "" {
+		return false
+	}
+	for _, it := range a.items {
+		if it.scope != c.Scope {
+			continue
+		}
+		if it.duplicate {
+			return false
+		}
+		if it.gap && !(it.position.known && c.Position.known && it.position.n < c.Position.n) {
+			return false
+		}
+	}
+	return true
+}
+
+// Accounting is the built, immutable record of a session's model calls, gaps
+// and accepted cumulative values.
 type Accounting struct {
 	items []item
+	// calls maps each log's identities to their first call.
+	calls map[callKey]int
+	// cumulative holds each log's accepted cumulative usage.
+	cumulative map[LogScope][fieldCount]Amount
 }
 
 type scopeKind int
@@ -213,16 +365,26 @@ const (
 	mayBeInside
 )
 
-func (s Scope) holds(it item) membership {
+// byLog reports whether s is made of whole logs, so a log's cumulative value
+// can stand in for its calls.
+func (s Scope) byLog() bool { return s.kind <= scopeRun }
+
+func (s Scope) holdsLog(l LogScope) bool {
 	switch s.kind {
 	case scopeSession:
-		return inside
+		return true
 	case scopeMainThread:
-		return when(!it.scope.isRun)
+		return !l.isRun
 	case scopeAllRuns:
-		return when(it.scope.isRun)
-	case scopeRun:
-		return when(it.scope.isRun && it.scope.run == s.run)
+		return l.isRun
+	default:
+		return l.isRun && l.run == s.run
+	}
+}
+
+func (s Scope) holds(it item) membership {
+	if s.byLog() {
+		return when(s.holdsLog(it.scope))
 	}
 	p := it.placement
 	if p.kind == placementUnknown {
@@ -245,15 +407,16 @@ func when(ok bool) membership {
 	return outside
 }
 
-// Value is one total: a derived sum or count, or unavailable with a reason.
+// Value is one measurement: a recorded or derived amount, or unavailable with
+// a reason.
 type Value struct {
 	N      int64
 	Basis  Basis
 	Reason string
 }
 
-// Totals is a scope's token usage per field, its counts and provenance.
-type Totals struct {
+// Tokens is token usage per field.
+type Tokens struct {
 	Input           Value
 	UncachedInput   Value
 	CachedInput     Value
@@ -261,6 +424,20 @@ type Totals struct {
 	Output          Value
 	ReasoningOutput Value
 	Total           Value
+}
+
+func tokens(v [fieldCount]Value) Tokens {
+	return Tokens{Input: v[0], UncachedInput: v[1], CachedInput: v[2], CacheWriteInput: v[3],
+		Output: v[4], ReasoningOutput: v[5], Total: v[6]}
+}
+
+func (t Tokens) fields() [fieldCount]Value {
+	return [fieldCount]Value{t.Input, t.UncachedInput, t.CachedInput, t.CacheWriteInput, t.Output, t.ReasoningOutput, t.Total}
+}
+
+// Totals is a scope's token usage per field, its counts and provenance.
+type Totals struct {
+	Tokens
 	// Responses counts the model calls that supply any usage field.
 	Responses Value
 	// ModelCalls counts every model call in the scope.
@@ -269,65 +446,253 @@ type Totals struct {
 	Sources []logref.Ref
 }
 
-// Totals sums each usage field and counts model calls over scope s. The
-// result shares no storage with the Accounting.
-func (a *Accounting) Totals(s Scope) Totals {
-	var sums [fieldCount]int64
-	var reasons [fieldCount]string
-	var calls, responses int64
-	var countReason string
-	var sources []logref.Ref
-	block := func(reason string) {
-		countReason = orDefault(countReason, reason)
-		for f := range reasons {
-			reasons[f] = orDefault(reasons[f], reason)
+// tally accumulates per-call sums, counts and the first reason each is
+// unavailable.
+type tally struct {
+	sums        [fieldCount]int64
+	parts       [fieldCount]int
+	recorded    [fieldCount]bool
+	reasons     [fieldCount]string
+	calls       int64
+	responses   int64
+	countReason string
+	sources     []logref.Ref
+}
+
+func (t *tally) block(reason string, covered [fieldCount]bool) {
+	t.countReason = orDefault(t.countReason, reason)
+	for f := range t.reasons {
+		if !covered[f] {
+			t.reasons[f] = orDefault(t.reasons[f], reason)
 		}
 	}
+}
+
+func (t *tally) add(it item, covered [fieldCount]bool) {
+	t.calls++
+	t.sources = append(t.sources, it.ref)
+	supplied := false
+	for f, amt := range it.usage.fields() {
+		if amt.present {
+			supplied = true
+		}
+		if covered[f] {
+			continue
+		}
+		if !amt.present {
+			t.reasons[f] = orDefault(t.reasons[f], orDefault(amt.reason, fieldNames[f]+" not supplied"))
+			continue
+		}
+		t.sums[f] += amt.n
+		t.parts[f]++
+	}
+	if supplied {
+		t.responses++
+	}
+}
+
+func (t *tally) totals() Totals {
+	var v [fieldCount]Value
+	for f := range v {
+		switch {
+		case t.reasons[f] != "":
+			v[f] = Value{Basis: Unavailable, Reason: t.reasons[f]}
+		case t.recorded[f] && t.parts[f] == 1:
+			v[f] = Value{N: t.sums[f], Basis: Recorded}
+		default:
+			v[f] = Value{N: t.sums[f], Basis: Derived}
+		}
+	}
+	return Totals{
+		Tokens:     tokens(v),
+		Responses:  count(t.responses, t.countReason),
+		ModelCalls: count(t.calls, t.countReason),
+		Sources:    t.sources,
+	}
+}
+
+// covered reports, per field, whether log l's accepted cumulative replaces its
+// calls in scope s.
+func (a *Accounting) covered(s Scope, l LogScope) [fieldCount]bool {
+	var c [fieldCount]bool
+	if !s.byLog() {
+		return c
+	}
+	for f, amt := range a.cumulative[l] {
+		c[f] = amt.present
+	}
+	return c
+}
+
+// Totals sums each usage field and counts model calls over scope s, counting
+// each identity once. In the session, main thread, all-runs and run scopes an
+// accepted cumulative value replaces its log's per-call sum of each field it
+// supplies. The result shares no storage with the Accounting.
+func (a *Accounting) Totals(s Scope) Totals {
+	var t tally
 	for _, it := range a.items {
+		if it.duplicate {
+			continue
+		}
+		covered := a.covered(s, it.scope)
 		switch s.holds(it) {
 		case outside:
 			continue
 		case mayBeInside:
 			if it.gap {
-				block(it.reason)
+				t.block(it.reason, covered)
 			} else {
-				block(it.placement.unknownReason())
+				t.block(it.placement.unknownReason(), covered)
 			}
 			continue
 		}
 		if it.gap {
-			block(it.reason)
+			t.block(it.reason, covered)
 			continue
 		}
-		calls++
-		sources = append(sources, it.ref)
-		supplied := false
-		for f, amt := range it.usage {
-			if !amt.present {
-				reasons[f] = orDefault(reasons[f], orDefault(amt.reason, fieldNames[f]+" not supplied"))
+		t.add(it, covered)
+	}
+	if s.byLog() {
+		for l, usage := range a.cumulative {
+			if !s.holdsLog(l) {
 				continue
 			}
-			supplied = true
-			sums[f] += amt.n
+			for f, amt := range usage {
+				if amt.present {
+					t.sums[f] += amt.n
+					t.parts[f]++
+					t.recorded[f] = true
+				}
+			}
 		}
-		if supplied {
-			responses++
-		}
 	}
-	var v [fieldCount]Value
-	for f := range v {
-		v[f] = value(sums[f], reasons[f])
-	}
-	return Totals{
-		Input: v[0], UncachedInput: v[1], CachedInput: v[2], CacheWriteInput: v[3],
-		Output: v[4], ReasoningOutput: v[5], Total: v[6],
-		Responses:  value(responses, countReason),
-		ModelCalls: value(calls, countReason),
-		Sources:    sources,
-	}
+	return t.totals()
 }
 
-func value(n int64, reason string) Value {
+// CallID names one model call by its log and identity.
+type CallID struct {
+	Log LogScope
+	ID  string
+}
+
+// ResponseSet sums the named model calls, each once however often it is
+// named, and counts them. A name no call in its log carries makes every value
+// unavailable. Each log's own calls are seen, so a call deduplicated from
+// totals still resolves in its log.
+func (a *Accounting) ResponseSet(ids []CallID) Totals {
+	var t tally
+	var none [fieldCount]bool
+	seen := map[callKey]bool{}
+	for _, id := range ids {
+		k := callKey{id.Log, id.ID}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		i, ok := a.calls[k]
+		if !ok {
+			t.block(fmt.Sprintf("no model call %q in the %s log", id.ID, id.Log), none)
+			continue
+		}
+		t.add(a.items[i], none)
+	}
+	return t.totals()
+}
+
+// Step is one entry of a log sequence: a model call, or a gap with its reason.
+type Step struct {
+	Gap bool
+	Ref logref.Ref
+	// ID and Usage describe a model call.
+	ID    string
+	Usage Usage
+	// Reason explains a gap.
+	Reason string
+}
+
+func step(it item) Step {
+	if it.gap {
+		return Step{Gap: true, Ref: it.ref, Reason: it.reason}
+	}
+	return Step{Ref: it.ref, ID: it.id, Usage: it.usage}
+}
+
+// TurnSequence lists turn t's main-log model calls and gaps in log order,
+// duplicates included. Main-log work whose placement is unknown is listed as a
+// gap, since it may lie in the turn.
+func (a *Accounting) TurnSequence(t TurnKey) []Step {
+	var steps []Step
+	for _, it := range a.items {
+		if it.scope.isRun {
+			continue
+		}
+		switch Turn(t).holds(it) {
+		case inside:
+			steps = append(steps, step(it))
+		case mayBeInside:
+			s := step(it)
+			if !it.gap {
+				s = Step{Gap: true, Ref: it.ref, Reason: it.placement.unknownReason()}
+			}
+			steps = append(steps, s)
+		}
+	}
+	return steps
+}
+
+// RunSequence lists run k's own model calls and gaps in log order, duplicates
+// included.
+func (a *Accounting) RunSequence(k RunKey) []Step {
+	var steps []Step
+	for _, it := range a.items {
+		if it.scope == RunLog(k) {
+			steps = append(steps, step(it))
+		}
+	}
+	return steps
+}
+
+// Remainder is the session's unexplained token usage per field: the session
+// total minus its mutually exclusive constituents, pre-turn work, each turn
+// and unassigned work. It is unavailable when any of them is, or when the
+// constituents exceed the session total.
+func (a *Accounting) Remainder() Tokens {
+	parts := []Tokens{a.Totals(PreTurn()).Tokens, a.Totals(UnassignedWork()).Tokens}
+	seen := map[TurnKey]bool{}
+	for _, it := range a.items {
+		if p := it.placement; p.kind == placementTurn && !seen[p.turn] {
+			seen[p.turn] = true
+			parts = append(parts, a.Totals(Turn(p.turn)).Tokens)
+		}
+	}
+	session := a.Totals(Session()).fields()
+	var v [fieldCount]Value
+	for f := range v {
+		v[f] = remainder(f, session[f], parts)
+	}
+	return tokens(v)
+}
+
+func remainder(f int, session Value, parts []Tokens) Value {
+	if session.Basis == Unavailable {
+		return session
+	}
+	n := session.N
+	for _, p := range parts {
+		pv := p.fields()[f]
+		if pv.Basis == Unavailable {
+			return pv
+		}
+		n -= pv.N
+	}
+	if n < 0 {
+		return Value{Basis: Unavailable, Reason: fmt.Sprintf(
+			"%s of turns, pre-turn and unassigned work exceed the session total by %d", fieldNames[f], -n)}
+	}
+	return Value{N: n, Basis: Derived}
+}
+
+func count(n int64, reason string) Value {
 	if reason != "" {
 		return Value{Basis: Unavailable, Reason: reason}
 	}

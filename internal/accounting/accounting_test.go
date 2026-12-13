@@ -195,3 +195,176 @@ func TestBuiltResultIsIsolated(t *testing.T) {
 		t.Errorf("sources after mutating an earlier result = %v, want [%v]", again.Sources, ref(1))
 	}
 }
+
+func wantRecorded(t *testing.T, name string, got Value, n int64) {
+	t.Helper()
+	if got.Basis != Recorded || got.N != n || got.Reason != "" {
+		t.Errorf("%s = %+v, want %d recorded", name, got, n)
+	}
+}
+
+func idCall(scope LogScope, placement Placement, line int, id string, sessionWide bool, usage Usage) ModelCall {
+	c := call(scope, placement, line, usage)
+	c.ID, c.SessionWide = id, sessionWide
+	return c
+}
+
+// Catches double counting of a call two logs share, or merging of calls that
+// only share an ID within different logs.
+func TestIdentitiesCountOnceInTheirScopeOwnedByTheFirstLog(t *testing.T) {
+	var b Builder
+	t1, t2 := TurnKey("t1"), TurnKey("t2")
+	r1, r2 := RunKey("r1"), RunKey("r2")
+	// r1's copy is added first, yet the main log comes first in session order.
+	b.AddModelCall(idCall(RunLog(r1), InTurn(t2), 1, "msg_1", true, full(1)))
+	b.AddModelCall(idCall(RunLog(r1), InTurn(t2), 2, "req_1", false, full(10)))
+	b.AddModelCall(idCall(RunLog(r1), InTurn(t2), 3, "", false, full(100)))
+	b.AddModelCall(idCall(MainLog(), InTurn(t1), 4, "msg_1", true, full(1)))
+	b.AddModelCall(idCall(MainLog(), InTurn(t1), 5, "", false, full(1000)))
+	b.AddModelCall(idCall(RunLog(r2), InTurn(t2), 6, "req_1", false, full(20)))
+	b.AddModelCall(idCall(RunLog(r2), InTurn(t2), 7, "", false, full(100)))
+	a := b.Build()
+
+	for name, tc := range map[string]struct {
+		scope Scope
+		total int64
+		calls int64
+	}{
+		"session":     {Session(), 1231, 6},
+		"main thread": {MainThread(), 1001, 2},
+		"run 1":       {Run(r1), 110, 2},
+		"run 2":       {Run(r2), 120, 2},
+		"all runs":    {AllRuns(), 230, 4},
+		"turn 1":      {Turn(t1), 1001, 2},
+		"turn 2":      {Turn(t2), 230, 4},
+	} {
+		got := a.Totals(tc.scope)
+		wantValue(t, name+" total", got.Total, tc.total)
+		wantValue(t, name+" model calls", got.ModelCalls, tc.calls)
+	}
+	if got := a.Totals(Run(r1)).Sources; len(got) != 2 || got[0] != ref(2) {
+		t.Errorf("run 1 sources = %v, want lines 2 and 3 without the main log's msg_1", got)
+	}
+}
+
+// Catches a cumulative that is ignored, loses its recorded basis, or double
+// counts work another log owns.
+func TestProvenCumulativeSetsItsLogTotals(t *testing.T) {
+	build := func(c Cumulative) *Accounting {
+		var b Builder
+		b.AddModelCall(idCall(MainLog(), InTurn("t1"), 1, "msg_1", true, full(10)))
+		b.AddModelCall(idCall(RunLog("r1"), InTurn("t1"), 2, "msg_1", true, full(10)))
+		b.AddModelCall(idCall(RunLog("r1"), InTurn("t1"), 3, "msg_2", true, full(5)))
+		b.AddCumulative(c)
+		return b.Build()
+	}
+	proven := build(Cumulative{Scope: MainLog(), Position: At(1), Proof: "thread total counts every turn", Usage: full(40)})
+	wantRecorded(t, "main thread total", proven.Totals(MainThread()).Total, 40)
+	wantValue(t, "main thread model calls", proven.Totals(MainThread()).ModelCalls, 1)
+	wantValue(t, "session total", proven.Totals(Session()).Total, 45)
+	wantValue(t, "turn total", proven.Totals(Turn("t1")).Total, 15)
+
+	unproven := build(Cumulative{Scope: MainLog(), Position: At(1), Usage: full(40)})
+	wantValue(t, "unproven main thread total", unproven.Totals(MainThread()).Total, 10)
+
+	overlapping := build(Cumulative{Scope: RunLog("r1"), Position: At(3), Proof: "run total", Usage: full(15)})
+	wantValue(t, "overlapping run total", overlapping.Totals(Run("r1")).Total, 5)
+	wantValue(t, "overlapping session total", overlapping.Totals(Session()).Total, 15)
+}
+
+// Catches a cumulative that survives work it cannot have counted, or one that
+// a gap it already covers rejects.
+func TestGapOrderDecidesWhetherACumulativeCoversIt(t *testing.T) {
+	build := func(gap Position) *Accounting {
+		var b Builder
+		b.AddModelCall(call(MainLog(), InTurn("t1"), 1, full(10)))
+		b.AddGap(Gap{Scope: MainLog(), Placement: InTurn("t1"), Position: gap, Reason: "unreadable record"})
+		b.AddCumulative(Cumulative{Scope: MainLog(), Position: At(5), Proof: "thread total", Usage: full(40)})
+		return b.Build()
+	}
+	before := build(At(3))
+	wantRecorded(t, "gap before: main thread total", before.Totals(MainThread()).Total, 40)
+	wantRecorded(t, "gap before: session total", before.Totals(Session()).Total, 40)
+	wantUnavailable(t, "gap before: model calls", before.Totals(MainThread()).ModelCalls, "unreadable record")
+	wantUnavailable(t, "gap before: turn total", before.Totals(Turn("t1")).Total, "unreadable record")
+
+	for name, pos := range map[string]Position{"gap after": At(7), "gap without position": {}} {
+		wantUnavailable(t, name+": main thread total", build(pos).Totals(MainThread()).Total, "unreadable record")
+	}
+}
+
+// Catches a response set that counts a repeated name twice or sums over a call
+// it could not resolve or that lacks the field.
+func TestResponseSetSumsNamedCalls(t *testing.T) {
+	missing := full(4)
+	missing.CacheWriteInput = Absent("cache_creation_input_tokens missing from msg_2")
+	var b Builder
+	b.AddModelCall(idCall(MainLog(), InTurn("t1"), 1, "msg_1", true, full(3)))
+	b.AddModelCall(idCall(MainLog(), InTurn("t1"), 2, "msg_2", true, missing))
+	b.AddModelCall(idCall(RunLog("r1"), InTurn("t1"), 3, "msg_1", true, full(3)))
+	a := b.Build()
+
+	set := a.ResponseSet([]CallID{{MainLog(), "msg_1"}, {MainLog(), "msg_2"}, {MainLog(), "msg_1"}})
+	wantValue(t, "total", set.Total, 7)
+	wantValue(t, "model calls", set.ModelCalls, 2)
+	wantUnavailable(t, "cache writes", set.CacheWriteInput, "cache_creation_input_tokens missing from msg_2")
+
+	wantValue(t, "run's own copy", a.ResponseSet([]CallID{{RunLog("r1"), "msg_1"}}).Total, 3)
+
+	unresolved := a.ResponseSet([]CallID{{MainLog(), "msg_1"}, {MainLog(), "msg_9"}})
+	wantUnavailable(t, "unresolved total", unresolved.Total, `no model call "msg_9" in the main thread log`)
+	wantUnavailable(t, "unresolved model calls", unresolved.ModelCalls, `no model call "msg_9" in the main thread log`)
+}
+
+// Catches a sequence that mixes logs, drops a call deduplicated from totals,
+// or hides a gap.
+func TestSequencesListEachLogsOwnCallsAndGaps(t *testing.T) {
+	var b Builder
+	b.AddModelCall(idCall(MainLog(), InTurn("t1"), 1, "msg_1", true, full(1)))
+	b.AddModelCall(idCall(RunLog("r1"), InTurn("t1"), 2, "msg_1", true, full(1)))
+	b.AddModelCall(idCall(MainLog(), InTurn("t1"), 3, "msg_2", true, full(2)))
+	b.AddGap(Gap{Scope: RunLog("r1"), Placement: InTurn("t1"), Ref: ref(4), Reason: "unreadable line 4 in r1"})
+	b.AddModelCall(idCall(RunLog("r1"), InTurn("t1"), 5, "msg_3", true, full(3)))
+	b.AddModelCall(idCall(MainLog(), InTurn("t2"), 6, "msg_4", true, full(4)))
+	a := b.Build()
+
+	turn := a.TurnSequence("t1")
+	if len(turn) != 2 || turn[0].ID != "msg_1" || turn[1].ID != "msg_2" || turn[1].Usage.Total.Value() != (Value{N: 2, Basis: Recorded}) {
+		t.Errorf("turn 1 sequence = %+v, want main-log msg_1 then msg_2", turn)
+	}
+	run := a.RunSequence("r1")
+	want := []Step{{Ref: ref(2), ID: "msg_1", Usage: full(1)}, {Gap: true, Ref: ref(4), Reason: "unreadable line 4 in r1"},
+		{Ref: ref(5), ID: "msg_3", Usage: full(3)}}
+	if len(run) != len(want) {
+		t.Fatalf("run 1 sequence = %+v, want %+v", run, want)
+	}
+	for i := range want {
+		if run[i] != want[i] {
+			t.Errorf("run 1 step %d = %+v, want %+v", i, run[i], want[i])
+		}
+	}
+}
+
+// Catches a remainder that hides unexplained work, reports a negative amount,
+// or is computed over an unavailable constituent.
+func TestRemainderExplainsTheSessionTotal(t *testing.T) {
+	build := func(cumulative int64, gap bool) *Accounting {
+		var b Builder
+		b.AddModelCall(call(MainLog(), BeforeTurns(), 1, full(1)))
+		b.AddModelCall(call(MainLog(), InTurn("t1"), 2, full(2)))
+		b.AddModelCall(call(RunLog("r1"), Unassigned("no spawning turn"), 3, full(4)))
+		if gap {
+			b.AddGap(Gap{Scope: MainLog(), Placement: InTurn("t1"), Position: At(1), Reason: "unreadable record"})
+		}
+		if cumulative > 0 {
+			b.AddCumulative(Cumulative{Scope: MainLog(), Position: At(9), Proof: "thread total", Usage: full(cumulative)})
+		}
+		return b.Build()
+	}
+	wantValue(t, "complete remainder", build(0, false).Remainder().Total, 0)
+	wantValue(t, "complete remainder input", build(0, false).Remainder().Input, 0)
+	wantValue(t, "cumulative remainder", build(10, false).Remainder().Total, 7)
+	wantUnavailable(t, "negative remainder", build(1, false).Remainder().Total,
+		"total_tokens of turns, pre-turn and unassigned work exceed the session total by 2")
+	wantUnavailable(t, "constituent unavailable", build(10, true).Remainder().Total, "unreadable record")
+}
