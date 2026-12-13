@@ -39,7 +39,8 @@ approval of the exact write plan.
    shapes, never values): the default with `--kind`, `--recent`, `--where`, `--block`,
    `--grep`, `--field`, `--by`, `--log` or `--link`, chosen by the
    [routing list](../../../docs/log-formats.md#surveying-real-logs), including the link
-   fields a record lacks.
+   fields a record lacks. Batch claims that share selection and limits into one
+   invocation with repeated `--where` or `--log`.
    _Done when_ each material claim has a current source or an explicit unknown, and each
    log-format claim has a survey result.
 

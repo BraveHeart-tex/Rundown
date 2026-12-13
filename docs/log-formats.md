@@ -201,6 +201,15 @@ Answer each question about real logs with the survey mode for its class:
 - Joins between logs: `--link` with `--log`. "How many Codex subagent logs
   have a parent log whose final record is an error?"
 
+Combine predicates that share selection criteria (source, paths, `--kind`, `--block`,
+`--link`) and resource limits (`--jobs` and `LOG_SURVEY_*` settings) into one
+invocation: repeat `--where` or `--log` rather than running one survey per
+predicate. The survey then reads and frames the logs once for every predicate. In
+one benchmark, three predicates took 2.153 s in one invocation and 6.226 s in three.
+Combined predicates share the pass's CPU, memory and wall-clock limits, and a limit
+breach fails the whole pass. A predicate that raises a runtime error still counts as
+`error` without affecting the others.
+
 Write an ad hoc `jq` or shell loop over real logs only when no mode answers
 the question, and print only counts or booleans from it, never values.
 
