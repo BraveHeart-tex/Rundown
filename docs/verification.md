@@ -51,11 +51,14 @@ git worktree remove --force "$wt"
 
 ## Evidence
 
-Record one evidence comment in the issue:
+Record one evidence comment in the issue, beginning with `<!-- rundown:evidence -->`
+so shared context can identify its stable link:
 
 - the pushed commit
 - each acceptance criterion with its evidence (existing or new test, by name)
 - any reading of an ambiguous criterion chosen during the work
+- confirmed consequential facts mapped to affected open dependents and read-back delivery
+  URLs, or why none need delivery (per [handoffs](tickets.md#changing-scope))
 - limitations and outstanding checks
 
 Link tests rather than copying output. A failed or blocked check is recorded explicitly

@@ -15,7 +15,8 @@ update() {
 }
 
 case "$1 $2" in
-'issue view') cat "$state" ;;
+'issue view')
+	if [ -f "$dir/issue-$3.json" ]; then cat "$dir/issue-$3.json"; else cat "$state"; fi ;;
 'issue edit') update --rawfile b "$5" '.body = ($b | rtrimstr("\n"))' ;;
 'issue comment') update --rawfile b "$5" '.comments += [{author: {login: "agent"}, createdAt: "2026-01-01T00:00:00Z", body: $b}]' ;;
 'issue close') update '.state = "CLOSED"' ;;

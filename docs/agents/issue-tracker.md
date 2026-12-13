@@ -14,19 +14,18 @@ zsh does not word-split a variable such as `$R="-R ..."`.
 - **Close**: `scripts/finish-issue.sh <n> --evidence <file>` per [closing](../tickets.md#closing).
 - **Publish a breakdown**: `scripts/publish-tickets.sh <manifest>` per
   [publishing a breakdown](../tickets.md#publishing-a-breakdown).
-- **Read an issue** with its relations. `subIssues` and `blockedBy` arrive as `{nodes}` and
-  `parent` can be null; this projection handles both:
-
-  ```sh
-  gh issue view <n> -R BraveHeart-tex/Rundown \
-    --json number,title,state,body,labels,comments,parent,subIssues,blockedBy \
-    --jq '{number,title,state,body,labels:[.labels[].name],comments:[.comments[].body],
-      parent:(.parent|if . then {number,title,state} else null end),
-      subIssues:[.subIssues.nodes[]|{number,title,state}],
-      blockedBy:[.blockedBy.nodes[]|{number,state}]}'
-  ```
-
-  Drop fields you do not need. `--comments` does not combine with `--json`.
+- **Read shared context**: `scripts/read-issue.sh <n|url>` is read-only and is also
+  used by start. It prints `issue` (body, state, labels and comments with author, date,
+  URL and body), `parent`, `subIssues`, `blockedBy` and `openDependents`. Relations carry
+  numbered issue references; open dependents also carry titles and URLs. Closed blockers
+  include `evidenceUrl`, `historyUrl` and their comments. Evidence uses the explicit
+  `<!-- rundown:evidence -->` marker or the legacy closing format beginning
+  `Implemented in ` with a commit URL and `Acceptance evidence`. The last matching
+  comment with a URL wins, never simply the last comment. Unrecognized legacy evidence
+  yields null `evidenceUrl`; its issue history and comments remain available for review.
+  Read parents and siblings separately only when their scope affects the decision.
+- **Read selected fields**: `gh issue view <n> -R BraveHeart-tex/Rundown --json <fields>`.
+  `--comments` does not combine with `--json`.
 - **Find**: `gh issue list -R BraveHeart-tex/Rundown --state all --search "<keywords>" --json number,title,state,labels`.
   Add `--label ready-for-agent` for open agent work.
 - **Edit a body**: `scripts/edit-issue-body.sh <n> <file> [--parent]` lints the file,
@@ -38,3 +37,25 @@ zsh does not word-split a variable such as `$R="-R ..."`.
 - **Comment**: `gh issue comment <n> -R BraveHeart-tex/Rundown --body-file <file>`.
 
 PRs as a request surface: no.
+
+## Deliver a confirmed fact
+
+Follow [the handoff rule](../tickets.md#changing-scope) before any closure or relation
+change that unblocks an affected dependent. Use a separate file for each receiving issue;
+include only its relevant fact, impact, source issue URL and stable evidence URL. A source
+comment can hold discovery evidence before the final closing evidence exists.
+
+```sh
+gh issue comment <source> -R BraveHeart-tex/Rundown --body-file "<source-fact-file>"
+gh issue view <source> -R BraveHeart-tex/Rundown --json comments > "<source-readback-file>"
+jq -er --rawfile expected "<source-fact-file>" '.comments[] | select((.body | rtrimstr("\n")) == ($expected | rtrimstr("\n"))) | .url | select(type == "string" and length > 0)' "<source-readback-file>"
+gh issue view <dependent> -R BraveHeart-tex/Rundown --json state --jq .state
+gh issue comment <dependent> -R BraveHeart-tex/Rundown --body-file "<handoff-file>"
+gh issue view <dependent> -R BraveHeart-tex/Rundown --json comments > "<delivery-readback-file>"
+jq -er --rawfile expected "<handoff-file>" '.comments[] | select((.body | rtrimstr("\n")) == ($expected | rtrimstr("\n"))) | .url | select(type == "string" and length > 0)' "<delivery-readback-file>"
+```
+
+Replace placeholders locally. Proceed only if the recipient is OPEN and each exact-body
+read-back returns its stable comment URL. A failed post, missing URL, unreadable response
+or mismatched body is failed delivery: stop before unblocking, leave the source open and
+report the failed recipient. Do not infer success from the post's exit code alone.

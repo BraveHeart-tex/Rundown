@@ -112,6 +112,13 @@ ln -s "$PWD/skills/rundown" ~/.codex/skills/rundown
 
 Start a new agent session to pick up the skill.
 
+For repository issue work, `scripts/read-issue.sh <issue-number-or-url>` reads the
+shared triage and implementation context without changing issues or project status. Its
+JSON includes the issue and comments, parent, sub-issues, blockers with closed-issue
+evidence/history links, and numbered open dependents. `scripts/start-issue.sh` uses this
+same context and adds the review baseline after checking readiness and setting project
+status. See [issue tracker](docs/agents/issue-tracker.md) for fields and handoff commands.
+
 ### Listing sessions
 
 `rundown sessions` lists prior sessions without an id, newest last recorded

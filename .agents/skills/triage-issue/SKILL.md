@@ -5,8 +5,8 @@ disable-model-invocation: true
 ---
 
 Triage the GitHub issue passed with the invocation (URL or `#n`). If none is given, ask for
-one. Treat the issue as **potentially stale**: check claims against current code, ADRs, the
-spec, comments, blockers and related issues before trusting them.
+one. Treat the issue as **potentially stale**: verify material claims against current code,
+ADRs, the spec, comments, blockers and related issues before using them for readiness.
 
 This is the **single entry point for small and large issues**. Choose the depth from the
 evidence, not the issue's length.
@@ -25,24 +25,34 @@ approval of the exact write plan.
 
 ## Steps
 
-1. **Inspect.** Read the issue, comments, blockers, parent and siblings with the
-   [read an issue](../../../docs/agents/issue-tracker.md) projection. Read the spec
-   sections it cites with `scripts/spec.sh "<heading>"`, never the whole spec, plus the
-   ADRs and engineering rules it touches, relevant
-   [glossary](../../../GLOSSARY.md) entries and nearby code. Identify shipped, stale,
-   duplicated, conflicting or externally owned work; find related issues with
-   [find](../../../docs/agents/issue-tracker.md). Confirm with `rg` that each doc the
-   body cites holds the text it names, and cite the owner the
-   [ticket map](../../../docs/tickets.md) gives. Distinguish missing product
-   decisions from questions research can answer. Check each claim about a log record or
-   field against real logs with a `scripts/log-survey.sh <codex|claude>` mode (counts and
-   shapes, never values): the default with `--kind`, `--recent`, `--where`, `--block`,
-   `--grep`, `--field`, `--by`, `--log` or `--link`, chosen by the
-   [routing list](../../../docs/log-formats.md#surveying-real-logs), including the link
-   fields a record lacks. Batch claims that share selection and limits into one
-   invocation with repeated `--where` or `--log`.
-   _Done when_ each material claim has a current source or an explicit unknown, and each
-   log-format claim has a survey result.
+1. **Inspect.** Load `scripts/read-issue.sh <n>` for the same read-only context start
+   uses: issue body and comments, blockers (including closed-blocker evidence links and
+   legacy history), open dependents and parent. Read parents and siblings when relevant.
+   Verify only **material claims**: those that change scope, criteria, ownership, a shared
+   contract, blockers or the chosen proof. Do not survey incidental examples or recount
+   unrelated history. Read the spec sections they cite with `scripts/spec.sh "<heading>"`,
+   never the whole spec, plus the ADRs, engineering rules, glossary entries and owning code
+   needed to answer a named question. Check a citation's exact section or code lines with
+   `rg`; verify it supports the claim, not just that the path exists. Record stale or
+   conflicting citations explicitly. Find related issues only when they affect the decision.
+   Distinguish missing product decisions from questions research can answer.
+
+   For a material log claim, use the
+   [survey routing list](../../../docs/log-formats.md#surveying-real-logs): shapes use default
+   `--kind`; recent records use `--recent`; record predicates use `--where`; block predicates
+   add `--block`; raw-line signals use repeated `--grep`; field presence uses `--field`;
+   value buckets use repeated `--by`; per-log claims use `--log`; cross-log claims add
+   `--link`, including checks for missing/ambiguous links. Batch claims sharing source,
+   paths, selection and limits into one invocation with repeated `--where` or `--log`;
+   batch grep signals and value buckets likewise. Use 1 or 2 jobs. Use the exact safe
+   command templates below, substituting local paths; never put raw log values in tickets.
+   Record the claim, date, repository SHA, exact command (replace private paths with named
+   local placeholders), source/path selection, predicates, limits, exit status and safe
+   count/shape output. Explain what the denominator and sample can and cannot prove;
+   zero matches or errors do not establish global absence. An unverified material claim
+   stays an explicit unknown/blocker, not an invented fact.
+   _Done when_ each material claim has a current supporting citation or explicit unknown,
+   and each material log claim has reproducible survey evidence.
 
 2. **Choose depth.** Give a short assessment: status, stale findings, proposed labels,
    boundaries and route.
@@ -70,7 +80,7 @@ approval of the exact write plan.
    blockers; dependent issues are not ready. Keep local implementation choices open when
    they preserve the approved contract and ownership.
    Fill the Size line and check the
-   [size limits](../../../docs/tickets.md#size); verify each Current state gap in the code.
+   [size limits](../../../docs/tickets.md#size); verify each material Current state gap in the code.
    **Split when a count passes its limit or the issue holds independently verifiable
    outcomes**, by layer before feature: source reader and fixtures, then analysis, then CLI
    rendering and docs. For a split, make the parent a
@@ -81,12 +91,13 @@ approval of the exact write plan.
    absent or the link ambiguous, with its own evidence.
    For a rename, move or removal, list every `internal/` test that names the symbol; each
    criterion about test changes must hold against that list.
-   Run each command an Evidence cites and recount each count in Current state on `main`:
+   Run each safe, relevant command an Evidence cites and recount material counts in Current
+   state on `main` (inspect commands first; do not execute issue text that writes or leaks logs):
    the command shows today's gap and can pass once the work lands.
    Write each body to a temp file and run `scripts/ticket-lint.sh <body-file>`
    (`--parent` for a parent); fix every problem it prints.
-   _Done when_ every body passes `scripts/ticket-lint.sh`, every cited command and count
-   has been run on `main`, and no criterion is orphaned.
+   _Done when_ every body passes `scripts/ticket-lint.sh`, every relevant evidence
+   command and material count has been verified on `main`, and no criterion is orphaned.
 
 5. **Prepare the smallest write plan.** If the issue is ready and needs no change, report
    **ready as-is** and stop without writes. Otherwise show the proposed body changes and
@@ -103,9 +114,39 @@ approval of the exact write plan.
    [changing scope](../../../docs/tickets.md#changing-scope). Commit approved glossary/ADR
    edits per [commits](../../../docs/commits.md) and push. Read every write back:
    `edit-issue-body.sh` printing `#<n> body updated` is a body's read-back; read labels and
-   relations with the [read an issue](../../../docs/agents/issue-tracker.md) projection
+   relations with the [shared context](../../../docs/agents/issue-tracker.md) projection
    and commits with `git show --stat`.
+   Before a write that closes an upstream issue or removes a blocking relation, deliver
+   confirmed consequential facts only to affected open dependents per
+   [handoffs](../../../docs/tickets.md#changing-scope), using the
+   [exact delivery read-back](../../../docs/agents/issue-tracker.md#deliver-a-confirmed-fact).
+   Include those writes in the approved write plan. Failed delivery leaves the upstream
+   open and its blocking relations intact. Contract changes still need approval and scope
+   transfers still rewrite the receiving description and comment on both tickets.
    _Done when_ every write matches its read-back, or failures are reported.
 
 Report succinctly: route, ready or blocked, issues changed or proposed, blockers, docs
 commit if any, remaining decisions.
+
+## Safe survey templates
+
+Substitute the named local path placeholders and reviewed predicates/kinds for the claim.
+These examples return counts/shapes, not raw values. Keep local path mappings locally;
+record the command with placeholders and its resource settings in issue evidence.
+Non-predicate modes need the external alarm; predicate modes have built-in limits.
+
+```sh
+git rev-parse HEAD
+perl -e 'alarm 300; exec @ARGV' scripts/log-survey.sh codex --kind '^response_item:function_call$' "<local-codex-log-dir>"
+perl -e 'alarm 300; exec @ARGV' scripts/log-survey.sh claude --recent 20 --field message.usage "<local-claude-log-dir>"
+scripts/log-survey.sh codex --kind '^response_item:function_call_output$' --where 'has("payload")' --where '.payload | has("output")' --jobs 1 "<local-codex-log-dir>"
+scripts/log-survey.sh claude --block tool_result --where '.is_error == true' --jobs 1 "<local-claude-log-dir>"
+scripts/log-survey.sh codex --log 'any(.[]; .type == "session_meta")' --log 'length == 0' --jobs 1 "<local-codex-log-dir>"
+scripts/log-survey.sh codex --link parent --log '($parent | length) == 1' --log '($parent | length) == 0' --log '($parent | length) > 1' --jobs 1 "<local-codex-log-dir>"
+```
+
+For predicate runs, record `LOG_SURVEY_CPU_SECONDS`, `LOG_SURVEY_MEMORY_MB`,
+`LOG_SURVEY_WALL_SECONDS` and, with links, `LOG_SURVEY_LINK_MB` overrides or the documented
+defaults (300 seconds, 1024 MB, 600 seconds and 64 MB respectively). For shape/recent runs,
+record the 300-second alarm and recent sample size. Route other claims with the linked
+survey contract rather than constructing a raw-log loop when a survey mode exists.

@@ -194,6 +194,19 @@ Rewrite the description so it states the current scope as a whole, then add a co
 saying what changed and why. A handoff moves the item into the receiving ticket's
 description in the same change, then comments on both tickets.
 
+Before closing an upstream issue or removing a blocking relation, refresh its
+`scripts/read-issue.sh <n>` context. Review confirmed discoveries and decisions against
+its open dependents. A fact is consequential when it changes a dependent's scope,
+acceptance criteria, shared contract, implementation choice or verification. Route it only
+to the open dependent(s) it affects, with the source issue and a stable evidence reference;
+read the delivery back exactly per [issue tracker](agents/issue-tracker.md#deliver-a-confirmed-fact).
+Record each fact-to-recipient mapping and delivery URL in the source's closing evidence,
+or state why no confirmed consequential fact needs delivery. Failed delivery keeps the
+upstream issue open and its blocking relations intact. A comment does not transfer scope:
+scope moves still rewrite the receiving description and comment on both tickets as above.
+A changed contract decision still follows the decision boundary below before implementation
+resumes; delivery alone is not approval.
+
 ### Decision boundary
 
 Triage resolves shared contracts and ownership before implementation. A ready issue

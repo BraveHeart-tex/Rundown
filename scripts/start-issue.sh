@@ -14,39 +14,39 @@ if [ $# -ne 1 ]; then
 	exit 2
 fi
 
-issue=$(gh issue view "$1" \
-	--json number,title,url,body,state,labels,comments,parent,subIssues,blockedBy)
+context=$("$(dirname "$0")/read-issue.sh" "$1")
 
 refusal=$(jq -r '
-	if .state != "OPEN" then "#\(.number) is \(.state | ascii_downcase)."
-	else [.blockedBy.nodes[]? | select(.state == "OPEN") | "#\(.number)"] as $open
-		| if ($open | length) > 0 then "#\(.number) has open blockers: \($open | join(", "))."
-		  elif ([.subIssues.nodes[]?] | length) > 0 then "#\(.number) is a parent with sub-issues."
-		  else [.labels[].name | select(. == "needs-triage" or . == "needs-info"
+	.issue as $issue |
+	if $issue.state != "OPEN" then "#\($issue.number) is \($issue.state | ascii_downcase)."
+	else [.blockedBy[]? | select(.state == "OPEN") | "#\(.number)"] as $open
+		| if ($open | length) > 0 then "#\($issue.number) has open blockers: \($open | join(", "))."
+		  elif ([.subIssues[]?] | length) > 0 then "#\($issue.number) is a parent with sub-issues."
+		  else [$issue.labels[] | select(. == "needs-triage" or . == "needs-info"
 			or . == "ready-for-human" or . == "wontfix")] as $conflicts
 			| if ($conflicts | length) > 0 then
-				"#\(.number) has conflicting triage labels: \($conflicts | join(", "))."
-			  elif ([.labels[].name] | index("ready-for-agent")) == null then
-				"#\(.number) needs ready-for-agent."
+				"#\($issue.number) has conflicting triage labels: \($conflicts | join(", "))."
+			  elif ([$issue.labels[]] | index("ready-for-agent")) == null then
+				"#\($issue.number) needs ready-for-agent."
 			  else empty end
 		  end
-	end' <<<"$issue")
+	end' <<<"$context")
 
 if [ -n "$refusal" ]; then
 	echo "Not starting: $refusal" >&2
 	exit 1
 fi
 
-number=$(jq -r .number <<<"$issue")
+number=$(jq -r .issue.number <<<"$context")
 body=$(mktemp)
 trap 'rm -f "$body"' EXIT
-jq -r .body <<<"$issue" >"$body"
+jq -r .issue.body <<<"$context" >"$body"
 if ! "$(dirname "$0")/ticket-lint.sh" "$body"; then
 	echo "Not starting: #$number leaf lint failed." >&2
 	exit 1
 fi
 
-item=$(gh project item-add "$project" --owner "$owner" --url "$(jq -r .url <<<"$issue")" \
+item=$(gh project item-add "$project" --owner "$owner" --url "$(jq -r .issue.url <<<"$context")" \
 	--format json | jq -r .id)
 read -r project_id project_title < <(gh project view "$project" --owner "$owner" \
 	--format json | jq -r '"\(.id) \(.title)"') || true
@@ -67,16 +67,4 @@ gh issue view "$number" --json projectItems |
 	exit 1
 }
 
-jq --arg base "$(git rev-parse HEAD)" '
-	def rel: {number, state};
-	{
-		issue: {
-			number, title, url, body,
-			labels: [.labels[].name],
-			comments: [.comments[] | {author: .author.login, createdAt, body}]
-		},
-		parent: (if .parent then .parent | rel else null end),
-		subIssues: [.subIssues.nodes[]? | rel],
-		blockedBy: [.blockedBy.nodes[]? | rel],
-		base: $base
-	}' <<<"$issue"
+jq --arg base "$(git rev-parse HEAD)" '. + {base: $base}' <<<"$context"

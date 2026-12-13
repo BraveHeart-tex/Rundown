@@ -77,6 +77,45 @@ body=$'## What to build\n\n- [ ] not a criterion\n\n## Acceptance criteria\n\n- 
 # A legacy leaf has no triage metadata, but meets the leaf template.
 start_body=$'## What to build\n\nStart safely.\n\n## Ownership\n\n- Owns: start preflight\n- Out of scope: none\n\n## Size\n\nCommands 0 · Sources 0 · Proofs 4\n\n## Acceptance criteria\n\n- [ ] Refuse unsafe starts - Evidence: fake-gh start cases'
 
+# Context: open dependents only, evidence survives a later unrelated comment,
+# legacy blockers retain their history, and the whole read makes no writes.
+fresh_repo
+issue OPEN "$start_body" CLOSED
+jq '.blocking = {nodes: [{number: 8, state: "OPEN", title: "Consumer", url: "https://example.com/8"},
+    {number: 9, state: "CLOSED", title: "Done", url: "https://example.com/9"}]}
+    | .blockedBy.nodes += [{number: 3, state: "CLOSED"}, {number: 4, state: "CLOSED"}]' \
+    "$FAKE_GH_DIR/issue.json" >"$tmp/issue.json"
+mv "$tmp/issue.json" "$FAKE_GH_DIR/issue.json"
+cat >"$FAKE_GH_DIR/issue-2.json" <<'JSON'
+{"number":2,"state":"CLOSED","url":"https://example.com/2","comments":[
+ {"url":"https://example.com/2#issuecomment-1","body":"Implemented in [abcdef0](https://example.com/commit/abcdef0).\n\nAcceptance evidence: tested."},
+ {"url":"https://example.com/2#issuecomment-2","body":"Unrelated follow-up about evidence."}]}
+JSON
+cat >"$FAKE_GH_DIR/issue-3.json" <<'JSON'
+{"number":3,"state":"CLOSED","url":"https://example.com/3","comments":[
+ {"url":"https://example.com/3#issuecomment-3","body":"Legacy discussion"}]}
+JSON
+cat >"$FAKE_GH_DIR/issue-4.json" <<'JSON'
+{"number":4,"state":"CLOSED","url":"https://example.com/4","comments":[
+ {"url":"https://example.com/4#issuecomment-4","body":"<!-- rundown:evidence -->\nTested on main."},
+ {"url":"https://example.com/4#issuecomment-5","body":"A later ordinary comment"}]}
+JSON
+run "$scripts/read-issue.sh" 7
+expect_code 0 'context reads an issue'
+jq -e '.openDependents == [{number:8, title:"Consumer", state:"OPEN", url:"https://example.com/8"}]' \
+    "$tmp/out" >/dev/null || fail 'context lists only open numbered dependents'
+jq -e '.blockedBy[0].evidenceUrl == "https://example.com/2#issuecomment-1"' \
+    "$tmp/out" >/dev/null || fail 'context identifies evidence before an unrelated comment'
+jq -e '.blockedBy[1] | .number == 3 and .evidenceUrl == null
+    and .historyUrl == "https://example.com/3" and .comments[0].body == "Legacy discussion"' \
+    "$tmp/out" >/dev/null || fail 'context retains legacy blocker history without evidence'
+jq -e '.blockedBy[2].evidenceUrl == "https://example.com/4#issuecomment-4"' \
+    "$tmp/out" >/dev/null || fail 'context recognizes marked evidence'
+[ -s "$FAKE_GH_DIR/calls.log" ] || fail 'context made no observable reads'
+no_writes 'context is read-only'
+! grep -vE '^issue view ' "$FAKE_GH_DIR/calls.log" >/dev/null || fail 'context uses only reads'
+pinned 'context'
+
 # start-issue.sh
 fresh_repo
 issue CLOSED "$body"
@@ -135,16 +174,17 @@ done
 
 fresh_repo
 issue OPEN "$start_body" CLOSED
-jq '.comments = [{author: {login: "maintainer"}, createdAt: "2026-12-13T00:00:00Z", body: "Go ahead"}]' \
+jq '.comments = [{author: {login: "maintainer"}, createdAt: "2026-12-13T00:00:00Z", url: "https://example.com/7#issuecomment-1", body: "Go ahead"}]' \
 	"$FAKE_GH_DIR/issue.json" >"$tmp/issue.json"
 mv "$tmp/issue.json" "$FAKE_GH_DIR/issue.json"
 run "$scripts/start-issue.sh" 7
 expect_code 0 'start prints an open issue'
 jq -e --arg body "$start_body" --arg base "$(git rev-parse HEAD)" '.base == $base and .issue.number == 7
 	and .issue.body == $body and .issue.labels == ["ready-for-agent"]
-	and .issue.comments == [{author: "maintainer", createdAt: "2026-12-13T00:00:00Z", body: "Go ahead"}]
+	and .issue.comments == [{author: "maintainer", createdAt: "2026-12-13T00:00:00Z", url: "https://example.com/7#issuecomment-1", body: "Go ahead"}]
 	and .parent == {number: 1, state: "OPEN"} and .subIssues == []
-	and .blockedBy == [{number: 2, state: "CLOSED"}]' "$tmp/out" >/dev/null ||
+	and .blockedBy[0].number == 2 and .blockedBy[0].state == "CLOSED"
+	and .openDependents == []' "$tmp/out" >/dev/null ||
 	fail "start prints issue JSON: $(cat "$tmp/out")"
 jq -e '.projectItems == [{title: "Rundown", status: {name: "In Progress"}}]' \
 	"$FAKE_GH_DIR/issue.json" >/dev/null ||

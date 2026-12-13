@@ -38,7 +38,10 @@ Work **lean** throughout:
    tool, run `git worktree add -b issue-<n> ../rundown-<n> origin/main` and start every
    command with `cd ../rundown-<n>`, because the shell returns to the main checkout. Then run
    `scripts/start-issue.sh <n|url>` ([tickets](../../../docs/tickets.md#selecting-work)) and
-   record `base=<its base>`. State the issue title. Read a cited spec section with
+   record `base=<its base>`. State the issue title. Start uses the shared read-only
+   `scripts/read-issue.sh <n>` projection: review comments, open dependents and closed
+   blocker evidence links; use retained history when evidence is unidentified. Read a cited
+   spec section with
    `scripts/spec.sh "<heading>"` only when it governs the change or answers a named question.
    _Done when_ the script exits 0, the title is stated and `base` is recorded. Preflight
    requires an open, unblocked, ready-for-agent leaf, no conflicting triage label and a
@@ -95,8 +98,17 @@ Work **lean** throughout:
    script. If main advances, run `git rebase origin/main` and rerun the ship script.
    _Done when_ the ship script reports the push.
 
-8. **Close.** Write the [evidence](../../../docs/verification.md#evidence) to a
-   temp file citing the pushed commit, then run
+8. **Close.** Refresh `scripts/read-issue.sh <n>` and review confirmed discoveries
+   against open dependents. Before closing or removing any blocking relation, deliver each
+   consequential fact only to the affected open dependent(s), with source issue and stable
+   evidence links, per [handoffs](../../../docs/tickets.md#changing-scope) and the
+   [delivery/read-back commands](../../../docs/agents/issue-tracker.md#deliver-a-confirmed-fact).
+   Failed delivery or read-back leaves the source open and relations intact; report the
+   failed recipient and stop. A changed contract decision goes back through the decision
+   boundary, and a scope transfer still rewrites descriptions and comments on both tickets.
+   Write the [evidence](../../../docs/verification.md#evidence) to a
+   temp file with `<!-- rundown:evidence -->`, the pushed commit and fact-to-dependent
+   delivery URLs (or why no delivery is needed), then run
    `scripts/finish-issue.sh <n> --evidence <file>`.
    In a worktree, remove it once `git branch -r --contains HEAD` lists `origin/main`:
    the shipped commits are safe even when the local `main` lags, so call `ExitWorktree`
