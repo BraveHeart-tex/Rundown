@@ -10,10 +10,11 @@ import (
 
 	"github.com/BraveHeart-tex/Rundown/internal/analysis"
 	"github.com/BraveHeart-tex/Rundown/internal/codex"
+	"github.com/BraveHeart-tex/Rundown/internal/logref"
 )
 
-func record(line int) *analysis.Ref {
-	return &analysis.Ref{Log: "main", Line: line, Timestamp: time.Unix(int64(line), 0)}
+func record(line int) *logref.Ref {
+	return &logref.Ref{Log: "main", Line: line, Timestamp: time.Unix(int64(line), 0)}
 }
 
 func expectMeasure(t *testing.T, m analysis.Measurement, basis analysis.Basis, value any, reason string) {

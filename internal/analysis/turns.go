@@ -1,6 +1,10 @@
 package analysis
 
-import "sort"
+import (
+	"sort"
+
+	"github.com/BraveHeart-tex/Rundown/internal/logref"
+)
 
 // TurnReport contains resource rows for an already covered session, including
 // any attached runs admitted by session resolution.
@@ -13,7 +17,7 @@ type TurnReport struct {
 type TurnRow struct {
 	ID               string
 	Kind             string
-	Start            *Ref
+	Start            *logref.Ref
 	Outcome          string
 	Completion       Measurement
 	ObservedActivity Measurement
@@ -24,7 +28,7 @@ type TurnRow struct {
 	SubagentRuns     Measurement
 	SubagentTokens   Measurement
 
-	activityEnd     *Ref
+	activityEnd     *logref.Ref
 	largestResponse *UsageRecord
 }
 
@@ -104,7 +108,7 @@ func (r *turnResources) observeResponse(usage *UsageRecord) {
 
 func countTurnResponses(s *Session, ownership turnOwnership, resources []turnResources) string {
 	reason := unreadRecords(s)
-	add := func(ref Ref, turn *Turn, unlinked string, usage *UsageRecord) {
+	add := func(ref logref.Ref, turn *Turn, unlinked string, usage *UsageRecord) {
 		i := ownership.row(ref, turn)
 		if unlinked != "" || i < 0 {
 			reason = firstReason(reason, unlinked, "model call has no unique covered turn span")
@@ -195,7 +199,7 @@ func newTurnOwnership(turns []*Turn) turnOwnership {
 }
 
 // row uses a proven link first, then log order. Zero denotes pre-turn work.
-func (o turnOwnership) row(ref Ref, turn *Turn) int {
+func (o turnOwnership) row(ref logref.Ref, turn *Turn) int {
 	if turn != nil {
 		if i, ok := o.rows[turn]; ok {
 			return i

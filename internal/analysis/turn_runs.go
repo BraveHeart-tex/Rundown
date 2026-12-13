@@ -1,5 +1,7 @@
 package analysis
 
+import "github.com/BraveHeart-tex/Rundown/internal/logref"
+
 type runResources struct {
 	count  int64
 	usage  TokenUsage
@@ -71,7 +73,7 @@ func countTurnRuns(s *Session, ownership turnOwnership, resources []turnResource
 func runTurnRow(agent string, run *SubagentRun, ownership turnOwnership, mainCalls map[string][]ToolCall) int {
 	if agent == "codex" {
 		if run.RootTurn != nil {
-			return ownership.row(Ref{}, run.RootTurn)
+			return ownership.row(logref.Ref{}, run.RootTurn)
 		}
 		// The root call can be proved even when there is no turn to link.
 		if run.RootSpawn != nil && ownership.row(*run.RootSpawn, nil) == 0 {

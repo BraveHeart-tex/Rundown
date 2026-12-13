@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/BraveHeart-tex/Rundown/internal/analysis"
+	"github.com/BraveHeart-tex/Rundown/internal/logref"
 )
 
 // threadRecords collects what a rollout records for thread attribution.
@@ -15,7 +16,7 @@ type threadRecords struct {
 }
 
 type startRecord struct {
-	ref analysis.Ref
+	ref logref.Ref
 	p   payload
 }
 
@@ -27,7 +28,7 @@ type spawnRecord struct {
 	taskNames []string
 }
 
-func (index spawnIndex) record(p payload, ref analysis.Ref, turn *analysis.Turn) {
+func (index spawnIndex) record(p payload, ref logref.Ref, turn *analysis.Turn) {
 	if p.CallID == "" {
 		return
 	}
@@ -135,7 +136,7 @@ func reviewedTurn(starts []startRecord, threadRoots map[string]string) (string, 
 		return "", "thread records no task_started naming its turn"
 	}
 	var id string
-	var first analysis.Ref
+	var first logref.Ref
 	for _, start := range starts {
 		root, parent := start.p.RootTurnID, ""
 		if start.p.TurnAttribution != nil {

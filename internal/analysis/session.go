@@ -5,16 +5,9 @@ package analysis
 
 import (
 	"fmt"
-	"time"
-)
 
-// Ref locates one record in a source session log.
-type Ref struct {
-	Log       string
-	Line      int
-	Timestamp time.Time
-	Record    string
-}
+	"github.com/BraveHeart-tex/Rundown/internal/logref"
+)
 
 // Turn is one unit of agent work started by a request.
 type Turn struct {
@@ -22,11 +15,11 @@ type Turn struct {
 	// Injected marks a turn started by input the coding agent injected,
 	// such as a background-task notification, rather than a developer prompt.
 	Injected  bool
-	Started   *Ref
-	Completed *Ref
-	Aborted   *Ref
+	Started   *logref.Ref
+	Completed *logref.Ref
+	Aborted   *logref.Ref
 	// ActivityEnd is the last eligible record after the start in log order.
-	ActivityEnd *Ref
+	ActivityEnd *logref.Ref
 	// DurationMS is the recorded or derived duration of a completed turn.
 	DurationMS    *int64
 	DurationBasis Basis
@@ -57,7 +50,7 @@ func (u *TokenUsage) add(other TokenUsage) {
 
 // UsageRecord is token usage reported at one point in a log.
 type UsageRecord struct {
-	Ref
+	logref.Ref
 	ResponseID string
 	Usage      TokenUsage
 	// RecordedTurnID is the explicit turn ID, when the response records one
@@ -73,7 +66,7 @@ type UsageRecord struct {
 // ModelResponse is evidence of one model response, even when usage is absent.
 type ModelResponse struct {
 	// Ref locates the covered evidence used to place the response.
-	Ref
+	logref.Ref
 	ResponseID string
 	// Usage is the source's retained usage record, or nil when absent.
 	Usage *UsageRecord
@@ -104,7 +97,7 @@ type SubagentRun struct {
 	// UnlinkedReason explains why the run has no spawning call.
 	UnlinkedReason string
 	// RootSpawn locates the verified spawning call in the selected root log.
-	RootSpawn *Ref
+	RootSpawn *logref.Ref
 	// RootTurn is the spawning turn in the selected Codex root session.
 	// RootTurnUnavailableReason explains an unresolved root attribution.
 	RootTurn                  *Turn
@@ -116,7 +109,7 @@ type SubagentRun struct {
 
 // ToolCall is a tool invocation recorded by the source.
 type ToolCall struct {
-	Ref
+	logref.Ref
 	Name string
 	// ID is the source's call id, when recorded.
 	ID string
@@ -133,7 +126,7 @@ type ToolCall struct {
 
 // ToolOutcome is a recorded completion status for tool work.
 type ToolOutcome struct {
-	Ref
+	logref.Ref
 	Kind   string
 	Failed bool
 	// Detail describes a failure in the source's own terms. When empty,
@@ -167,13 +160,13 @@ type ToolOutcome struct {
 // CostRecord is a dollar estimate the source recorded for usage at one point
 // in a log.
 type CostRecord struct {
-	Ref
+	logref.Ref
 	USD float64
 }
 
 // CostSnapshot is the latest covered source snapshot of aggregate cost and timing.
 type CostSnapshot struct {
-	Ref
+	logref.Ref
 	USD                float64
 	UnavailableReason  string
 	ProcessStartReason string
@@ -210,7 +203,7 @@ type Session struct {
 
 	RecordsRead    int
 	RecordsSkipped int
-	First, Last    *Ref
+	First, Last    *logref.Ref
 
 	Turns []*Turn
 	// Responses holds per-response usage, one entry per distinct response.
@@ -251,7 +244,7 @@ type Session struct {
 
 	// Queued holds records that queue developer input for a later turn.
 	// Queued injected input is not developer input and is left out.
-	Queued []Ref
+	Queued []logref.Ref
 	// Cutoff, when set, is the start of the turn that requested this
 	// current-conversation analysis. The session holds only records before it.
 	Cutoff *Cutoff
@@ -268,7 +261,7 @@ func (s *Session) toolActivityUnavailableReason() string {
 // current-conversation analysis.
 type Cutoff struct {
 	TurnID string
-	Ref
+	logref.Ref
 }
 
 // RequestTurn returns the turn of a live session that requested its

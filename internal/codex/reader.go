@@ -15,6 +15,7 @@ import (
 
 	"github.com/BraveHeart-tex/Rundown/internal/analysis"
 	"github.com/BraveHeart-tex/Rundown/internal/logfile"
+	"github.com/BraveHeart-tex/Rundown/internal/logref"
 )
 
 const costUnavailable = "Codex logs record no cost estimate"
@@ -166,7 +167,7 @@ var (
 // outputOutcome reads a call's output, a string or a list of text items: its
 // size, its recorded wall time, and any failure signal with its diagnostics.
 // An output in neither form yields no outcome.
-func (p payload) outputOutcome(ref analysis.Ref) (analysis.ToolOutcome, bool) {
+func (p payload) outputOutcome(ref logref.Ref) (analysis.ToolOutcome, bool) {
 	// text joins every item's text for failure signals; sized joins the
 	// input_text items the size counts.
 	var text, sized, first string
@@ -349,7 +350,7 @@ func read(path string, before int, records *threadRecords) (*analysis.Session, e
 		if p.Type != "" {
 			record += ":" + p.Type
 		}
-		ref := analysis.Ref{Log: path, Line: line, Timestamp: ts, Record: record}
+		ref := logref.Ref{Log: path, Line: line, Timestamp: ts, Record: record}
 		if s.First == nil || ts.Before(s.First.Timestamp) {
 			s.First = refPtr(ref)
 		}
@@ -515,11 +516,11 @@ func isThread(source json.RawMessage) bool {
 	return ok
 }
 
-func refPtr(r analysis.Ref) *analysis.Ref { return &r }
+func refPtr(r logref.Ref) *logref.Ref { return &r }
 
 // recordCumulative keeps the highest running total. Cumulative counts only
 // grow, and token_count events can repeat, so they are never summed.
-func recordCumulative(s *analysis.Session, ref analysis.Ref, u tokenUsage) {
+func recordCumulative(s *analysis.Session, ref logref.Ref, u tokenUsage) {
 	if s.Cumulative != nil && u.TotalTokens < s.Cumulative.Usage.Total {
 		return
 	}

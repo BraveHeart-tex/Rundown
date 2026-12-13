@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/BraveHeart-tex/Rundown/internal/logref"
 )
 
 // Basis says how a measurement relates to the source log.
@@ -208,7 +210,7 @@ func unavailable(name, unit, reason string) Measurement {
 
 func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
-func evidence(ref Ref, detail string) EvidenceItem {
+func evidence(ref logref.Ref, detail string) EvidenceItem {
 	item := EvidenceItem{Log: ref.Log, Line: ref.Line, Record: ref.Record, Detail: capRunes(detail, maxDetail)}
 	if !ref.Timestamp.IsZero() {
 		item.Timestamp = formatTime(ref.Timestamp)

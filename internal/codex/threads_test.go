@@ -8,6 +8,7 @@ import (
 
 	"github.com/BraveHeart-tex/Rundown/internal/analysis"
 	"github.com/BraveHeart-tex/Rundown/internal/codex"
+	"github.com/BraveHeart-tex/Rundown/internal/logref"
 )
 
 func TestNestedThreadRetainsCoveredRootAndImmediateSpawnTurns(t *testing.T) {
@@ -20,7 +21,7 @@ func TestNestedThreadRetainsCoveredRootAndImmediateSpawnTurns(t *testing.T) {
 			t.Fatal(err)
 		}
 		if before != 0 {
-			session.Cutoff = &analysis.Cutoff{TurnID: "turn-request", Ref: analysis.Ref{Log: root, Line: before}}
+			session.Cutoff = &analysis.Cutoff{TurnID: "turn-request", Ref: logref.Ref{Log: root, Line: before}}
 		}
 		codex.ReadThreads(session, []string{nested, parent})
 		run := runFromLog(t, session, nested)

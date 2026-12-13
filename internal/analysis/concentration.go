@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+
+	"github.com/BraveHeart-tex/Rundown/internal/logref"
 )
 
 const noConcentrationTurns = "the session has no covered turns"
@@ -94,7 +96,7 @@ func addConcentrationLeaderEvidence(f *Finding, leader *TurnRow) {
 	}
 }
 
-func addConcentrationEvidence(f *Finding, ref Ref, detail string) {
+func addConcentrationEvidence(f *Finding, ref logref.Ref, detail string) {
 	for i := range f.evidence {
 		item := &f.evidence[i]
 		if item.Log == ref.Log && item.Line == ref.Line {

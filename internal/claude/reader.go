@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/BraveHeart-tex/Rundown/internal/analysis"
+	"github.com/BraveHeart-tex/Rundown/internal/logref"
 )
 
 type record struct {
@@ -432,7 +433,7 @@ type costSnapshots struct {
 	startReason string
 }
 
-func (c *costSnapshots) record(data []byte, ref analysis.Ref) {
+func (c *costSnapshots) record(data []byte, ref logref.Ref) {
 	var fields struct {
 		StartTime           *json.RawMessage `json:"startTime"`
 		TotalCostUSD        *float64         `json:"totalCostUSD"`
@@ -504,7 +505,7 @@ func readLog(path string, before int) (*analysis.Session, []bool, int, error) {
 	s := &analysis.Session{Agent: "claude-code", Logs: []string{path}, ToolResultsLinked: true, TracksObservedActivity: true}
 	var current *analysis.Turn
 	var lastMainResponse *response
-	var completion *analysis.Ref
+	var completion *logref.Ref
 	var lastToolUseLine int
 	var costs costSnapshots
 	responses := map[string]*response{}
@@ -545,7 +546,7 @@ func readLog(path string, before int) (*analysis.Session, []bool, int, error) {
 			s.AgentVersion = r.Version
 		}
 		if r.Type == "cost-state" {
-			costs.record(sc.Bytes(), analysis.Ref{Log: path, Line: line, Timestamp: ts, Record: r.Type})
+			costs.record(sc.Bytes(), logref.Ref{Log: path, Line: line, Timestamp: ts, Record: r.Type})
 		}
 		if r.Timestamp == "" {
 			continue
@@ -554,7 +555,7 @@ func readLog(path string, before int) (*analysis.Session, []bool, int, error) {
 		if r.Subtype != "" {
 			name += ":" + r.Subtype
 		}
-		ref := analysis.Ref{Log: path, Line: line, Timestamp: ts, Record: name}
+		ref := logref.Ref{Log: path, Line: line, Timestamp: ts, Record: name}
 		if s.First == nil || ts.Before(s.First.Timestamp) {
 			s.First = refPtr(ref)
 		}
@@ -750,7 +751,7 @@ func readLog(path string, before int) (*analysis.Session, []bool, int, error) {
 	return s, thinking, unmeasured, nil
 }
 
-func (r *response) trackMainResponse(s *analysis.Session, ref analysis.Ref, id string, turn *analysis.Turn) *analysis.ModelResponse {
+func (r *response) trackMainResponse(s *analysis.Session, ref logref.Ref, id string, turn *analysis.Turn) *analysis.ModelResponse {
 	// A standalone duration marker may create a turn without a start.
 	if turn != nil && turn.Started == nil {
 		turn = nil
@@ -769,7 +770,7 @@ func (r *response) trackMainResponse(s *analysis.Session, ref analysis.Ref, id s
 
 // completeFromResponse runs at a turn boundary, when later activity can no
 // longer supersede the candidate response within the covered turn.
-func completeFromResponse(turn *analysis.Turn, response *analysis.Ref, lastToolUseLine int) {
+func completeFromResponse(turn *analysis.Turn, response *logref.Ref, lastToolUseLine int) {
 	if turn == nil || turn.Started == nil || turn.Completed != nil || turn.Aborted != nil ||
 		response == nil || lastToolUseLine >= response.Line || response.Timestamp.Before(turn.Started.Timestamp) {
 		return
@@ -780,4 +781,4 @@ func completeFromResponse(turn *analysis.Turn, response *analysis.Ref, lastToolU
 	turn.DurationBasis = analysis.Derived
 }
 
-func refPtr(r analysis.Ref) *analysis.Ref { return &r }
+func refPtr(r logref.Ref) *logref.Ref { return &r }

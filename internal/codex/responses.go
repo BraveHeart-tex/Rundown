@@ -1,6 +1,9 @@
 package codex
 
-import "github.com/BraveHeart-tex/Rundown/internal/analysis"
+import (
+	"github.com/BraveHeart-tex/Rundown/internal/analysis"
+	"github.com/BraveHeart-tex/Rundown/internal/logref"
+)
 
 type responseUsageReader struct {
 	byID    map[string]*responseUsage
@@ -13,12 +16,12 @@ type responseUsage struct {
 	span              *analysis.Turn
 	conflictingID     bool
 	multipleSpans     bool
-	first             analysis.Ref
+	first             logref.Ref
 	firstSpan         *analysis.Turn
 	modelCrossesSpans bool
 }
 
-func (r *responseUsageReader) record(p payload, ref analysis.Ref, span *analysis.Turn) {
+func (r *responseUsageReader) record(p payload, ref logref.Ref, span *analysis.Turn) {
 	if p.ResponseID == "" && p.Usage == nil {
 		return
 	}
