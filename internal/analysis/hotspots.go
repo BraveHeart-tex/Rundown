@@ -18,17 +18,20 @@ type hotspot struct {
 	result   *ToolOutcome
 	duration time.Duration
 	timed    bool
+	// recorded marks a duration the result recorded, not a timestamp gap.
+	recorded bool
 	// slowest and largest are 1-based ranks, or 0 when unranked.
 	slowest, largest int
 }
 
-// toolHotspots names the slowest tool calls, by the time from each call
-// record to its linked result record, and the largest tool results, by the
-// characters of their text content. Image blocks are counted apart. It also
-// attributes the context growth between responses to the results in between.
+// toolHotspots names the slowest tool calls, by the duration each linked
+// result records or else the time from the call record to the result
+// record, and the largest tool results, by the characters of their text
+// content. Image blocks are counted apart. It also attributes the context
+// growth between responses to the results in between.
 func toolHotspots(s *Session) Finding {
 	f := Finding{ID: "tool-hotspots", Title: "Tool hotspots"}
-	reason := firstReason(s.ToolHotspotsUnavailableReason, s.toolActivityUnavailableReason())
+	reason := s.toolActivityUnavailableReason()
 	if reason == "" && !s.ToolResultsLinked {
 		reason = "this source's tool results are not linked to their calls"
 	}
@@ -56,6 +59,9 @@ func toolHotspots(s *Session) Finding {
 	images := 0
 	for i := range s.ToolOutcomes {
 		o := &s.ToolOutcomes[i]
+		if o.StatusOnly {
+			continue
+		}
 		key := callKey{o.Log, o.CallID}
 		if o.CallID != "" {
 			if _, seen := results[key]; seen {
@@ -78,8 +84,14 @@ func toolHotspots(s *Session) Finding {
 		if c.ID != "" {
 			h.result = results[callKey{c.Log, c.ID}]
 		}
-		if r := h.result; r != nil && !c.Timestamp.IsZero() && !r.Timestamp.IsZero() && !r.Timestamp.Before(c.Timestamp) {
+		switch r := h.result; {
+		case r == nil:
+		case r.DurationMS != nil:
+			h.duration, h.timed, h.recorded = time.Duration(*r.DurationMS)*time.Millisecond, true, true
+		case !c.Timestamp.IsZero() && !r.Timestamp.IsZero() && !r.Timestamp.Before(c.Timestamp):
 			h.duration, h.timed = r.Timestamp.Sub(c.Timestamp), true
+		}
+		if h.timed {
 			timed++
 		}
 		spots = append(spots, h)
@@ -111,8 +123,12 @@ func toolHotspots(s *Session) Finding {
 			unavailable("slowest_call_tool", "", reason))
 	} else {
 		top := slowest[0]
+		basis := Derived
+		if top.recorded {
+			basis = Recorded
+		}
 		f.Measurements = append(f.Measurements,
-			Measurement{Name: "slowest_call_ms", Value: top.duration.Milliseconds(), Unit: "ms", Basis: Derived},
+			Measurement{Name: "slowest_call_ms", Value: top.duration.Milliseconds(), Unit: "ms", Basis: basis},
 			hotspotCallID("slowest_call_id", top),
 			Measurement{Name: "slowest_call_tool", Value: top.call.Name, Unit: "", Basis: Recorded})
 	}
@@ -199,10 +215,22 @@ func hotspotsSummary(slowest, largest []*hotspot, images int, imageBytes int64) 
 		parts = append(parts, "No tool call has a timed result.")
 	} else {
 		items := make([]string, len(slowest))
+		gaps := 0
 		for i, h := range slowest {
 			items[i] = h.summaryLabel("took " + formatMS(h.duration.Milliseconds()))
+			if !h.recorded {
+				gaps++
+			}
 		}
-		parts = append(parts, "Slowest calls: "+strings.Join(items, ", ")+"; durations include any permission-prompt wait.")
+		text := "Slowest calls: " + strings.Join(items, ", ")
+		switch gaps {
+		case 0:
+		case len(slowest):
+			text += "; durations include any permission-prompt wait"
+		default:
+			text += "; durations from record timestamps include any permission-prompt wait"
+		}
+		parts = append(parts, text+".")
 	}
 	if len(largest) == 0 {
 		parts = append(parts, "No tool result has text content.")

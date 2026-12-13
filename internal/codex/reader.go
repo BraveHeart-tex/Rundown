@@ -5,10 +5,12 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BraveHeart-tex/Rundown/internal/analysis"
 	"github.com/BraveHeart-tex/Rundown/internal/logfile"
@@ -153,45 +155,87 @@ func firstNonblankLine(text string) string {
 	return ""
 }
 
-// outputFailure reads a failure signal and its diagnostics from a string or
-// a list of text items.
-func (p payload) outputFailure(ref analysis.Ref) (analysis.ToolOutcome, bool) {
-	var text string
-	if json.Unmarshal(p.Output, &text) != nil {
+var (
+	// wallTimeHeader is the first output item of an exec call.
+	wallTimeHeader = regexp.MustCompile(`\AScript (?:completed|failed)\r?\nWall time (\d+(?:\.\d+)?) seconds\r?\nOutput:`)
+	// legacyWallTime is a header line of older outputs.
+	legacyWallTime = regexp.MustCompile(`(?m)^Wall time: (\d+(?:\.\d+)?) seconds\r?$`)
+)
+
+// outputOutcome reads a call's output, a string or a list of text items: its
+// size, its recorded wall time, and any failure signal with its diagnostics.
+// An output in neither form yields no outcome.
+func (p payload) outputOutcome(ref analysis.Ref) (analysis.ToolOutcome, bool) {
+	// text joins every item's text for failure signals; sized joins the
+	// input_text items the size counts.
+	var text, sized, first string
+	if json.Unmarshal(p.Output, &text) == nil {
+		sized, first = text, text
+	} else {
 		var parts []struct {
+			Type string `json:"type"`
 			Text string `json:"text"`
 		}
 		if json.Unmarshal(p.Output, &parts) != nil {
 			return analysis.ToolOutcome{}, false
 		}
-		var b strings.Builder
-		for _, part := range parts {
-			b.WriteString(part.Text)
+		var all, inputText strings.Builder
+		for i, part := range parts {
+			if i == 0 {
+				first = part.Text
+			}
+			all.WriteString(part.Text)
+			if part.Type == "input_text" {
+				inputText.WriteString(part.Text)
+			}
 		}
-		text = b.String()
+		text, sized = all.String(), inputText.String()
 	}
 
+	o := analysis.ToolOutcome{
+		Ref: ref, Kind: p.Type, CallID: p.CallID, FromOutput: true,
+		ResultChars: int64(utf8.RuneCountInString(sized)),
+		DurationMS:  wallTimeMS(first, text),
+	}
 	header, body, hasBody := strings.Cut(text, "\nOutput:")
-	var exitCode *int
 	if m := exitCodePattern.FindStringSubmatch(header); m != nil {
 		if n, err := strconv.Atoi(m[1]); err == nil {
-			exitCode = &n
+			o.ExitCode = &n
 		}
 	}
 	firstLine, _, _ := strings.Cut(header, "\n")
 	signal := "Script failed"
 	if strings.TrimSuffix(firstLine, "\r") != signal {
-		if exitCode == nil || *exitCode == 0 {
-			return analysis.ToolOutcome{}, false
+		if o.ExitCode == nil || *o.ExitCode == 0 {
+			o.ExitCode = nil
+			return o, true
 		}
-		signal = fmt.Sprintf("Process exited with code %d", *exitCode)
+		signal = fmt.Sprintf("Process exited with code %d", *o.ExitCode)
 	}
-	errorLine := firstNonblankLine(body)
-	return analysis.ToolOutcome{
-		Ref: ref, Kind: p.Type, Failed: true, CallID: p.CallID, FromOutput: true,
-		Detail: fmt.Sprintf("%s %s reported %s", p.Type, p.CallID, signal),
-		Error:  errorLine, ExitCode: exitCode, OutputEmpty: hasBody && errorLine == "",
-	}, true
+	o.Failed = true
+	o.Detail = fmt.Sprintf("%s %s reported %s", p.Type, p.CallID, signal)
+	o.Error = firstNonblankLine(body)
+	o.OutputEmpty = hasBody && o.Error == ""
+	return o, true
+}
+
+// wallTimeMS reads the wall time an output records: the exec header that
+// opens its first item, else a legacy header line before Output:.
+func wallTimeMS(first, text string) *int64 {
+	m := wallTimeHeader.FindStringSubmatch(first)
+	if m == nil {
+		header, _, _ := strings.Cut(text, "\nOutput:")
+		m = legacyWallTime.FindStringSubmatch(header)
+	}
+	if m == nil {
+		return nil
+	}
+	seconds, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		return nil
+	}
+	ms := int64(math.Round(seconds * 1000))
+	return &ms
 }
 
 // Read parses one Codex rollout log. Records that cannot be parsed are
@@ -229,7 +273,6 @@ func read(path string, before int, records *threadRecords) (*analysis.Session, e
 		TracksObservedActivity:         true,
 		DenialsUnavailableReason:       "Codex logs record no permission denial signal",
 		CallResponsesUnavailableReason: "Codex logs do not link tool calls to the response that issued them",
-		ToolHotspotsUnavailableReason:  "Rundown does not yet read Codex tool call durations and result sizes",
 	}
 	if unmatched != nil {
 		s.OwnWorkUnavailableReason = fmt.Sprintf(
@@ -353,7 +396,7 @@ func read(path string, before int, records *threadRecords) (*analysis.Session, e
 				}
 			case "item_completed":
 				if p.Item != nil && p.Item.Status != "" {
-					o := analysis.ToolOutcome{Ref: ref, Kind: p.Item.Type, Failed: p.Item.Status == "failed"}
+					o := analysis.ToolOutcome{Ref: ref, Kind: p.Item.Type, Failed: p.Item.Status == "failed", StatusOnly: true}
 					// Items carry no call_id. A failed item links to the
 					// call awaiting its output in the item's turn.
 					inTurn := p.TurnID == "" || (current != nil && p.TurnID == current.ID)
@@ -381,7 +424,7 @@ func read(path string, before int, records *threadRecords) (*analysis.Session, e
 			}
 			if toolOutputTypes[p.Type] {
 				delete(open, p.CallID)
-				if outcome, failed := p.outputFailure(ref); failed {
+				if outcome, ok := p.outputOutcome(ref); ok {
 					s.ToolOutcomes = append(s.ToolOutcomes, outcome)
 				}
 			}

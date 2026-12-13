@@ -116,18 +116,3 @@ func TestClaudeToolHotspotsNamesSubagentRuns(t *testing.T) {
 		t.Errorf("found %d evidence items for toolu_s1 in run a1, want its call and result", found)
 	}
 }
-
-// Catches a Codex session reporting zeros for measurements its reader cannot
-// support yet.
-func TestCodexToolHotspotsAreUnavailable(t *testing.T) {
-	f := findFinding(t, overviewJSON(t, nil, finishedLog), "tool-hotspots")
-	for _, name := range toolHotspotsMeasurements {
-		assertUnavailable(t, f, name)
-		if m := findMeasurement(t, f, name); !strings.Contains(m.Reason, "Codex") {
-			t.Errorf("%s reason = %q, want it to name Codex", name, m.Reason)
-		}
-	}
-	if len(f.Measurements) != len(toolHotspotsMeasurements) {
-		t.Errorf("measurements = %+v", f.Measurements)
-	}
-}

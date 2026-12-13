@@ -22,8 +22,8 @@ Both formats are JSON Lines: one record per line, appended as the session runs. 
 | `token_usage_record` | `response_id`, `turn_id`, `usage`, `thread_token_usage` | Response usage and turn attribution, plus the running total |
 | `event_msg:token_count` | `info.total_token_usage` | Running total |
 | `response_item` (`function_call`, `custom_tool_call`, `local_shell_call`, `web_search_call`) | `name`, `call_id`, `arguments` (decoded string `cmd`), `input` (custom call) | Tool call in the current turn and failure input summary |
-| `response_item` (`function_call_output`, `custom_tool_call_output`) | `call_id`, `output` | Failed call when the first header line is `Script failed` or the header reports a nonzero `Process exited with code N`, linked by `call_id`. Supplies the diagnostic output fields and their citation. |
-| `event_msg:item_completed` | `turn_id`, `item.type`, `item.status` | Tool outcome (`failed`), linked to the one call awaiting output |
+| `response_item` (`function_call_output`, `custom_tool_call_output`) | `call_id`, `output` | Every call's output, linked by `call_id`: its size and recorded wall time for `tool-hotspots`. A failed call when the first header line is `Script failed` or the header reports a nonzero `Process exited with code N`; supplies the diagnostic output fields and their citation. |
+| `event_msg:item_completed` | `turn_id`, `item.type`, `item.status` | Tool outcome (`failed`), linked to the one call awaiting output; never timed or sized |
 
 Observed activity uses accepted timestamped records in rollout order, within
 the selected log's own-work segment and before the `current` cutoff. A
@@ -62,6 +62,9 @@ Gotchas:
 - A root report includes each verified thread's own tool calls and outcomes, including reviews and nested threads. Whole-session reports use recorded root membership. For `current`, thread tool activity follows the same root-ancestor spawn cutoff as token usage. Unreadable discovery or thread records, unverified identity, an unknown own-work boundary, or unverified placement for `current` makes all three tool findings unavailable with a reason. Missing token usage alone has no effect on tool coverage. The selected log supplies coverage and turn counts.
 - Outputs link by `call_id` within their log. A failed `item_completed` has an item id and links to the single call awaiting output in its turn in that log. A failed item contributes to `failed_tool_items` even when its call is unknown. An unresolved failure link makes `failed-attempts` and `next-step` unavailable with a reason. The first later same-tool call in the same thread is the subsequent attempt. Repeated failures also group by thread. Evidence uses the thread log path and line.
 - `output` is a string or a list of `{"type":"input_text","text"}` items. The header ends at the `Output:` line. Newer `exec` outputs report `exit_code` in JSON instead of the `Process exited with code` header; the reader does not parse that yet.
+- Wall time: an `exec` output's first item opens with `Script completed` or `Script failed`, `Wall time N seconds`, then `Output:` (11720 of 11989 `exec` outputs in the 2026-12-13 survey of 1333 logs). Older outputs carry a `Wall time: N seconds` header line before `Output:` (440 `function_call_output` records). Either is the call's recorded duration, preferred to the gap from call record to output record. A JSON `wall_time_seconds` inside a later item can differ from the header and is not used.
+- `event_msg:item_completed` items (`CommandExecution`, `McpToolCall`) record durations, but in the 2026-12-13 survey no item id matched a `call_id` in its log, so the reader uses neither their durations nor their timestamps for timing.
+- Output size counts the characters (Unicode code points) of the whole decoded output text, header included: the string, or every `input_text` item joined. Other items, such as images, add none. An output whose `call_id` matches no call in its log is neither timed nor ranked, though its characters count in `result_chars_total`.
 
 ## Claude Code
 

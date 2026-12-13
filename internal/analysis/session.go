@@ -154,6 +154,12 @@ type ToolOutcome struct {
 	ResultChars      int64
 	ResultImages     int
 	ResultImageBytes int64
+	// DurationMS is the call's duration as its output records it, when it
+	// does; tool-hotspots prefers it to the record timestamp gap.
+	DurationMS *int64
+	// StatusOnly marks an outcome read from a status record rather than the
+	// call's result: tool-hotspots neither times nor sizes it.
+	StatusOnly bool
 }
 
 // CostRecord is a dollar estimate the source recorded for usage at one point
@@ -230,9 +236,6 @@ type Session struct {
 	// DenialsUnavailableReason explains why the source records no
 	// permission denial signal.
 	DenialsUnavailableReason string
-	// ToolHotspotsUnavailableReason explains why the reader does not pair
-	// tool calls with result times and sizes.
-	ToolHotspotsUnavailableReason string
 	// CallResponsesUnavailableReason explains why tool calls carry no
 	// ResponseID.
 	CallResponsesUnavailableReason string

@@ -99,10 +99,12 @@ reason given for the unavailable token and tool findings.
   `longest_observed_activity_turn_id` include injected turns.
   `injected_observed_activity_ms` gives their subtotal. Report unavailable
   aggregates with their reasons.
-- `tool-hotspots` names the slowest Claude Code tool calls and the largest
-  tool results. A call's duration runs from its `tool_use` record to its
+- `tool-hotspots` names the slowest tool calls and the largest tool results.
+  A Claude Code call's duration runs from its `tool_use` record to its
   `tool_result` record, so it includes any permission-prompt wait: a slow
-  call can be one the developer took time to approve. Image blocks count in
+  call can be one the developer took time to approve. A Codex call uses the
+  wall time its output records (`slowest_call_ms` is then `recorded`), else
+  the same record gap. Codex context growth stays unavailable. Image blocks count in
   `image_results` and `image_result_bytes`, not in the character counts.
   `largest_context_growth_call_id` names the result whose step grew the
   next response's input the most, and `largest_carried_tokens` estimates
