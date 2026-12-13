@@ -51,6 +51,11 @@ expect 'criteria hold one outcome, one proof and no done-definition steps' 1 \
 	$'Criterion 1 needs exactly one " - Evidence: <proof>"\nCriterion 2 joins outcomes with ";": split it\nCriterion 3 restates the done definition (checks, ship, evidence, close)\nCriterion 4 needs exactly one " - Evidence: <proof>"' \
 	"$(ticket '' $'- [ ] Totals are right\n- [ ] Totals are right; cost is labeled - Evidence: test\n- [ ] make check passes - Evidence: make\n- [ ] Two proofs - Evidence: a - Evidence: b\n- [x] A ticked criterion counts - Evidence: test')"
 
+expect 'a criterion lists one command proof' 1 'Criterion 1 lists several command proofs: split it' \
+	"$(ticket '' '- [ ] Ref is declared once in a leaf - Evidence: `go list -deps ./internal/logref` lists no `internal/` package and `rg '"'"'type Ref struct'"'"' internal` finds only `internal/logref`')"
+expect 'one command proof may name files and symbols' 0 '' \
+	"$(ticket '' '- [ ] Ref is declared once - Evidence: `rg '"'"'type Ref struct'"'"' internal` finds only `internal/logref`, not `analysis.Ref`')"
+
 expect 'more than eight criteria is two slices' 1 '9 criteria pass 8: the ticket holds two slices' \
 	"$(ticket '' "$(for i in 1 2 3 4 5 6 7 8 9; do echo "- [ ] Outcome $i - Evidence: test"; done)")"
 expect 'criteria need a box' 1 'Acceptance criteria need at least one "- [ ]" line' "$(ticket '' 'Totals are right')"

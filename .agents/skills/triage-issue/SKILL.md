@@ -73,10 +73,14 @@ approval of the exact write plan.
    [template](../../../docs/tickets.md#template). Every criterion names its evidence.
    Each criterion that detects or links a record has a sibling criterion for the record
    absent or the link ambiguous, with its own evidence.
-   For a rename or removal, search `internal/` tests for every use and list them.
+   For a rename, move or removal, list every `internal/` test that names the symbol; each
+   criterion about test changes must hold against that list.
+   Run each command an Evidence cites and recount each count in Current state on `main`:
+   the command shows today's gap and can pass once the work lands.
    Write each body to a temp file and run `scripts/ticket-lint.sh <body-file>`
    (`--parent` for a parent); fix every problem it prints.
-   _Done when_ every body passes `scripts/ticket-lint.sh` and no criterion is orphaned.
+   _Done when_ every body passes `scripts/ticket-lint.sh`, every cited command and count
+   has been run on `main`, and no criterion is orphaned.
 
 5. **Prepare the smallest write plan.** If the issue is ready and needs no change, report
    **ready as-is** and stop without writes. Otherwise show the proposed body changes and
@@ -91,8 +95,10 @@ approval of the exact write plan.
    [publishing a breakdown](../../../docs/tickets.md#publishing-a-breakdown); edit other
    bodies per [edit a body](../../../docs/agents/issue-tracker.md). A scope change follows
    [changing scope](../../../docs/tickets.md#changing-scope). Commit approved glossary/ADR
-   edits per [commits](../../../docs/commits.md) and push. Read every write back
-   (the [read an issue](../../../docs/agents/issue-tracker.md) projection, `git show --stat`).
+   edits per [commits](../../../docs/commits.md) and push. Read every write back:
+   `edit-issue-body.sh` printing `#<n> body updated` is a body's read-back; read labels and
+   relations with the [read an issue](../../../docs/agents/issue-tracker.md) projection
+   and commits with `git show --stat`.
    _Done when_ every write matches its read-back, or failures are reported.
 
 Report succinctly: route, ready or blocked, issues changed or proposed, blockers, docs

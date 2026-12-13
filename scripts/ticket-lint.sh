@@ -17,6 +17,16 @@ fi
 tr -d '\r' <"$1" | awk -v parent="$parent" '
 function problem(text) { problems[++count] = text }
 function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
+# commands counts the backticked spans in s that run a command, such as `rg x internal`;
+# a span naming a file or symbol, such as `internal/logref`, is not one.
+function commands(s,    n, span) {
+	while (match(s, /`[^`]+`/)) {
+		span = substr(s, RSTART + 1, RLENGTH - 2)
+		if (span ~ /^((rg|go|git|gh|jq|grep|diff|make)[[:space:]]|scripts\/)/) n++
+		s = substr(s, RSTART + RLENGTH)
+	}
+	return n + 0
+}
 
 /^## / {
 	section = trim(substr($0, 4))
@@ -93,6 +103,8 @@ function lintTicket(    names, limits, n, i, value, line, parts, outcome) {
 			problem("Criterion " i " needs exactly one \" - Evidence: <proof>\"")
 		if (index(parts[1], ";"))
 			problem("Criterion " i " joins outcomes with \";\": split it")
+		if (n == 2 && commands(parts[2]) > 1)
+			problem("Criterion " i " lists several command proofs: split it")
 		if (tolower(line) ~ /make check|go (test|vet)|gofmt|(push|pushed|ship|shipped) to main|evidence comment|close (the|this) (issue|ticket)/)
 			problem("Criterion " i " restates the done definition (checks, ship, evidence, close)")
 	}
