@@ -207,11 +207,16 @@ type AccountedGap struct {
 }
 
 // AccountingInput is what a reader states for token accounting: each model
-// call once per log, in log order, and the coverage gaps. Readers fill it from
-// the same parsed values as the usage fields above.
+// call once per log, in log order, the coverage gaps, and the running total a
+// log records. Readers fill it from the same parsed values as the usage fields
+// above.
 type AccountingInput struct {
 	Calls []AccountedCall
 	Gaps  []AccountedGap
+	// Cumulative is the log's highest running total with the reader's proof
+	// that it covers the log's own work, or nil when the log records none.
+	// Accounting rejects it when the proof is empty.
+	Cumulative *accounting.Cumulative
 }
 
 // Session is everything a provider reader extracted from a session's logs.

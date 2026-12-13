@@ -305,9 +305,20 @@ func read(path string, before int, records *threadRecords) (*analysis.Session, e
 	// Only the first session_meta describes this log; a fork repeats its
 	// parent's after it.
 	seenMeta := false
+	// marked and forked say whether the first session_meta records a history
+	// marker and a forked_from_id.
+	var marked, forked bool
+	line := 0
+	// skipped holds the log's skipped records as coverage gaps.
+	var skipped []analysis.AccountedGap
+	skip := func(why string) {
+		s.RecordsSkipped++
+		skipped = append(skipped, skippedGap(path, line, why))
+	}
 	identify := func(p payload) {
 		if !seenMeta {
 			seenMeta = true
+			marked, forked = p.HistoryStart != nil, p.ForkedFromID != ""
 			s.ID, s.CWD, s.AgentVersion = p.ID, p.CWD, p.CLIVersion
 			s.Thread = isThread(p.Source)
 			if s.Thread && p.ForkedFromID != "" && p.HistoryStart == nil {
@@ -318,7 +329,6 @@ func read(path string, before int, records *threadRecords) (*analysis.Session, e
 
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 1<<20), 1<<30)
-	line := 0
 	for sc.Scan() {
 		line++
 		if before > 0 && line >= before {
@@ -337,12 +347,12 @@ func read(path string, before int, records *threadRecords) (*analysis.Session, e
 			continue
 		}
 		if !parsed {
-			s.RecordsSkipped++
+			skip("is not a readable record")
 			continue
 		}
 		ts, err := time.Parse(time.RFC3339Nano, env.Timestamp)
 		if err != nil {
-			s.RecordsSkipped++
+			skip("has no readable timestamp")
 			continue
 		}
 		s.RecordsRead++
@@ -462,6 +472,7 @@ func read(path string, before int, records *threadRecords) (*analysis.Session, e
 	for _, response := range responses.models {
 		s.MainThreadResponses = append(s.MainThreadResponses, response.modelResponse(turns, startCounts, s.OwnWorkUnavailableReason))
 	}
+	s.Accounting = accountingInput(s, responses.models, skipped, logHistory{marked: marked, forked: forked})
 	return s, nil
 }
 
