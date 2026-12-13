@@ -38,16 +38,32 @@ Iterate with the narrowest run (`go test ./internal/cli -run TestName`); finish 
 
 ### Red proof
 
-For a bug fix, show the new test fails on the base commit, in a throwaway worktree so the
-checkout stays untouched:
+For a bug fix, show the targeted regression test fails for the reported defect on the
+relevant pre-fix state, then passes with the fix. An in-place test-first run satisfies
+this contract: before changing production code, run the new test and retain the command,
+base commit, any pre-fix changes relevant to the result, and the failure assertion or
+focused log. Record both the failing run and the passing run after the fix in the closing
+evidence. A compile, setup or unrelated failure does not prove the defect.
+
+If the first run happened after the fix, or the relevant pre-fix state and defect failure
+were not retained, reproduce the failure on the relevant base commit in a throwaway
+worktree. Copy only the regression test and required fixtures, without the fix, so the
+working checkout stays untouched:
 
 ```sh
 wt=$(mktemp -d)/base
 git worktree add --detach "$wt" <base>
 cp <new test and fixtures> "$wt/<same paths>"
 (cd "$wt" && go test ./internal/<pkg> -run <TestName>)
+# Confirm the defect failure and retain focused evidence before cleanup.
 git worktree remove --force "$wt"
 ```
+
+Confirm the failure is the reported defect before removing the worktree, and retain its
+command, base and focused failure evidence. Then run the same targeted test with the fix.
+If the test needs adaptation to run on the base, document that adaptation and preserve the
+assertion that exposes the defect. Ask for a targeted mutation only when it would prove
+the invariant materially better than existing tests; it is not a routine extra proof.
 
 ## Evidence
 

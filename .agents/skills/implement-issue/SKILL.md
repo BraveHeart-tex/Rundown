@@ -12,13 +12,14 @@ Work **lean** throughout:
 
 - Discover paths with `rg --files`; read doc sections with
   `scripts/doc.sh <file> "<heading>"` (only `<file>` lists the headings), not whole docs.
-  Open the lines you will edit with `Read` (offset and
-  limit), since `Edit` refuses a file `Read` has not opened. Never reread unchanged
-  content already in context, this skill included.
-- Cap routine tool output at 100 lines per call. Save full logs and diffs to a
-  temp file (`log=$(mktemp)`). Read the summary, relevant failures, or diff hunks
-  first, then open additional line ranges for specific questions. Select only
-  needed fields from JSON.
+  Inspect the source ranges you will edit with the available harness tools, then use
+  its supported patch or edit mechanism; follow any read-before-edit requirement.
+  Never reread unchanged content already in context, this skill included.
+- Keep routine command output to at most 100 lines per call. Capture full logs and large
+  diffs in a temp file (`log=$(mktemp)`), then read summaries, relevant failures or targeted
+  hunks first. Select only needed fields from JSON. This budget does not limit deliberate
+  source inspection: read the ranges needed to answer the current question, expanding
+  them when context is necessary rather than truncating needed code or rules.
 - For long commands, redirect output to the temp file and wait for completion
   with a long poll. Read progress when it affects the next step.
 - Run the smallest relevant test while iterating.
@@ -89,7 +90,11 @@ Work **lean** throughout:
    answers a named implementation or verification question.
 
 5. **Build.** Test-first for the new tests step 4 requires (use the `tdd` skill). A bug fix
-   gets a [red proof](../../../docs/verification.md#red-proof). Iterate with
+   gets a [red proof](../../../docs/verification.md#red-proof): retain the targeted
+   test's initial defect failure and relevant pre-fix state before changing production
+   code, then its passing run. Use the clean-base worktree recipe if that initial proof
+   was missed or cannot be established. Ask for a targeted mutation only when it proves
+   the invariant materially better than existing tests. Iterate with
    `go test ./internal/<pkg> -run <TestName>` and `gofmt -w <changed files>`. When public
    behavior changes, rewrite the README contract in place in the same change.
    _Done when_ the relevant tests pass.
