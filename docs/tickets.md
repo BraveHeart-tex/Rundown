@@ -10,7 +10,7 @@ changes them:
 - [README](../README.md) contract: commands, JSON fields and each finding's rules (the
   Findings table row). A finding's behavior is cited here.
 - [MVP spec](spec.md): problem, user stories, scope and testing decisions; read it a
-  section at a time with `scripts/spec.sh`.
+  section at a time with `scripts/spec.sh`, and any other doc with `scripts/doc.sh <file>`.
 - [ADRs](adr/): recorded decisions.
 - [Engineering](engineering.md): code and test rules.
 

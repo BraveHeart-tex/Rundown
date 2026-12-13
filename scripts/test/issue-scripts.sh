@@ -188,6 +188,21 @@ run "$scripts/spec.sh" nowhere
 expect_code 1 'spec refuses an unknown section'
 unset SPEC_FILE
 
+# doc.sh reads any doc; spec.sh is its docs/spec.md wrapper.
+run "$scripts/doc.sh" "$tmp/spec.md" lookup
+expect_code 0 'doc reads a section of the named file'
+[ "$(cat "$tmp/out")" = $'### Lookup\n\nBy id.' ] || fail "doc reads a section of the named file: $(cat "$tmp/out")"
+
+run "$scripts/doc.sh" "$tmp/spec.md" session
+expect_code 1 'doc refuses an ambiguous section'
+expect_err "$tmp/spec.md" 'doc names the file in its refusal'
+
+run "$scripts/doc.sh" "$tmp/missing.md"
+expect_code 2 'doc refuses a missing file'
+
+run "$scripts/doc.sh"
+expect_code 2 'doc requires a file'
+
 if [ "$failures" -gt 0 ]; then
 	echo "$failures issue script test(s) failed" >&2
 	exit 1
