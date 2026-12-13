@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fake gh for the issue script tests. Serves and mutates $FAKE_GH_DIR/issue.json, the
-# full `gh issue view --json` object, and appends each invocation to calls.log and its
+# full `gh issue view --json` object, whose projectItems stand for the Rundown project's
+# items (Status options In Progress = OPT_IP, Done = OPT_DONE), and appends each invocation to calls.log and its
 # GH_REPO to repo.log.
 set -euo pipefail
 dir=${FAKE_GH_DIR:?}
@@ -18,5 +19,16 @@ case "$1 $2" in
 'issue edit') update --rawfile b "$5" '.body = ($b | rtrimstr("\n"))' ;;
 'issue comment') update --rawfile b "$5" '.comments += [{author: {login: "agent"}, createdAt: "2026-01-01T00:00:00Z", body: $b}]' ;;
 'issue close') update '.state = "CLOSED"' ;;
+'project item-add')
+	update 'if any(.projectItems[]; .title == "Rundown") then . else .projectItems += [{title: "Rundown", status: null}] end'
+	echo '{"id": "ITEM"}' ;;
+'project view') echo '{"id": "PROJ", "title": "Rundown"}' ;;
+'project field-list')
+	echo '{"fields": [{"id": "F_TITLE", "name": "Title"}, {"id": "F_STATUS", "name": "Status",
+		"options": [{"id": "OPT_IP", "name": "In Progress"}, {"id": "OPT_DONE", "name": "Done"}]}]}' ;;
+'project item-edit')
+	args="$*" option=${args##*--single-select-option-id }
+	name=$( [ "$option" = OPT_IP ] && echo 'In Progress' || echo Done)
+	update --arg n "$name" '.projectItems |= map(if .title == "Rundown" then .status = {name: $n} else . end)' ;;
 *) echo "fake gh: unsupported: $*" >&2; exit 64 ;;
 esac

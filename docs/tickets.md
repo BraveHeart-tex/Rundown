@@ -27,7 +27,9 @@ scripts/start-issue.sh <n|url>
 ```
 
 It refuses a closed issue or one with an open blocker, naming the reason and writing
-nothing. Otherwise it prints JSON: the issue with its body, labels and comments, `parent`,
+nothing. Otherwise it sets the issue's Status on the Rundown project to In Progress,
+adding the issue to the project if it is missing, and fails if the read-back disagrees.
+Then it prints JSON: the issue with its body, labels and comments, `parent`,
 `subIssues`, `blockedBy` and the review baseline commit `base`. A `ready-for-human` issue
 is for the maintainer: report what it needs and stop.
 

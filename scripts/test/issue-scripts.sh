@@ -44,7 +44,7 @@ pinned() {
 }
 
 no_writes() {
-	! grep -qE '^issue (edit|comment|close)' "$FAKE_GH_DIR/calls.log" 2>/dev/null ||
+	! grep -qE '^(issue (edit|comment|close)|project item-(add|edit))' "$FAKE_GH_DIR/calls.log" 2>/dev/null ||
 		fail "$1: wrote to GitHub"
 }
 
@@ -60,15 +60,16 @@ fresh_repo() {
 	git add Makefile && git commit -qm 'chore: init' && git push -q origin HEAD:main
 }
 
-# Writes the fake issue: issue <state> <body> [blocker-state].
+# Writes the fake issue: issue <state> <body> [blocker-state] [project-items-json].
 issue() {
 	jq -n --arg s "$1" --arg b "$2" --arg blocker "${3:-}" '{
 		number: 7, title: "Do it", url: "https://example.com/7", state: $s, body: $b,
 		labels: [{name: "ready-for-agent"}], comments: [],
 		parent: {number: 1, state: "OPEN", title: "Spec"},
 		subIssues: {nodes: []},
-		blockedBy: {nodes: (if $blocker == "" then [] else [{number: 2, state: $blocker}] end)}
-	}' >"$FAKE_GH_DIR/issue.json"
+		blockedBy: {nodes: (if $blocker == "" then [] else [{number: 2, state: $blocker}] end)},
+		projectItems: $items
+	}' --argjson items "${4:-[]}" >"$FAKE_GH_DIR/issue.json"
 }
 
 body=$'## What to build\n\n- [ ] not a criterion\n\n## Acceptance criteria\n\n- [ ] One - Evidence: a test\n- [x] Two - Evidence: a test\n\n## Notes\n\n- [ ] keep'
@@ -84,6 +85,7 @@ issue OPEN "$body" OPEN
 run "$scripts/start-issue.sh" 7
 expect_code 1 'start refuses an open blocker'
 expect_err '#7 has open blockers: #2.' 'start refuses an open blocker'
+no_writes 'start refusals'
 
 issue OPEN "$body" CLOSED
 run "$scripts/start-issue.sh" 7
@@ -92,8 +94,18 @@ jq -e --arg base "$(git rev-parse HEAD)" '.base == $base and .issue.number == 7
 	and .issue.labels == ["ready-for-agent"] and .parent.number == 1
 	and .blockedBy == [{number: 2, state: "CLOSED"}]' "$tmp/out" >/dev/null ||
 	fail "start prints issue JSON: $(cat "$tmp/out")"
-no_writes 'start'
+jq -e '.projectItems == [{title: "Rundown", status: {name: "In Progress"}}]' \
+	"$FAKE_GH_DIR/issue.json" >/dev/null ||
+	fail "start adds the issue to the project as In Progress: $(jq -c .projectItems "$FAKE_GH_DIR/issue.json")"
+! grep -qE '^issue (edit|comment|close)' "$FAKE_GH_DIR/calls.log" || fail 'start wrote to the issue'
 pinned 'start'
+
+issue OPEN "$body" '' '[{"title": "Rundown", "status": {"name": "Todo"}}]'
+run "$scripts/start-issue.sh" 7
+expect_code 0 'start moves a Todo item'
+jq -e '.projectItems == [{title: "Rundown", status: {name: "In Progress"}}]' \
+	"$FAKE_GH_DIR/issue.json" >/dev/null ||
+	fail "start moves a Todo item to In Progress: $(jq -c .projectItems "$FAKE_GH_DIR/issue.json")"
 
 # ship-issue.sh
 fresh_repo
