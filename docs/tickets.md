@@ -194,6 +194,37 @@ Rewrite the description so it states the current scope as a whole, then add a co
 saying what changed and why. A handoff moves the item into the receiving ticket's
 description in the same change, then comments on both tickets.
 
+### Decision boundary
+
+Triage resolves shared contracts and ownership before implementation. A ready issue
+records each material shared contract decision it owns, its approved boundaries and
+which issues use it; a consumer names that owner and the approved contract. An unresolved
+decision is an explicit blocker, and its dependent issue is not ready for implementation.
+For example, one issue owns a shared accounting type's fields and aggregation semantics;
+consumer issues use that contract rather than redefining it. A same-owner helper name or
+internal layout that preserves those fields and semantics is a bounded local choice.
+
+Implementation may choose local details within the approved scope, ownership and contract,
+recording any interpretation in the closing evidence. Throughout implementation, review
+and verification, stop and hand the decision back to triage when:
+
+- an acceptance criterion or parity rule is contradictory or impossible;
+- a shared contract or ownership choice needs approval;
+- a material assumption about real logs remains unverified;
+- a required check still fails after two targeted fix attempts.
+
+Stop immediately when a blocker prevents required verification; do not spend two attempts
+on an inaccessible dependency or a check that cannot run. Do not ship or close while a
+required check is failed or blocked. Do not relax a criterion, change parity across issues,
+invent a log fact or move ownership to make the check pass.
+
+The handback states the decision needed, the evidence (including failed attempts or the
+missing fact), affected issues and a recommendation. Resume only after the decision is
+approved and recorded in the affected tickets, or the verification blocker is resolved.
+Apply the scope rewrite and handoff rules above when that decision changes scope.
+Single-issue and unattended runs use this same boundary; an unattended run stops rather
+than advancing to its next issue.
+
 ## Shipping
 
 Commit per [commits](commits.md), then:

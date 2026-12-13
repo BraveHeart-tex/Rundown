@@ -46,9 +46,15 @@ Work **lean** throughout:
    its reason and ask. Missing triage metadata alone is allowed for legacy issues.
 
 2. **Check the scope.** Preflight already checks the template, declared size limits and
-   evidence declarations. Do not repeat those checks. Judge whether the actual work
-   contradicts the issue, exceeds the [size limits](../../../docs/tickets.md#size), or
-   will not fit one context window. If so, stop, propose a split by layer, and ask. On
+   evidence declarations. Do not repeat those checks. Apply the
+   [decision boundary](../../../docs/tickets.md#decision-boundary) throughout the run:
+   stop and hand contradictions, unapproved shared contracts or ownership, unverified
+   material log assumptions, and required checks still failing after two targeted fix
+   attempts back to triage. Stop immediately if a blocker prevents required verification.
+   State the decision needed, evidence, affected issues and recommendation; resume only
+   when the decision is approved and recorded or the verification blocker is resolved.
+   Judge whether the actual work exceeds the [size limits](../../../docs/tickets.md#size)
+   or will not fit one context window. If so, stop, propose a split by layer, and ask. On
    approval, rewrite the issue to the slice you will build and create the follow-up per
    [changing scope](../../../docs/tickets.md#changing-scope).
    _Done when_ the actual scope fits, or the user approved building it as it is.
@@ -65,9 +71,9 @@ Work **lean** throughout:
    where [one is required](../../../docs/verification.md#when-a-test-is-required), at the
    [cheapest level](../../../docs/verification.md#cheapest-proof), naming the regression it
    catches. Preflight has checked that each criterion declares evidence; assess whether
-   that proof actually covers the outcome. Ask the user only when
-   an ambiguity changes scope; otherwise pick the reading that matches the cited docs and
-   name it in the evidence.
+   that proof actually covers the outcome. Apply the decision boundary from step 2.
+   Choose local details within approved scope, ownership and contract; name any
+   interpretation in the evidence.
    _Done when_ every criterion names its evidence. Start building now; a further read
    answers a named implementation or verification question.
 

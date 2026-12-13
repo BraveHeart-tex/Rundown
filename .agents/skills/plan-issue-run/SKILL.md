@@ -38,7 +38,7 @@ decide, and return the prompts the user pastes into implementation sessions.
    1. /implement-issue #<next>
 
    Rules for the whole run:
-   - Work unattended. Ask me only if an ambiguity changes scope, a blocker refuses to start, or make check keeps failing after two fix attempts. For anything else, pick the reading that matches the cited docs and note that choice in the evidence comment.
+   - Work unattended within the implement-issue decision boundary (docs/tickets.md#decision-boundary). Stop the whole run and hand back to triage if a criterion or parity rule is contradictory or impossible, a shared contract or ownership choice needs approval, a material real-log assumption is unverified, or a required check still fails after two targeted fix attempts. Stop immediately if preflight refuses to start or a blocker prevents required verification. State the decision needed, evidence, affected issues and recommendation. Resume only after the decision is approved and recorded or the verification blocker is resolved. Choose local details within approved scope, ownership and contract, recording any interpretation in the evidence comment.
    - Before each issue, run `git status`: the tree must be clean and up to date with origin/main. If unrelated changes are present, stop and tell me.
    - <issue-specific guidance>
    - Between issues, run /compact if your context is heavy, keeping <the shared area these issues touch>.

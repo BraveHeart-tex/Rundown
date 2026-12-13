@@ -63,7 +63,13 @@ approval of the exact write plan.
    _Done when_ remaining decisions are resolved or recorded as blockers. Do not invent
    decisions to finish triage.
 
-4. **Size before declaring ready.** Fill the Size line and check the
+4. **Size before declaring ready.** On both routes, follow the
+   [decision boundary](../../../docs/tickets.md#decision-boundary): assign each material
+   shared contract decision to one owner issue, record its approved bounds and consumers,
+   and have consumers name that owner and contract. Leave unresolved decisions as explicit
+   blockers; dependent issues are not ready. Keep local implementation choices open when
+   they preserve the approved contract and ownership.
+   Fill the Size line and check the
    [size limits](../../../docs/tickets.md#size); verify each Current state gap in the code.
    **Split when a count passes its limit or the issue holds independently verifiable
    outcomes**, by layer before feature: source reader and fixtures, then analysis, then CLI
