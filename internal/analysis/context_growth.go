@@ -76,6 +76,10 @@ func measureContextGrowth(s *Session, results map[callKey]*ToolOutcome) contextG
 		sequences[seq] = append(sequences[seq], r.Usage)
 	}
 	for _, run := range s.SubagentRuns {
+		if run.ResponsesWithoutUsage > 0 {
+			g.reason = "subagent run " + run.ID + " has at least one model response with no recorded token usage"
+			return g
+		}
 		var seq []*UsageRecord
 		for i := range run.Responses {
 			seq = append(seq, &run.Responses[i])

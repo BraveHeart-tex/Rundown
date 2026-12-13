@@ -242,6 +242,7 @@ type response struct {
 	cost             int // index in Session.Costs, or -1
 	thinkingRecorded bool
 	seenOnMainThread bool
+	sidechain        bool // a model response on a sidechain
 }
 
 // Read parses one Claude Code session log. Lines that are not JSON objects,
@@ -259,7 +260,7 @@ func Read(path string) (*analysis.Session, error) {
 // usage and tool activity are unavailable when a run cannot be placed
 // against that line.
 func ReadBefore(path string, before int) (*analysis.Session, error) {
-	s, thinking, err := readLog(path, before)
+	s, thinking, _, err := readLog(path, before)
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +271,7 @@ func ReadBefore(path string, before int) (*analysis.Session, error) {
 	case len(logs) > 0:
 		var later map[string]bool
 		if before > 0 {
-			full, _, err := readLog(path, 0)
+			full, _, _, err := readLog(path, 0)
 			if err != nil {
 				return nil, err
 			}
@@ -378,7 +379,7 @@ func readSubagents(s *analysis.Session, logs []string, later map[string]bool) []
 		if id := linkRun(mainCalls, run); later[id] {
 			continue
 		}
-		sub, subThinking, err := readLog(l, 0)
+		sub, subThinking, unmeasured, err := readLog(l, 0)
 		if err != nil {
 			if s.ToolActivityUnavailableReason == "" {
 				s.ToolActivityUnavailableReason = "a subagent log cannot be read: " + err.Error()
@@ -392,6 +393,7 @@ func readSubagents(s *analysis.Session, logs []string, later map[string]bool) []
 			sub.Responses[i].Run = run
 		}
 		run.Responses = sub.Responses
+		run.ResponsesWithoutUsage = unmeasured
 		s.SubagentRuns = append(s.SubagentRuns, run)
 		s.Logs = append(s.Logs, l)
 		s.RecordsRead += sub.RecordsRead
@@ -490,11 +492,12 @@ func snapshotDuration(raw *json.RawMessage, field string) analysis.SnapshotDurat
 }
 
 // readLog parses one log and returns whether each response records thinking
-// tokens, in Responses order.
-func readLog(path string, before int) (*analysis.Session, []bool, error) {
+// tokens, in Responses order, and how many sidechain responses record no
+// usage, which Responses cannot hold.
+func readLog(path string, before int) (*analysis.Session, []bool, int, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	defer f.Close()
 
@@ -582,8 +585,12 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 				responses[id] = resp
 			}
 			var main *analysis.ModelResponse
+			isModelResponse := m.Model != "<synthetic>" && (hasResponseID || m.Model != "" || m.Usage != nil)
+			if r.IsSidechain && isModelResponse {
+				resp.sidechain = true
+			}
 			if !r.IsSidechain {
-				if m.Model != "<synthetic>" && (hasResponseID || m.Model != "" || m.Usage != nil) {
+				if isModelResponse {
 					main = resp.trackMainResponse(s, ref, id, current)
 				}
 				completion = nil
@@ -709,16 +716,22 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, nil, fmt.Errorf("read %s: %w", path, err)
+		return nil, nil, 0, fmt.Errorf("read %s: %w", path, err)
 	}
 	if s.RecordsRead == 0 && before == 0 {
-		return nil, nil, fmt.Errorf("%s contains no Claude Code log records", path)
+		return nil, nil, 0, fmt.Errorf("%s contains no Claude Code log records", path)
 	}
 
 	completeFromResponse(current, completion, lastToolUseLine)
 
 	priced := 0
 	thinking := make([]bool, len(order))
+	unmeasured := 0
+	for _, resp := range responses {
+		if resp.sidechain && resp.usage < 0 {
+			unmeasured++
+		}
+	}
 	for i, resp := range order {
 		if resp.cost >= 0 {
 			priced++
@@ -734,7 +747,7 @@ func readLog(path string, before int) (*analysis.Session, []bool, error) {
 		s.Costs = nil
 	}
 	s.CostSnapshot = costs.latest
-	return s, thinking, nil
+	return s, thinking, unmeasured, nil
 }
 
 func (r *response) trackMainResponse(s *analysis.Session, ref analysis.Ref, id string, turn *analysis.Turn) *analysis.ModelResponse {

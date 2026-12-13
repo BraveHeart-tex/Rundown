@@ -118,3 +118,24 @@ func TestClaudeToolHotspotsMeasureContextGrowthInSubagentRuns(t *testing.T) {
 		t.Errorf("summary = %q, want it to name subagent run a1", f.Summary)
 	}
 }
+
+// Catches growth measured across a subagent-run response whose input is
+// unknown, which a run's usage-only responses would otherwise skip.
+func TestClaudeToolHotspotsContextGrowthNeedsSubagentRunUsage(t *testing.T) {
+	// A response without usage between run a1's msg_s1 and msg_s2.
+	mid := `{"parentUuid":null,"isSidechain":true,"sessionId":"7c1a0000-0000-4000-8000-000000000010","type":"assistant","message":{"id":"msg_s_mid","type":"message","role":"assistant","model":"claude-sanitized","content":[{"type":"text","text":"sanitized"}],"stop_reason":"end_turn"},"uuid":"s4b","timestamp":"2026-11-03T09:00:07.500Z","agentId":"a1"}`
+	log := subagentSession(t, map[string][]string{"a1": {
+		`"uuid":"s4","timestamp":"2026-11-03T09:00:07.000Z","agentId":"a1"}`,
+		`"uuid":"s4","timestamp":"2026-11-03T09:00:07.000Z","agentId":"a1"}` + "\n" + mid,
+	}})
+	// The main log's msg_3 records no usage, which would make growth unavailable.
+	copyFile(t, rewriteLog(t, log, `"input":{}}]}}`,
+		`"input":{}}],"usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}}`), log)
+	f := findFinding(t, overviewJSON(t, nil, log), "tool-hotspots")
+	for _, name := range []string{"largest_context_growth_tokens", "largest_context_growth_call_id", "largest_carried_tokens", "largest_carried_call_id", "carried_tokens_total", "context_resets"} {
+		assertUnavailable(t, f, name)
+		if m := findMeasurement(t, f, name); m.Reason != "subagent run a1 has at least one model response with no recorded token usage" {
+			t.Errorf("%s reason = %q", name, m.Reason)
+		}
+	}
+}

@@ -92,8 +92,10 @@ type SubagentRun struct {
 	// Cumulative covers only this run's own work.
 	Cumulative *UsageRecord
 	// Responses holds usage from this log before session-wide deduplication,
-	// each record's Run set to this run. Responses without usage are absent.
-	Responses []UsageRecord
+	// each record's Run set to this run. Responses without usage are absent;
+	// ResponsesWithoutUsage counts them.
+	Responses             []UsageRecord
+	ResponsesWithoutUsage int
 	// CallID names the spawning call and Turn holds its turn, when recorded.
 	CallID string
 	Turn   *Turn
