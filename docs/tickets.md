@@ -4,11 +4,18 @@ How to write and work GitHub issues so an agent can finish them without guessing
 `/triage-issue`, `/implement-issue` and `/plan-issue-run` skills follow these rules.
 Labels are defined in [triage labels](agents/triage-labels.md), `gh` usage in
 [issue tracker](agents/issue-tracker.md), proof rules in [verification](verification.md).
-Durable behavior lives in the [MVP spec](spec.md) (read it a section at a time with
-`scripts/spec.sh`),
-[ADRs](adr/), [engineering](engineering.md) and the [README](../README.md) contract; a
-ticket cites and narrows them, never restates or changes them. A behavior change lands as a
-doc edit in the same change. Name domain concepts with [glossary](../GLOSSARY.md) terms.
+Durable behavior lives in four places; a ticket cites and narrows them, never restates or
+changes them:
+
+- [README](../README.md) contract: commands, JSON fields and each finding's rules (the
+  Findings table row). A finding's behavior is cited here.
+- [MVP spec](spec.md): problem, user stories, scope and testing decisions; read it a
+  section at a time with `scripts/spec.sh`.
+- [ADRs](adr/): recorded decisions.
+- [Engineering](engineering.md): code and test rules.
+
+A behavior change lands as a doc edit in the same change. Name domain concepts with
+[glossary](../GLOSSARY.md) terms.
 
 ## Selecting work
 

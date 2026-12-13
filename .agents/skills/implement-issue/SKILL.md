@@ -11,8 +11,9 @@ green, every criterion mapped to evidence, shipped to main, evidence posted, iss
 Work **lean** throughout:
 
 - Discover paths with `rg --files`; read doc sections with `rg -n '^#' <file>` and bounded
-  line ranges, not whole docs. Never reread unchanged content already in context, this
-  skill included.
+  line ranges, not whole docs. Open the lines you will edit with `Read` (offset and
+  limit), since `Edit` refuses a file `Read` has not opened. Never reread unchanged
+  content already in context, this skill included.
 - Cap routine tool output at 100 lines per call. Save full logs and diffs to a
   temp file (`log=$(mktemp)`). Read the summary, relevant failures, or diff hunks
   first, then open additional line ranges for specific questions. Select only
@@ -27,7 +28,11 @@ Work **lean** throughout:
 
 ## Steps
 
-1. **Load the issue.** Run `git status`: the tree must be clean. Then run
+1. **Load the issue.** Run `git status`: the tree must be clean. When the user asks for a
+   worktree, enter one first with the `EnterWorktree` tool (name `issue-<n>`; it branches
+   from `origin/main` and keeps every later command inside it). Without that tool, run
+   `git worktree add -b issue-<n> ../rundown-<n> origin/main` and start every command
+   with `cd ../rundown-<n>`, because the shell returns to the main checkout. Then run
    `scripts/start-issue.sh <n|url>` ([tickets](../../../docs/tickets.md#selecting-work)) and
    record `base=<its base>`. State the issue title. Read the spec sections the issue
    relies on with `scripts/spec.sh "<heading>"`, never the whole spec.
@@ -80,6 +85,8 @@ Work **lean** throughout:
 8. **Close.** Write the [evidence](../../../docs/verification.md#evidence) to a
    temp file citing the pushed commit, then run
    `scripts/finish-issue.sh <n> --evidence <file>`.
-   _Done when_ the finish script reports the issue closed.
+   In a worktree, remove it: `ExitWorktree` with `remove`, or
+   `git worktree remove ../rundown-<n> && git branch -D issue-<n>` from the main checkout.
+   _Done when_ the finish script reports the issue closed and no worktree is left behind.
 
 Report: what changed, what failed, what's next.

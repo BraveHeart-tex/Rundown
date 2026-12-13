@@ -31,7 +31,9 @@ approval of the exact write plan.
    ADRs and engineering rules it touches, relevant
    [glossary](../../../GLOSSARY.md) entries and nearby code. Identify shipped, stale,
    duplicated, conflicting or externally owned work; find related issues with
-   [find](../../../docs/agents/issue-tracker.md). Distinguish missing product
+   [find](../../../docs/agents/issue-tracker.md). Confirm with `rg` that each doc the
+   body cites holds the text it names, and cite the owner the
+   [ticket map](../../../docs/tickets.md) gives. Distinguish missing product
    decisions from questions research can answer. Check each claim about a log record or
    field against real logs with a `scripts/log-survey.sh <codex|claude>` mode (counts and
    shapes, never values): the default with `--kind`, `--recent`, `--where`, `--block`,
