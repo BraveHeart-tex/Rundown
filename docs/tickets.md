@@ -278,9 +278,25 @@ Close a ticket once it is [done](../AGENTS.md#done):
 scripts/finish-issue.sh <n> --evidence <file>
 ```
 
-`<file>` holds the [evidence](verification.md#evidence). The script refuses a closed issue,
-a body without acceptance-criteria boxes, or evidence citing no commit on `origin/main`,
-writing nothing. It then ticks every box under "Acceptance criteria", posts the evidence
-comment, closes the issue as completed and reads each write back; a failed read-back exits
-non-zero. For a criterion that will not be finished, create a follow-up ticket with a
-single owner, link it, and remove the item here before running the script.
+`<file>` holds the [evidence](verification.md#evidence). Before finishing, re-evaluate
+every current criterion and required handoff, including after an interruption. Remote
+issue-scoped commits are clues, not completion proof: partially shipped work stays open
+until every criterion and handoff has evidence. Preserve unrelated checkout changes.
+
+The script refuses a body without acceptance-criteria boxes or evidence citing no commit
+on `origin/main`, writing nothing. For an open issue it ticks the criteria, posts the
+evidence only if an identical comment is absent, and closes as completed, reading writes
+back. If a response is ambiguous or interrupted, retry with the same evidence file,
+including after boxes were ticked. Matching ignores a single final newline; a different
+body is different evidence. A closed issue succeeds without writes only when its reason
+is completed, every current criterion is ticked and the same evidence is present.
+Otherwise it reports an unverified prior closure without mutation. These mechanical
+checks do not establish that criteria or handoffs are substantively fulfilled.
+
+Cleanup follows the actual checkout, not the issue's state. Fetch remote main, inspect
+`git status --porcelain`, `git log origin/main..HEAD` and the worktree list. Remove only a
+clean task worktree whose HEAD is contained in `origin/main`; never discard dirty files
+or unpublished commits, even for an already closed issue. Keep the checkout and report
+what remains when either check fails. For a criterion that will not be finished, create
+a follow-up ticket with a single owner, link it, and remove the item here before finishing
+through the approved scope-change procedure.

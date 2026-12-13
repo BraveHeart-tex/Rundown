@@ -119,6 +119,11 @@ evidence/history links, and numbered open dependents. Its advisory `review` repo
 cited tracked paths against freshly fetched remote main and comments at or after review
 started. Legacy stamps or unavailable/diverged history report an unknown comparison;
 clean cited paths do not establish that requirements or uncited code are unchanged.
+Its `remoteCommits` holds a status (`available` or `unavailable`) and a `commits` array
+of `{sha, subject}` for exact `type(#n): subject` scopes on freshly fetched remote main,
+newest first. Incidental mentions and local-only commits are excluded. These are recovery
+clues; they do not prove completion. An unavailable remote yields an empty array with
+`unavailable` status, not a claim that nothing shipped.
 `scripts/start-issue.sh` uses this same context and adds the review baseline after checking readiness and setting project
 status. See [issue tracker](docs/agents/issue-tracker.md) for fields and handoff commands.
 

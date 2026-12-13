@@ -116,6 +116,27 @@ no_writes 'context is read-only'
 ! grep -vE '^issue view ' "$FAKE_GH_DIR/calls.log" >/dev/null || fail 'context uses only reads'
 pinned 'context'
 
+# Recovery hints match the subject's exact issue scope on remote main only.
+fresh_repo
+issue OPEN "$start_body"
+git commit -q --allow-empty -m 'feat(#7): shipped slice'
+hint=$(git rev-parse HEAD)
+git commit -q --allow-empty -m 'docs: mention #7 incidentally' -m 'feat(#7): body is not a subject'
+git commit -q --allow-empty -m 'fix(#70): unrelated scope'
+git push -q origin HEAD:main
+git commit -q --allow-empty -m 'feat(#7): unpublished slice'
+run "$scripts/read-issue.sh" 7
+expect_code 0 'recovery reads remote commit hints'
+jq -e --arg sha "$hint" '.remoteCommits.status == "available" and
+ .remoteCommits.commits == [{sha:$sha, subject:"feat(#7): shipped slice"}]' \
+ "$tmp/out" >/dev/null || fail 'recovery distinguishes scoped remote subjects from mentions and local work'
+no_writes 'recovery hints'
+git remote set-url origin "$tmp/missing-origin"
+run "$scripts/read-issue.sh" 7
+expect_code 0 'recovery tolerates unavailable remote'
+jq -e '.remoteCommits.status == "unavailable" and .remoteCommits.commits == []' \
+ "$tmp/out" >/dev/null || fail 'recovery does not present unavailable history as no shipped work'
+
 # start-issue.sh
 fresh_repo
 issue CLOSED "$body"
@@ -425,6 +446,48 @@ pinned 'finish'
 
 run "$scripts/finish-issue.sh" 7
 expect_code 2 'finish requires --evidence'
+
+# Retry exactly the original evidence at each interrupted closing boundary.
+for interruption in before-comment after-comment after-close; do
+	fresh_repo
+	issue OPEN "$body"
+	printf '<!-- rundown:evidence -->\nCommit %s\n' "$(git rev-parse HEAD)" >"$tmp/retry.md"
+	FAKE_GH_INTERRUPT=$interruption run "$scripts/finish-issue.sh" 7 --evidence "$tmp/retry.md"
+	expect_code 1 "finish surfaces interruption $interruption"
+	jq -e --arg phase "$interruption" '.state == (if $phase == "after-close" then "CLOSED" else "OPEN" end)
+	 and (.comments | length) == (if $phase == "before-comment" then 0 else 1 end)' \
+	 "$FAKE_GH_DIR/issue.json" >/dev/null || fail "interruption $interruption left the wrong recovery state"
+	jq -e '.body | contains("- [x] One")' "$FAKE_GH_DIR/issue.json" >/dev/null ||
+		fail "interruption $interruption occurs after criteria write"
+	: >"$FAKE_GH_DIR/calls.log"
+	run "$scripts/finish-issue.sh" 7 --evidence "$tmp/retry.md"
+	expect_code 0 "finish resumes $interruption with original evidence"
+	jq -e --rawfile e "$tmp/retry.md" '.state == "CLOSED" and .stateReason == "COMPLETED"
+	 and ([.comments[] | select(.body == $e)] | length) == 1' \
+	 "$FAKE_GH_DIR/issue.json" >/dev/null || fail "retry $interruption closes with exactly one evidence comment"
+	if [ "$interruption" = after-close ]; then
+		no_writes 'lost close acknowledgement is verified without writes'
+	fi
+done
+
+# A prior closure must prove all three facts; never repair it through writes.
+for missing in reason evidence criteria; do
+	fresh_repo
+	issue CLOSED "$want"
+	printf 'Commit %s\n' "$(git rev-parse HEAD)" >"$tmp/closed.md"
+	jq --rawfile e "$tmp/closed.md" --arg missing "$missing" '
+	 .stateReason = (if $missing == "reason" then "NOT_PLANNED" else "COMPLETED" end) |
+	 .comments = (if $missing == "evidence" then [{body:"Different evidence"}] else [{body:$e}] end) |
+	 if $missing == "criteria" then .body |= sub("- \\[x\\] One"; "- [ ] One") else . end' \
+	 "$FAKE_GH_DIR/issue.json" >"$tmp/i"
+	mv "$tmp/i" "$FAKE_GH_DIR/issue.json"
+	before=$(cat "$FAKE_GH_DIR/issue.json")
+	run "$scripts/finish-issue.sh" 7 --evidence "$tmp/closed.md"
+	expect_code 1 "finish surfaces unverified closure: $missing"
+	expect_err 'prior closure is unverified' "finish explains unverified closure: $missing"
+	no_writes "unverified closure: $missing"
+	[ "$(cat "$FAKE_GH_DIR/issue.json")" = "$before" ] || fail "unverified $missing closure mutated"
+done
 
 # spec.sh
 fresh_repo

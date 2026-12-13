@@ -14,12 +14,16 @@ update() {
 	mv "$state.tmp" "$state"
 }
 
+if [ "${FAKE_GH_INTERRUPT:-}" = before-comment ] && [ "$1 $2" = 'issue comment' ]; then
+	exit 1
+fi
+
 case "$1 $2" in
 'issue view')
 	if [ -f "$dir/issue-$3.json" ]; then cat "$dir/issue-$3.json"; else cat "$state"; fi ;;
 'issue edit') update --rawfile b "$5" '.body = ($b | rtrimstr("\n"))' ;;
 'issue comment') update --rawfile b "$5" '.comments += [{author: {login: "agent"}, createdAt: "2026-01-01T00:00:00Z", body: $b}]' ;;
-'issue close') update '.state = "CLOSED"' ;;
+'issue close') update '.state = "CLOSED" | .stateReason = "COMPLETED"' ;;
 'project item-add')
 	update 'if any(.projectItems[]; .title == "Rundown") then . else .projectItems += [{title: "Rundown", status: null}] end'
 	echo '{"id": "ITEM"}' ;;
@@ -34,3 +38,9 @@ case "$1 $2" in
 	update --arg n "$name" '.projectItems |= map(if .title == "Rundown" then .status = {name: $n} else . end)' ;;
 *) echo "fake gh: unsupported: $*" >&2; exit 64 ;;
 esac
+
+# Simulate a successful server write whose acknowledgement never reaches the caller.
+if { [ "${FAKE_GH_INTERRUPT:-}" = after-comment ] && [ "$1 $2" = 'issue comment' ]; } ||
+	{ [ "${FAKE_GH_INTERRUPT:-}" = after-close ] && [ "$1 $2" = 'issue close' ]; }; then
+	exit 1
+fi

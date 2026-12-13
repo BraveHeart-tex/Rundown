@@ -30,9 +30,18 @@ Work **lean** throughout:
 
 ## Steps
 
-1. **Load the issue.** Run `git status`. Work in a worktree when the user asks for one or
-   the tree holds changes that are not this issue's; otherwise the tree must be clean.
-   Enter the worktree first with the `EnterWorktree` tool (name `issue-<n>`; it branches
+1. **Load the issue.** Run `git status` and inspect the current branch/worktree and
+   `scripts/read-issue.sh <n>` before choosing a checkout. On recovery, map every current
+   criterion and required handoff to existing proof. `remoteCommits` lists exact scoped
+   subjects already on remote main as clues only; an unavailable status leaves history
+   unknown. A partly shipped issue stays open: resume its remaining work from the existing
+   issue checkout/branch, preserving unrelated changes. Do not rerun shipping merely
+   because a close acknowledgement was lost. If already closed, re-evaluate the criteria
+   and handoffs and verify it using the original evidence with `finish-issue.sh`; an
+   unverified closure stops without mutation. A verified prior close skips to safe cleanup.
+   Work in a worktree when the user asks for one or the tree holds unrelated changes;
+   otherwise a new implementation starts clean. Do not create a duplicate recovery branch.
+   When a new worktree is needed, enter it first with the `EnterWorktree` tool (name `issue-<n>`; it branches
    from `origin/main` and keeps every later command inside it). Its isolation guard
    accepts only plain commands: run each git command as its own call, commit with
    `git commit -F -` and a heredoc, and write files with the file tools. Without that
@@ -124,10 +133,20 @@ Work **lean** throughout:
    temp file with `<!-- rundown:evidence -->`, the pushed commit and fact-to-dependent
    delivery URLs (or why no delivery is needed), then run
    `scripts/finish-issue.sh <n> --evidence <file>`.
-   In a worktree, remove it once `git branch -r --contains HEAD` lists `origin/main`:
-   the shipped commits are safe even when the local `main` lags, so call `ExitWorktree`
-   with `remove` and `discard_changes: true`. Without that tool, run
-   `git worktree remove ../rundown-<n> && git branch -D issue-<n>` from the main checkout.
-   _Done when_ the finish script reports the issue closed and no worktree is left behind.
+   Retain this exact evidence file across an ambiguous or failed closing response.
+   Retry `finish-issue.sh` with it after reviewing current criteria and handoffs again;
+   ticked boxes or an existing evidence comment do not justify regenerating the evidence.
+   A completed prior close verifies without writes; an unverified one stops for review.
+   Cleanup depends on the actual checkout, including when the issue was already closed:
+   fetch remote main and inspect `git status --porcelain`, `git log origin/main..HEAD`,
+   `git branch -r --contains HEAD` and `git worktree list`. Remove only a clean task
+   worktree whose HEAD is contained in `origin/main`. Preserve a dirty tree, local-only
+   commits, unrelated work or uncertain history and report what remains; never force
+   removal or discard unpublished work. For a verified clean published worktree, call
+   `ExitWorktree` with `remove` and `discard_changes: false`. Without that tool, run
+   `git worktree remove ../rundown-<n>` from the main checkout, then delete `issue-<n>`
+   only after confirming its tip is published and it is not checked out elsewhere.
+   _Done when_ closure is verified and safe cleanup is complete, or a preserved checkout
+   and its reason are reported.
 
 Report: what changed, what failed, what's next.

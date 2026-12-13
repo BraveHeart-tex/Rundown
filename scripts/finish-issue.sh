@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# Closes an issue (docs/tickets.md#closing), the counterpart to start-issue.sh. Refuses,
-# writing nothing: a closed issue, a body without acceptance-criteria boxes, or an evidence
-# file citing no commit on origin/main. Then ticks every box under "## Acceptance criteria",
-# posts the evidence comment and closes the issue as completed, reading each write back.
+# Retryable closing with identical evidence; verifies completed closes without writes.
 set -euo pipefail
 export GH_REPO=${GH_REPO:-BraveHeart-tex/Rundown}
 
@@ -23,9 +20,8 @@ criteria() {
 
 [ -f "$evidence" ] || refuse "no evidence file at $evidence."
 
-issue=$(gh issue view "$ref" --json number,state,body)
+issue=$(gh issue view "$ref" --json number,state,stateReason,body,comments)
 number=$(jq -r .number <<<"$issue")
-[ "$(jq -r .state <<<"$issue")" = OPEN ] || refuse "#$number is not open."
 
 body=$(jq -r .body <<<"$issue")
 [ -n "$(criteria <<<"$body")" ] || refuse "#$number has no acceptance-criteria boxes."
@@ -41,6 +37,29 @@ for sha in $(grep -oE '\b[0-9a-f]{7,40}\b' "$evidence" | sort -u); do
 done
 [ -n "$cited" ] || refuse "$evidence cites no commit on origin/main."
 
+# The same evidence survives a previous criteria edit or an ambiguous comment response.
+has_evidence() {
+	jq -e --rawfile e "$evidence" \
+		'any(.comments[]; (.body | rtrimstr("\n")) == ($e | rtrimstr("\n")))' \
+		<<<"$1" >/dev/null
+}
+
+verify_closed() {
+	local snapshot=$1
+	[ "$(jq -r .state <<<"$snapshot")" = CLOSED ] &&
+		[ "$(jq -r .stateReason <<<"$snapshot")" = COMPLETED ] &&
+		[ -n "$(criteria <<<"$(jq -r .body <<<"$snapshot")")" ] &&
+		! criteria <<<"$(jq -r .body <<<"$snapshot")" | grep -q -- '- \[ \]' &&
+		has_evidence "$snapshot"
+}
+
+if [ "$(jq -r .state <<<"$issue")" = CLOSED ]; then
+	verify_closed "$issue" || refuse "#$number prior closure is unverified (completed reason, ticked criteria and matching evidence required)."
+	echo "Verified #$number already closed with evidence citing $cited."
+	exit 0
+fi
+[ "$(jq -r .state <<<"$issue")" = OPEN ] || refuse "#$number is not open."
+
 ticked=$(mktemp)
 trap 'rm -f "$ticked"' EXIT
 awk '/^## /{inside = ($0 ~ /^## Acceptance criteria[[:space:]]*$/)}
@@ -49,22 +68,17 @@ awk '/^## /{inside = ($0 ~ /^## Acceptance criteria[[:space:]]*$/)}
 
 if ! cmp -s "$ticked" <(printf '%s\n' "$body"); then
 	gh issue edit "$number" --body-file "$ticked" >/dev/null
+	issue=$(gh issue view "$number" --json state,stateReason,body,comments)
+	[ "$(jq -r .body <<<"$issue")" = "$(cat "$ticked")" ] ||
+		refuse "#$number criteria write did not read back."
 fi
-gh issue comment "$number" --body-file "$evidence" >/dev/null
+if ! has_evidence "$issue"; then
+	gh issue comment "$number" --body-file "$evidence" >/dev/null
+	issue=$(gh issue view "$number" --json state,stateReason,body,comments)
+	has_evidence "$issue" || refuse "#$number evidence comment did not read back."
+fi
 gh issue close "$number" --reason completed >/dev/null
 
-after=$(gh issue view "$number" --json state,body,comments)
-problems=()
-criteria <<<"$(jq -r .body <<<"$after")" | grep -q -- '- \[ \]' &&
-	problems+=('unticked acceptance-criteria boxes remain')
-[ "$(jq -r .state <<<"$after")" = CLOSED ] || problems+=('the issue is not closed')
-jq -e --rawfile e "$evidence" \
-	'any(.comments[]; (.body | rtrimstr("\n")) == ($e | rtrimstr("\n")))' \
-	<<<"$after" >/dev/null || problems+=('the evidence comment is missing')
-
-if [ ${#problems[@]} -gt 0 ]; then
-	printf 'Read-back failed for #%s:\n' "$number" >&2
-	printf -- '- %s\n' "${problems[@]}" >&2
-	exit 1
-fi
+after=$(gh issue view "$number" --json state,stateReason,body,comments)
+verify_closed "$after" || refuse "#$number closing read-back failed (completed reason, ticked criteria and matching evidence required)."
 echo "Closed #$number with evidence citing $cited."

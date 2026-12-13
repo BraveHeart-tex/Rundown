@@ -14,13 +14,18 @@ reviewed=$(jq -r '.reviewedSHA // empty' <<<"$stamp")
 review_start=$(jq -r '.reviewStartedAt // empty' <<<"$stamp")
 comparison=unknown reason=unstamped current= changed='[]'
 later=null
+# Pin one fetched main for both advisory review and recovery hints.
+fetched_main=
+if git fetch --quiet origin main 2>/dev/null; then
+	fetched_main=$(git rev-parse --verify 'FETCH_HEAD^{commit}' 2>/dev/null) || fetched_main=
+fi
 if validate_review "$reviewed" "$review_start"; then
 	# Include the instant review began: timestamp resolution can hide concurrent events.
 	later=$(jq -c --arg t "$review_start" '[.comments[]? | select(.createdAt >= $t) |
 		{author: .author.login, createdAt, url, body}]' <<<"$issue")
 	reason=unavailable-or-diverged-history
-	if git fetch --quiet origin main 2>/dev/null; then
-		current=$(git rev-parse --verify 'FETCH_HEAD^{commit}' 2>/dev/null) || current=
+	if [ -n "$fetched_main" ]; then
+		current=$fetched_main
 		if [ -n "$current" ] && git cat-file -e "$reviewed^{commit}" 2>/dev/null &&
 			git merge-base --is-ancestor "$reviewed" "$current" 2>/dev/null; then
 			# Intersect citation tokens with tracked names in either tree. --no-renames
@@ -42,6 +47,20 @@ review=$(jq -cn --arg s "$reviewed" --arg t "$review_start" --arg c "$current" \
 	 currentMainSHA: (if $c == "" then null else $c end), comparison:$status,
 	 reason: (if $reason == "" then null else $reason end), changedCitedPaths:$paths, laterComments:$later}')
 
+# Remote issue-scoped subjects are recovery clues, never completion evidence.
+remote_status=unavailable remote_commits='[]'
+if [ -n "$fetched_main" ]; then
+	if remote_log=$(git log "$fetched_main" --format='%H%x09%s' 2>/dev/null); then
+		remote_status=available
+		remote_commits=$(jq -cn --arg log "$remote_log" --arg n "$(jq -r .number <<<"$issue")" '
+			[$log | split("\n")[] | select(length > 0) |
+			 capture("^(?<sha>[0-9a-f]+)\t(?<subject>.*)$") |
+			 select(.subject | test("^(feat|fix|docs|test|refactor|build|chore)\\(#" + $n + "\\): .+"))]')
+	fi
+fi
+remote=$(jq -cn --arg status "$remote_status" --argjson commits "$remote_commits" \
+	'{status:$status, commits:$commits}')
+
 blockers='[]'
 while IFS= read -r blocker; do
 	if [ "$(jq -r .state <<<"$blocker")" = CLOSED ]; then
@@ -59,10 +78,11 @@ while IFS= read -r blocker; do
 	blockers=$(jq --argjson blocker "$blocker" '. + [$blocker]' <<<"$blockers")
 done < <(jq -c '.blockedBy.nodes[]?' <<<"$issue")
 
-jq --argjson review "$review" --argjson blockers "$blockers" '
+jq --argjson remote "$remote" --argjson review "$review" --argjson blockers "$blockers" '
 	def rel: {number, state};
 	{
 		review: $review,
+		remoteCommits: $remote,
 		issue: {number, title, url, state, body,
 			labels: [.labels[].name],
 			comments: [.comments[] | {author: .author.login, createdAt, url, body}]},

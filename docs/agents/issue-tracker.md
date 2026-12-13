@@ -37,6 +37,11 @@ zsh does not word-split a variable such as `$R="-R ..."`.
   report `unknown` / `unavailable-or-diverged-history`. None blocks legacy readiness.
   An empty changed-path list proves only that the cited paths match, not that requirements
   or uncited owners are unchanged. The read mutates no GitHub issue or project state.
+  `remoteCommits` carries `status` (`available` or `unavailable`) and `commits`
+  (`sha`, `subject`), newest first, matching the exact issue scope in conventional
+  commit subjects on fetched remote main. Body mentions, other issue scopes and
+  unpublished local commits are excluded. An unavailable fetch/history returns an
+  empty array with `unavailable` status. These hints never establish completion.
   Read parents and siblings separately only when their scope affects the decision.
 - **Read selected fields**: `gh issue view <n> -R BraveHeart-tex/Rundown --json <fields>`.
   `--comments` does not combine with `--json`.
