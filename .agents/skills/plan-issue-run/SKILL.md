@@ -47,8 +47,9 @@ decide, and return the prompts the user pastes into implementation sessions.
 
    Add issue-specific guidance only where it prevents a likely mistake: a scope limit, a
    README contract to rewrite, a fixture to reuse. A single-issue session drops the "Then
-   run" block. A parallel session adds: "Work in your worktree ../rundown-<n>. Before
-   shipping, `git rebase origin/main`; scripts/ship-issue.sh reruns make check."
+   run" block. A parallel session adds: "Work in your worktree ../rundown-<n>.
+   scripts/ship-issue.sh safely rebases a moved main and reruns make check; surface
+   any refusal."
 
 ## Reply
 

@@ -258,10 +258,17 @@ Commit per [commits](commits.md), then:
 scripts/ship-issue.sh
 ```
 
-It refuses a dirty tree or a commit that does not descend from `origin/main`, runs
-`make check`, and pushes `HEAD` straight to `main` with a lease pinned to the fetched
-`origin/main`. If `main` moved, `git rebase origin/main` and run it again. It works from
-any branch or worktree.
+It refuses a dirty tree, an active Git operation, ambiguous or unrelated history,
+nonlinear issue history, and work already integrated (including equivalent patches).
+When main advances, it rebases a clean linear issue branch onto the fetched
+`origin/main`. A failed rebase reports conflict paths and aborts, restoring the
+original branch state. Detached commits can ship only without a rebase.
+
+It runs `make check` on the resulting pinned commit and pushes that exact commit to
+`main` with a lease pinned to the fetched tip. If Git rejects a stale lease and a fresh
+fetch confirms main advanced, it rebases and reruns the full checks once. A second
+race, a rewritten main, any other push failure, or a failed check stops shipping.
+It works from any worktree.
 
 ## Closing
 

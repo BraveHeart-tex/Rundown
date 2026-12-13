@@ -56,7 +56,7 @@ fresh_repo() {
 	git init -q --bare -b main "$tmp/origin.git"
 	git clone -q "$tmp/origin.git" "$tmp/work" 2>/dev/null
 	cd "$tmp/work" || exit 1
-	printf 'check:\n\t@test -z "$$CHECK_FAILS"\n' >Makefile
+	printf 'check:\n\t@test -z "$$CHECK_LOG" || git rev-parse HEAD >>"$$CHECK_LOG"\n\t@test -z "$$CHECK_FAILS"\n\t@test -z "$$CHECK_HOOK" || "$$CHECK_HOOK"\n' >Makefile
 	git add Makefile && git commit -qm 'chore: init' && git push -q origin HEAD:main
 }
 
@@ -290,9 +290,106 @@ git clone -q "$tmp/origin.git" "$tmp/other" 2>/dev/null
 (cd "$tmp/other" && echo up >up && git add up && git commit -qm 'feat(#8): up' && git push -q origin HEAD:main)
 rm -rf "$tmp/other"
 echo more >>file && git commit -qam 'feat(#7): more'
+CHECK_LOG="$tmp/checked" run "$scripts/ship-issue.sh"
+expect_code 0 'ship rebases clean divergence'
+[ "$(cat "$tmp/checked")" = "$(git -C "$tmp/origin.git" rev-parse main)" ] ||
+	fail 'clean divergence did not push the exact checked commit'
+git show HEAD:file | grep -q more || fail 'rebase lost issue work'
+git show HEAD:up | grep -q up || fail 'rebase lost remote work'
+
+# A competing clone advances main from inside make check, after ship's fetch.
+setup_race() {
+	fresh_repo
+	rm -rf "$tmp/racer"
+	git clone -q "$tmp/origin.git" "$tmp/racer"
+	echo issue >file && git add file && git commit -qm 'feat(#7): issue'
+	: >"$tmp/checked"
+	cat >"$tmp/race" <<'RACE'
+#!/usr/bin/env bash
+set -euo pipefail
+n=$(wc -l <"$CHECK_LOG" | tr -d ' ')
+[ "$n" -le "$RACE_LIMIT" ] || exit 0
+git -C "$RACER" pull -q --ff-only
+printf '%s\n' "$n" >"$RACER/remote-$n"
+git -C "$RACER" add .
+git -C "$RACER" commit -qm "remote $n"
+git -C "$RACER" push -q origin HEAD:main
+RACE
+	chmod +x "$tmp/race"
+}
+
+# One genuine stale lease is retried, with a new check on the rebased commit.
+setup_race
+CHECK_LOG="$tmp/checked" CHECK_HOOK="$tmp/race" RACER="$tmp/racer" RACE_LIMIT=1 run "$scripts/ship-issue.sh"
+expect_code 0 'ship retries one genuine lease race'
+[ "$(wc -l <"$tmp/checked" | tr -d ' ')" = 2 ] || fail 'race did not run exactly two checks'
+[ "$(sort -u "$tmp/checked" | wc -l | tr -d ' ')" = 2 ] || fail 'race checked the same commit twice'
+[ "$(tail -1 "$tmp/checked")" = "$(git -C "$tmp/origin.git" rev-parse main)" ] || fail 'retry did not push the exact checked commit'
+git show HEAD:file | grep -q issue || fail 'retry lost issue work'
+git show HEAD:remote-1 | grep -q 1 || fail 'retry lost remote work'
+
+# A second race is bounded and cannot overwrite either competing commit.
+setup_race
+CHECK_LOG="$tmp/checked" CHECK_HOOK="$tmp/race" RACER="$tmp/racer" RACE_LIMIT=2 run "$scripts/ship-issue.sh"
+[ "$code" -ne 0 ] || fail 'ship accepted a second lease race'
+[ "$(wc -l <"$tmp/checked" | tr -d ' ')" = 2 ] || fail 'second race exceeded two checks'
+[ "$(git -C "$tmp/origin.git" rev-parse main)" = "$(git -C "$tmp/racer" rev-parse HEAD)" ] || fail 'second race overwrote remote work'
+git -C "$tmp/origin.git" show main:remote-2 | grep -q 2 || fail 'second remote commit lost'
+git show HEAD:file | grep -q issue || fail 'second race lost local issue work'
+
+# Conflicts must abort back to the starting branch, commit, index and tree.
+fresh_repo
+echo base >file && git add file && git commit -qm 'base file' && git push -q origin HEAD:main
+rm -rf "$tmp/racer"
+git clone -q "$tmp/origin.git" "$tmp/racer"
+echo local >file && git commit -qam 'feat(#7): conflict'
+original=$(git rev-parse HEAD)
+original_branch=$(git symbolic-ref HEAD)
+(cd "$tmp/racer" && echo remote >file && git commit -qam remote && git push -q origin HEAD:main)
+remote=$(git -C "$tmp/origin.git" rev-parse main)
 run "$scripts/ship-issue.sh"
-expect_code 1 'ship refuses a commit behind origin/main'
-expect_err 'rebase onto origin/main' 'ship refuses a commit behind origin/main'
+expect_code 1 'ship aborts a conflicted rebase'
+expect_err 'file' 'conflict diagnostic names the path'
+expect_err 'original branch state restored' 'conflict diagnostic confirms restoration'
+[ "$(git rev-parse HEAD)" = "$original" ] || fail 'conflict changed original HEAD'
+[ "$(git symbolic-ref HEAD)" = "$original_branch" ] || fail 'conflict changed original branch'
+[ -z "$(git status --porcelain)" ] || fail 'conflict left dirty state'
+[ ! -d "$(git rev-parse --git-path rebase-merge)" ] || fail 'conflict left active rebase'
+[ "$(git -C "$tmp/origin.git" rev-parse main)" = "$remote" ] || fail 'conflict changed remote'
+
+# A server hook rejection is surfaced after one attempt, with no retry/check loop.
+fresh_repo
+echo issue >file && git add file && git commit -qm 'feat(#7): issue'
+cat >"$tmp/origin.git/hooks/pre-receive" <<HOOK
+#!/bin/sh
+echo attempt >>"$tmp/attempts"
+echo policy-rejection >&2
+exit 1
+HOOK
+chmod +x "$tmp/origin.git/hooks/pre-receive"
+remote=$(git -C "$tmp/origin.git" rev-parse main)
+CHECK_LOG="$tmp/hook-checked" run "$scripts/ship-issue.sh"
+[ "$code" -ne 0 ] || fail 'ship ignored server hook rejection'
+expect_err 'policy-rejection' 'ship surfaces hook failure'
+[ "$(wc -l <"$tmp/attempts" | tr -d ' ')" = 1 ] || fail 'hook rejection retried a push'
+[ "$(wc -l <"$tmp/hook-checked" | tr -d ' ')" = 1 ] || fail 'hook rejection retried checks'
+[ "$(git -C "$tmp/origin.git" rev-parse main)" = "$remote" ] || fail 'hook rejection changed remote'
+
+# The retry must check its rebased commit; a failed second check cannot push.
+setup_race
+cat >"$tmp/fail-second" <<'CHECK'
+#!/usr/bin/env bash
+set -euo pipefail
+"$RACE_COMMAND"
+[ "$(wc -l <"$CHECK_LOG" | tr -d ' ')" -lt 2 ]
+CHECK
+chmod +x "$tmp/fail-second"
+CHECK_LOG="$tmp/checked" CHECK_HOOK="$tmp/fail-second" RACE_COMMAND="$tmp/race" RACER="$tmp/racer" RACE_LIMIT=1 run "$scripts/ship-issue.sh"
+expect_code 2 'ship stops on a failed rebased check'
+[ "$(wc -l <"$tmp/checked" | tr -d ' ')" = 2 ] || fail 'failed retry did not check twice'
+[ "$(sort -u "$tmp/checked" | wc -l | tr -d ' ')" = 2 ] || fail 'failed retry did not check a new commit'
+[ "$(tail -1 "$tmp/checked")" = "$(git rev-parse HEAD)" ] || fail 'failed retry checked the wrong commit'
+[ "$(git -C "$tmp/origin.git" rev-parse main)" = "$(git -C "$tmp/racer" rev-parse HEAD)" ] || fail 'failed rebased check updated remote'
 
 # finish-issue.sh
 fresh_repo

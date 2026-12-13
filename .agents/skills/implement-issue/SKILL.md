@@ -103,7 +103,8 @@ Work **lean** throughout:
    `#<n>` and run `scripts/ship-issue.sh` ([shipping](../../../docs/tickets.md#shipping)).
    The script runs the full `make check` on the final commit before pushing. If a
    check fails, fix it, rerun the failed check, commit the fix, then rerun the ship
-   script. If main advances, run `git rebase origin/main` and rerun the ship script.
+   script. The ship script handles a moved main with a safe rebase and one rechecked
+   lease retry; surface any refusal instead of manually rebasing around it.
    _Done when_ the ship script reports the push.
 
 8. **Close.** Refresh `scripts/read-issue.sh <n>` and review confirmed discoveries
