@@ -33,14 +33,14 @@ func ReadThreads(s *analysis.Session, logs []string) {
 		}
 		meta, err := firstMeta(path)
 		if err != nil {
-			threadCoverageGap(s, fmt.Sprintf("cannot check %s for Codex thread metadata: %v", path, err))
+			threadCoverageGap(s, path, fmt.Sprintf("cannot check %s for Codex thread metadata: %v", path, err))
 			continue
 		}
 		if !isThread(meta.Source) {
 			continue
 		}
 		if meta.SessionID == "" {
-			threadCoverageGap(s, fmt.Sprintf("Codex thread %s has no recorded root session_id", path))
+			threadCoverageGap(s, path, fmt.Sprintf("Codex thread %s has no recorded root session_id", path))
 			continue
 		}
 		if meta.SessionID != s.ID {
@@ -49,7 +49,7 @@ func ReadThreads(s *analysis.Session, logs []string) {
 		if seen[meta.ID] {
 			s.Logs = append(s.Logs, path)
 			delete(parents, meta.ID)
-			threadCoverageGap(s, fmt.Sprintf("multiple rollouts record thread %s", meta.ID))
+			threadCoverageGap(s, path, fmt.Sprintf("multiple rollouts record thread %s", meta.ID))
 			continue
 		}
 		seen[meta.ID] = true
@@ -115,7 +115,7 @@ func ReadThreads(s *analysis.Session, logs []string) {
 			}
 			if rootCall == nil {
 				s.Logs = append(s.Logs, thread.path)
-				threadCoverageGap(s, fmt.Sprintf("Codex thread %s cannot be placed before the request turn: %s", thread.meta.ID, rootReason))
+				threadCoverageGap(s, thread.path, fmt.Sprintf("Codex thread %s cannot be placed before the request turn: %s", thread.meta.ID, rootReason))
 				continue
 			}
 			if rootCall.Line >= s.Cutoff.Line {
@@ -140,7 +140,11 @@ func ReadThreads(s *analysis.Session, logs []string) {
 			err = addRun(s, thread.session, thread.path, thread.meta, link, rootCall, rootTurn, rootReason, reviewedID)
 		}
 		if err != nil {
-			threadCoverageGap(s, fmt.Sprintf("Codex thread %s cannot be included: %v", thread.path, err))
+			reason := fmt.Sprintf("Codex thread %s cannot be included: %v", thread.path, err)
+			coverageReason(s, reason)
+			// The thread is a gap on its own run; the session's other runs keep
+			// their totals.
+			s.Accounting.Gaps = append(s.Accounting.Gaps, threadGap(thread.meta.ID, thread.path, reason))
 		}
 	}
 	if len(s.SubagentRuns) > 0 && !mainUsageRecorded && s.UsageUnavailableReason == "" {
@@ -158,7 +162,20 @@ func coveredTurn(s *analysis.Session, id string) *analysis.Turn {
 	return nil
 }
 
-func threadCoverageGap(s *analysis.Session, reason string) {
+// threadCoverageGap records a gap in the session's rollouts at path: one
+// session-wide reason, and a gap of unknown placement for accounting.
+func threadCoverageGap(s *analysis.Session, path, reason string) {
+	s.Accounting.Gaps = append(s.Accounting.Gaps, rolloutGap(path, reason))
+	coverageReason(s, reason)
+}
+
+// ListingFailed records that the session listing under root failed, so any
+// thread rollout may be missing.
+func ListingFailed(s *analysis.Session, root string, err error) {
+	threadCoverageGap(s, root, err.Error())
+}
+
+func coverageReason(s *analysis.Session, reason string) {
 	if s.ToolActivityUnavailableReason == "" {
 		s.ToolActivityUnavailableReason = reason
 	}
@@ -243,6 +260,7 @@ func addRun(s, thread *analysis.Session, path string, meta payload, link spawnLi
 	}
 	s.ToolOutcomes = append(s.ToolOutcomes, thread.ToolOutcomes...)
 	s.SubagentRuns = append(s.SubagentRuns, run)
+	runAccounting(s, run, thread.Accounting)
 	if thread.CallResponsesUnavailableReason != "" && s.CallResponsesUnavailableReason == "" {
 		s.CallResponsesUnavailableReason = thread.CallResponsesUnavailableReason
 	}

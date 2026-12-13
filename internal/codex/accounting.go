@@ -26,6 +26,52 @@ func skippedGap(path string, line int, why string) analysis.AccountedGap {
 	}}
 }
 
+// unreadRollouts names the run log that holds a gap in the session's rollouts
+// as a whole: no run is known to own it, and the main thread's totals stay
+// available. A run's key is a thread id, which cannot hold these characters.
+const unreadRollouts accounting.RunKey = "<codex rollouts>"
+
+// rolloutGap is a coverage gap on the session's rollouts, such as one that
+// cannot be read or placed, or a listing that failed. The work it hides may
+// lie in any turn.
+func rolloutGap(path, reason string) analysis.AccountedGap {
+	return analysis.AccountedGap{Gap: accounting.Gap{
+		Scope:     accounting.RunLog(unreadRollouts),
+		Placement: accounting.Unknown(reason),
+		Ref:       logref.Ref{Log: path},
+		Reason:    reason,
+	}}
+}
+
+// threadGap is a coverage gap on the whole log of one thread, which no run
+// holds because the thread could not be included.
+func threadGap(id, path, reason string) analysis.AccountedGap {
+	return analysis.AccountedGap{Gap: accounting.Gap{
+		Scope: accounting.RunLog(accounting.RunKey(id)),
+		Ref:   logref.Ref{Log: path}, Reason: reason,
+	}}
+}
+
+// runAccounting adds a thread log's accounting input to s as the work of run:
+// its calls and gaps move from the main log scope to the run's, and its
+// running total keeps its proof.
+func runAccounting(s *analysis.Session, run *analysis.SubagentRun, in analysis.AccountingInput) {
+	scope := accounting.RunLog(accounting.RunKey(run.ID))
+	for _, c := range in.Calls {
+		c.Scope, c.Run = scope, run
+		s.Accounting.Calls = append(s.Accounting.Calls, c)
+	}
+	for _, g := range in.Gaps {
+		g.Scope, g.Run = scope, run
+		s.Accounting.Gaps = append(s.Accounting.Gaps, g)
+	}
+	if in.Cumulative != nil {
+		c := *in.Cumulative
+		c.Scope = scope
+		s.Accounting.RunCumulatives = append(s.Accounting.RunCumulatives, c)
+	}
+}
+
 // accountingUsage states each field of one usage value: recorded when the log
 // reports it, derived from fields that depend on each other, and absent with a
 // reason when the cache-write count it depends on is missing. A usage value
@@ -60,8 +106,8 @@ func noUsage() accounting.Usage {
 // scoped to the log, since a response_id is not known to be unique across
 // rollouts. A usage record without a response_id is a call of its own with no
 // identity. Each skipped record is a gap at its line, and an unknown fork
-// point is a gap on the log's own work. Placement of calls and gaps is left
-// unset.
+// point or a log with no token_usage_record is a gap on the log's own work.
+// Placement of calls and gaps is left unset.
 func accountingInput(s *analysis.Session, models []*responseUsage, skipped []analysis.AccountedGap, history logHistory) analysis.AccountingInput {
 	in := analysis.AccountingInput{}
 	for i, r := range models {
@@ -81,6 +127,15 @@ func accountingInput(s *analysis.Session, models []*responseUsage, skipped []ana
 		}})
 	}
 	in.Gaps = append(in.Gaps, skipped...)
+	// A log with no per-response record cannot show that it made no model call.
+	// The gap lies before any running total, which still covers the fields it
+	// states.
+	if len(in.Calls) == 0 && s.OwnWorkUnavailableReason == "" {
+		in.Gaps = append(in.Gaps, analysis.AccountedGap{Gap: accounting.Gap{
+			Position: accounting.At(0), Ref: logref.Ref{Log: s.Logs[0]},
+			Reason: fmt.Sprintf("%s records no token_usage_record, so its model calls are unknown", s.Logs[0]),
+		}})
+	}
 	if s.Cumulative != nil {
 		in.Cumulative = &accounting.Cumulative{
 			Position: accounting.At(int64(s.Cumulative.Line)),

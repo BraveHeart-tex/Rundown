@@ -217,6 +217,9 @@ type AccountingInput struct {
 	// that it covers the log's own work, or nil when the log records none.
 	// Accounting rejects it when the proof is empty.
 	Cumulative *accounting.Cumulative
+	// RunCumulatives holds the running total of each included run's log,
+	// scoped to its run, under the same proof rule as Cumulative.
+	RunCumulatives []accounting.Cumulative
 }
 
 // Session is everything a provider reader extracted from a session's logs.

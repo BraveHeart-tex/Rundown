@@ -232,8 +232,7 @@ func readSession(p provider, path string, getenv func(string) string) (*analysis
 	if root := p.root(getenv); root != "" {
 		logs, err := p.list(root)
 		if err != nil {
-			s.UsageUnavailableReason = err.Error()
-			s.ToolActivityUnavailableReason = err.Error()
+			codex.ListingFailed(s, root, err)
 		} else {
 			codex.ReadThreads(s, logs)
 		}
