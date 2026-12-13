@@ -104,6 +104,12 @@ reason given for the unavailable token and tool findings.
   `tool_result` record, so it includes any permission-prompt wait: a slow
   call can be one the developer took time to approve. Image blocks count in
   `image_results` and `image_result_bytes`, not in the character counts.
+  `largest_context_growth_call_id` names the result whose step grew the
+  next response's input the most, and `largest_carried_tokens` estimates
+  how many tokens later responses re-read because of it (a hypothesis). A
+  step holding an image is attributed jointly: name every result the
+  summary lists, not just the measured one. `context_resets` counts
+  compactions or cache resets, which attribute nothing.
 - `turn-concentration` names the covered token and observed-activity leaders
   in `top_token_turn_id` and `top_activity_turn_id`. Injected turns qualify,
   and ties use covered start order. `top_token_turn_share` and

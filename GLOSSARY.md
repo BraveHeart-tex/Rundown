@@ -40,6 +40,12 @@ A subsequent attempt after a permission denial.
 **Retry overhead**:
 The tokens of the responses that issued subsequent attempts. It is a hypothesis, because the log does not record that a response was spent on a retry.
 
+**Context growth**:
+The rise in a model response's input tokens (uncached input, cache reads and cache writes) over the previous response in the same turn or subagent run, attributed to the tool results returned in between. A drop is a context reset, such as compaction, and attributes nothing. It is derived.
+
+**Carried tokens**:
+A tool result's context growth times the later responses in the same turn or subagent run, each of which re-reads it. It is a hypothesis, because the log does not record what a response kept in context.
+
 **Failure signature**:
 What makes failures alike: the tool, the input (a shell command's leading words or a file tool's path, built as the README [`next-step`](README.md#findings) row defines) and the first error line. Failures group by signature within one failure scope: a main-session turn, a Codex thread or a Claude Code subagent run.
 

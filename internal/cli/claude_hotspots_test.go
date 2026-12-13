@@ -13,6 +13,8 @@ const claudeHotspotsLog = "testdata/claude/hotspots.jsonl"
 var toolHotspotsMeasurements = []string{
 	"timed_calls", "untimed_calls", "slowest_call_ms", "slowest_call_id", "slowest_call_tool",
 	"result_chars_total", "largest_result_chars", "largest_result_call_id", "image_results", "image_result_bytes",
+	"largest_context_growth_tokens", "largest_context_growth_call_id", "largest_carried_tokens", "largest_carried_call_id",
+	"carried_tokens_total", "context_resets",
 }
 
 func assertValue(t *testing.T, f finding, name string, value any, basis string) {

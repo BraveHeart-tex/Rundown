@@ -24,7 +24,8 @@ type hotspot struct {
 
 // toolHotspots names the slowest tool calls, by the time from each call
 // record to its linked result record, and the largest tool results, by the
-// characters of their text content. Image blocks are counted apart.
+// characters of their text content. Image blocks are counted apart. It also
+// attributes the context growth between responses to the results in between.
 func toolHotspots(s *Session) Finding {
 	f := Finding{ID: "tool-hotspots", Title: "Tool hotspots"}
 	reason := firstReason(s.ToolHotspotsUnavailableReason, s.toolActivityUnavailableReason())
@@ -45,11 +46,11 @@ func toolHotspots(s *Session) Finding {
 			unavailable("image_results", "results", reason),
 			unavailable("image_result_bytes", "bytes", reason),
 		}
+		f.Measurements = append(f.Measurements, unavailableContextGrowth(reason)...)
 		return f
 	}
 
 	// Each result counts once, from its first record, as in failed-attempts.
-	type callKey struct{ log, id string }
 	results := map[callKey]*ToolOutcome{}
 	var charsTotal, imageBytes int64
 	images := 0
@@ -131,14 +132,33 @@ func toolHotspots(s *Session) Finding {
 		Measurement{Name: "image_results", Value: images, Unit: "results", Basis: Derived},
 		Measurement{Name: "image_result_bytes", Value: imageBytes, Unit: "bytes", Basis: Derived})
 
+	growth := measureContextGrowth(s, results)
+	top, carried := topGrowth(growth, spots)
+	f.Measurements = append(f.Measurements, contextGrowthMeasurements(growth, top, carried)...)
+
 	f.Summary = hotspotsSummary(slowest, largest, images, imageBytes)
+	if text := growthSummary(growth, spots, top, carried); text != "" {
+		f.Summary += " " + text
+	}
+	notes, responses := growthNotes(growth, spots, top, carried)
+	f.evidence = append(f.evidence, responses...)
 	for _, h := range spots {
-		if h.slowest == 0 && h.largest == 0 {
+		ranked := h.slowest > 0 || h.largest > 0
+		note := notes[h.result]
+		if !ranked && note == "" {
 			continue
 		}
 		label := h.evidenceLabel()
-		f.evidence = append(f.evidence, evidence(h.call.Ref, label+": call record; "+h.rankings()))
-		f.evidence = append(f.evidence, evidence(h.result.Ref, label+": result record; "+h.rankings()))
+		if ranked {
+			f.evidence = append(f.evidence, evidence(h.call.Ref, label+": call record; "+h.rankings()))
+		}
+		detail := label + ": result record"
+		for _, part := range []string{h.rankings(), note} {
+			if part != "" {
+				detail += "; " + part
+			}
+		}
+		f.evidence = append(f.evidence, evidence(h.result.Ref, detail))
 	}
 	slices.SortStableFunc(f.evidence, func(a, b EvidenceItem) int {
 		if a.Log == b.Log {
@@ -197,6 +217,18 @@ func hotspotsSummary(slowest, largest []*hotspot, images int, imageBytes int64) 
 		parts = append(parts, fmt.Sprintf("%d results carried images of %d encoded bytes in all.", images, imageBytes))
 	}
 	return strings.Join(parts, " ")
+}
+
+// named reads `<tool> "<input>"[ in subagent run <id>]`.
+func (h *hotspot) named() string {
+	label := h.call.Name
+	if input := h.input(); input != "" {
+		label += fmt.Sprintf(" %q", input)
+	}
+	if h.call.Run != nil {
+		label += " in subagent run " + h.call.Run.ID
+	}
+	return label
 }
 
 // summaryLabel reads `<tool> "<input>" <what>[ in subagent run <id>]`.
