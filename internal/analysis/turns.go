@@ -13,6 +13,9 @@ type TurnReport struct {
 	Rows       []TurnRow
 	Unassigned UnassignedRunUsage
 	Reason     string
+
+	// accounting is the session's accounting with its work placed in the rows.
+	accounting *accounting.Accounting
 }
 
 type TurnRow struct {
@@ -41,19 +44,20 @@ type UnassignedRunUsage struct {
 
 // BuildTurnReport summarizes covered work for turn-level consumers.
 func BuildTurnReport(s *Session) TurnReport {
+	placer := newTurnPlacer(s)
+	acct := placer.place(s).build()
+	report := TurnReport{accounting: acct}
 	if reason := s.OwnWorkUnavailableReason; reason != "" {
-		return TurnReport{Reason: reason}
+		report.Reason = reason
+		return report
 	}
-	var report TurnReport
 	rows := make([]TurnRow, 1, len(s.Turns)+1)
 	rows[0] = unattributedRow()
-	placer := newTurnPlacer(s)
 	resources := make([]turnResources, len(s.Turns)+1)
 	modelReason := countTurnModelCalls(s, placer, resources)
 	toolReason, failureReason := countTurnTools(s, placer.ownership, resources)
 	unassigned, unassignedReason := countTurnRuns(s, placer, resources)
 	runReason := firstReason(s.ToolActivityUnavailableReason, unreadRecords(s))
-	acct := placer.place(s).build()
 	report.Unassigned = UnassignedRunUsage{
 		Runs:   derivedCount("subagent_runs", "runs", unassigned, runReason),
 		Tokens: accounted("subagent_total_tokens", "tokens", acct.Totals(accounting.UnassignedWork().RunsOnly()).Total),

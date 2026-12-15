@@ -3,50 +3,40 @@ package analysis
 import (
 	"fmt"
 
+	"github.com/BraveHeart-tex/Rundown/internal/accounting"
 	"github.com/BraveHeart-tex/Rundown/internal/logref"
 )
 
-const noConcentrationTurns = "the session has no covered turns"
+const (
+	noConcentrationTurns = "the session has no covered turns"
+	unownedTokens        = "some reported tokens have no proven turn ownership"
+)
 
-func turnConcentration(s *Session, timing, tokens *Finding) Finding {
+func turnConcentration(s *Session, timing *Finding) Finding {
 	report := BuildTurnReport(s)
-	totalTokens, _ := measurement(tokens, "total_tokens")
+	totalTokens := accounted("total_tokens", "tokens", report.accounting.Totals(accounting.Session()).Total)
+	subagentTokens := accounted("subagent_total_tokens", "tokens", report.accounting.Totals(accounting.AllRuns()).Total)
 	totalActivity, _ := measurement(timing, "total_observed_activity_ms")
-	subagentTokens, _ := measurement(tokens, "subagent_total_tokens")
 
-	tokenReason := firstReason(report.Reason, report.Unassigned.Tokens.Reason)
+	tokenReason := firstReason(report.Reason, tokenRankingReason(report))
 	activityReason := firstReason(report.Reason, totalActivity.Reason, unreadRecords(s))
-	subagentReason := report.Reason
+	subagentReason := firstReason(report.Reason, subagentTokens.Reason)
 	var tokenLeader, activityLeader *TurnRow
-	var mostTokens, mostActivity, attributedTokens int64
+	var mostTokens, mostActivity int64
 	for i := range report.Rows {
 		row := &report.Rows[i]
-		tokenReason = firstReason(tokenReason, row.Tokens.Total.Reason)
-		subagentReason = firstReason(subagentReason, row.SubagentTokens.Reason)
-		rowTokens, tokensKnown := row.Tokens.Total.Value.(int64)
-		attributedTokens += rowTokens
 		if row.Kind == "unattributed" {
 			continue
 		}
 		if row.Start == nil {
 			tokenReason = firstReason(tokenReason, "a turn has no covered start")
 		}
-		if tokensKnown && (tokenLeader == nil || rowTokens > mostTokens) {
-			tokenLeader, mostTokens = row, rowTokens
+		if tokens, ok := row.Tokens.Total.Value.(int64); ok && (tokenLeader == nil || tokens > mostTokens) {
+			tokenLeader, mostTokens = row, tokens
 		}
 		if activity, ok := row.ObservedActivity.Value.(int64); ok && (activityLeader == nil || activity > mostActivity) {
 			activityLeader, mostActivity = row, activity
 		}
-	}
-
-	subagentReason = firstReason(subagentReason, report.Unassigned.Tokens.Reason)
-	unassigned, _ := report.Unassigned.Tokens.Value.(int64)
-	if unassigned > 0 {
-		tokenReason = firstReason(tokenReason, report.Unassigned.Reason, "some reported tokens have no proven turn ownership")
-	}
-	// Cumulative usage can account for more tokens than the covered rows explain.
-	if total, ok := totalTokens.Value.(int64); ok && total > attributedTokens {
-		tokenReason = firstReason(tokenReason, "some reported tokens have no proven turn ownership")
 	}
 
 	noTurns := firstReason(report.Reason, noConcentrationTurns)
@@ -58,7 +48,7 @@ func turnConcentration(s *Session, timing, tokens *Finding) Finding {
 	tokenShare := concentrationShare("top_token_turn_share", mostTokens, totalTokens, tokenID.Reason)
 	activityShare := concentrationShare("top_activity_turn_share", mostActivity, totalActivity, activityID.Reason)
 	subagentTotal, _ := subagentTokens.Value.(int64)
-	subagentShare := concentrationShare("subagent_token_share", subagentTotal, totalTokens, firstReason(subagentReason, subagentTokens.Reason))
+	subagentShare := concentrationShare("subagent_token_share", subagentTotal, totalTokens, subagentReason)
 
 	f := Finding{
 		ID:    "turn-concentration",
@@ -80,6 +70,21 @@ func turnConcentration(s *Session, timing, tokens *Finding) Finding {
 	}
 	sortByLog(s, f.evidence)
 	return f
+}
+
+// tokenRankingReason explains why the rows cannot rank turns by tokens, or is
+// empty when they account for every session token: unassigned runs used none,
+// and the session total leaves no remainder. A remainder is unavailable when
+// any row is, or when the rows exceed the session total.
+func tokenRankingReason(report TurnReport) string {
+	if tokens, ok := report.Unassigned.Tokens.Value.(int64); ok && tokens > 0 {
+		return firstReason(report.Unassigned.Reason, unownedTokens)
+	}
+	remainder := report.accounting.Remainder().Total
+	if remainder.Basis != accounting.Unavailable && remainder.N > 0 {
+		return unownedTokens
+	}
+	return remainder.Reason
 }
 
 func addConcentrationLeaderEvidence(f *Finding, leader *TurnRow) {

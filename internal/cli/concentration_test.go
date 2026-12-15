@@ -2,8 +2,10 @@ package cli_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -174,6 +176,133 @@ func TestTurnConcentrationEvidenceCitesLeaders(t *testing.T) {
 			if !equalInts(mainLines, tt.mainLines) || !equalInts(runLines, tt.runLines) {
 				t.Errorf("evidence = %+v, want main lines %v and run lines %v", e.Evidence, tt.mainLines, tt.runLines)
 			}
+		})
+	}
+}
+
+// Catches a leader named over a session total its rows do not explain, above
+// or below them. The fixture's rows sum to its running total of 4500, which it
+// records twice.
+func TestOverviewTurnConcentrationNeedsNoRemainder(t *testing.T) {
+	const runningTotal = `"output_tokens":400,"reasoning_output_tokens":50,"total_tokens":`
+	for _, tt := range []struct {
+		name, total string
+		leader      string
+		reason      string
+	}{
+		{"equal", "4500", "turn-1", ""},
+		{"above the rows", "5000", "", "no proven turn ownership"},
+		{"below the rows", "4000", "", "exceed the session total by 500"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			log := writeEdited(t, finishedLog, func(s string) string {
+				return strings.ReplaceAll(s, runningTotal+"4500", runningTotal+tt.total)
+			})
+			o := overviewJSON(t, nil, log)
+			if m := findMeasurement(t, findFinding(t, o, "token-usage"), "total_tokens"); fmt.Sprint(m.Value) != tt.total {
+				t.Fatalf("total_tokens = %+v, want the edited running total %s", m, tt.total)
+			}
+			f := findFinding(t, o, "turn-concentration")
+			if tt.leader != "" {
+				concentrationLeader(t, f, "top_token_turn_id", tt.leader)
+				assertMeasurement(t, f, "top_token_turn_share", float64(2500)/4500, "derived")
+			} else {
+				for _, name := range []string{"top_token_turn_id", "top_token_turn_share"} {
+					assertUnavailable(t, f, name)
+					if got := findMeasurement(t, f, name).Reason; !strings.Contains(got, tt.reason) {
+						t.Errorf("%s reason = %q, want %q", name, got, tt.reason)
+					}
+				}
+			}
+			concentrationLeader(t, f, "top_activity_turn_id", "turn-1")
+			assertMeasurement(t, f, "subagent_token_share", 0, "derived")
+		})
+	}
+}
+
+// Catches an inline sidechain call, which no turn can claim, hiding the
+// session-wide subagent share.
+func TestOverviewTurnConcentrationWithInlineSidechain(t *testing.T) {
+	log := writeLog(t, claudeLiveID+".jsonl", append(slices.Clone(twoTurnClaudeRecords),
+		`{"type":"assistant","isSidechain":true,"timestamp":"2026-11-02T09:01:02Z","message":{"id":"msg_side","usage":{"input_tokens":50,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":50}}}`))
+	installClaudeSubagent(t, log, "a1", claudeSubagentsDir+"agent-a1.jsonl", "toolu_1")
+	f := findFinding(t, overviewJSON(t, nil, log), "turn-concentration")
+	for _, name := range []string{"top_token_turn_id", "top_token_turn_share"} {
+		assertUnavailable(t, f, name)
+		if got := findMeasurement(t, f, name).Reason; !strings.Contains(got, "inline sidechain") {
+			t.Errorf("%s reason = %q, want the inline sidechain", name, got)
+		}
+	}
+	// The turns use 37 tokens, the sidechain 100 and the run 1056.
+	assertMeasurement(t, f, "subagent_token_share", float64(1056)/1193, "derived")
+}
+
+// Catches a thread's tokens counted in two rows or in none, and a leader
+// named while an unassigned thread could change the ranking.
+func TestTurnRowsAndUnassignedSumToSessionTotal(t *testing.T) {
+	for _, tt := range []struct {
+		name, latePath string
+		rows           [2]string
+		unassigned     int64
+		leader         string
+	}{
+		{"every thread placed", "/root/late", [2]string{"180", "50"}, 0, "turn-1"},
+		{"unassigned thread", "/root/other", [2]string{"180", "30"}, 20, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			env := map[string]string{"CODEX_HOME": home}
+			installCodexRollout(t, home, codexLiveID, twoTurnCodexRecords...)
+			// /root/early uses 100 tokens and its nested thread 50.
+			installCodexRollout(t, home, codexChildID, codexThreadMeta(codexChildID, "/root/early"),
+				`"type":"event_msg","payload":{"type":"task_started","turn_id":"turn-early"}`,
+				`"type":"response_item","payload":{"type":"function_call","name":"spawn_agent","call_id":"call_nested"}`,
+				`"type":"response_item","payload":{"type":"function_call_output","call_id":"call_nested","output":"{\"task_name\": \"/root/early/nested\"}"}`,
+				`"type":"token_usage_record","payload":{"response_id":"resp_early","turn_id":"turn-early","usage":{"input_tokens":90,"output_tokens":10,"total_tokens":100}}`)
+			nestedMeta := strings.ReplaceAll(codexThreadMeta(codexNestedEarlyID, "/root/early/nested"),
+				`"parent_thread_id":"`+codexLiveID, `"parent_thread_id":"`+codexChildID)
+			installCodexRollout(t, home, codexNestedEarlyID, nestedMeta,
+				`"type":"event_msg","payload":{"type":"task_started","turn_id":"turn-nested"}`,
+				`"type":"token_usage_record","payload":{"response_id":"resp_nested","turn_id":"turn-nested","usage":{"input_tokens":40,"output_tokens":10,"total_tokens":50}}`)
+			installCodexRollout(t, home, codexLateID, codexThreadMeta(codexLateID, tt.latePath),
+				`"type":"event_msg","payload":{"type":"task_started","turn_id":"turn-late"}`,
+				`"type":"token_usage_record","payload":{"response_id":"resp_late","turn_id":"turn-late","usage":{"input_tokens":15,"output_tokens":5,"total_tokens":20}}`)
+
+			out := turnsJSON(t, env, codexLiveID)
+			assertTurnOrder(t, out, 2, []string{"turn-1", "turn-2"})
+			var sum int64
+			for i, row := range out.Rows {
+				total := row.value("total_tokens")
+				wantTurnValue(t, row.ID+" total_tokens", total, tt.rows[i], "derived")
+				var n int64
+				if err := json.Unmarshal(total.Value, &n); err != nil {
+					t.Fatal(err)
+				}
+				sum += n
+			}
+			// The output omits unassigned when every thread is placed.
+			var unassigned int64
+			if out.Unassigned != nil {
+				if err := json.Unmarshal(out.Unassigned.Tokens.Value, &unassigned); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if unassigned != tt.unassigned {
+				t.Errorf("unassigned tokens = %d, want %d", unassigned, tt.unassigned)
+			}
+
+			o := overviewJSON(t, env, codexLiveID)
+			assertMeasurement(t, findFinding(t, o, "token-usage"), "total_tokens", float64(sum+unassigned), "derived")
+			f := findFinding(t, o, "turn-concentration")
+			if tt.leader != "" {
+				concentrationLeader(t, f, "top_token_turn_id", tt.leader)
+			} else {
+				assertUnavailable(t, f, "top_token_turn_id")
+				if got := findMeasurement(t, f, "top_token_turn_id").Reason; got != out.Unassigned.Reason {
+					t.Errorf("top_token_turn_id reason = %q, want why the thread is unassigned, %q", got, out.Unassigned.Reason)
+				}
+			}
+			assertMeasurement(t, f, "subagent_token_share", float64(170)/float64(sum+unassigned), "derived")
 		})
 	}
 }

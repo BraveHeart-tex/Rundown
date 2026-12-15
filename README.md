@@ -458,10 +458,20 @@ work. `top_activity_turn_share` divides the leader's observed activity by
 
 Unavailable concentration measurements include a reason. A session without
 turns has all five measurements marked unavailable. Incomplete ranking coverage prevents
-the corresponding leader and its share, including when positive token usage
-has unresolved turn ownership. Missing or zero session totals prevent their
-shares. Unassigned turn ownership does not prevent the session-wide subagent
-share when the token totals are known.
+the corresponding leader and its share. Missing or zero session totals prevent
+their shares.
+
+A token leader needs the [turn rows](#turn-resource-use) to explain every session
+token, so both of these must be known and zero:
+
+- The tokens of unassigned runs. Otherwise the reason says why a run is
+  unassigned, or why its tokens are unknown.
+- The remainder: session `total_tokens` less the rows and unassigned runs. It
+  is positive when a Codex running total exceeds the rows, and unavailable when
+  a row's tokens are, or when the rows exceed the running total.
+
+Neither prevents `subagent_token_share`, which needs only the session and
+subagent totals.
 
 ### Claude Code records
 

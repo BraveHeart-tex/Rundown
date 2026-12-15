@@ -182,7 +182,7 @@ func Build(s *Session, ref string) *Report {
 		toolHotspots(s),
 		failedAttempts(s),
 		nextStep(s, &timing, &tokens),
-		turnConcentration(s, &timing, &tokens),
+		turnConcentration(s, &timing),
 	}
 	for i := range r.Findings {
 		r.Findings[i].EvidenceCommand = "rundown evidence " + shellQuote(ref) + " " + r.Findings[i].ID
