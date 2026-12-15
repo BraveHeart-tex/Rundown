@@ -64,7 +64,7 @@ func TestTurnRowsUseTheResolvedCurrentCutoff(t *testing.T) {
 	// The same later run can no longer be placed when its spawning call is unknown.
 	write(filepath.Join(subagents, "agent-a2.meta.json"), `{"toolUseId":"toolu_9"}`)
 	report = load()
-	expectMeasure(t, report.Rows[0].Tokens.Total, analysis.Unavailable, nil, "cannot be placed against the request turn")
+	expectMeasure(t, report.Rows[0].Tokens.Total, analysis.Unavailable, nil, "inclusion of subagent run a2 in the covered work is undetermined")
 	expectMeasure(t, report.Rows[0].ToolCalls, analysis.Unavailable, nil, "cannot be placed against the request turn")
 	expectMeasure(t, report.Unassigned.Tokens, analysis.Unavailable, nil, "subagent run a2")
 }

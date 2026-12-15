@@ -3,6 +3,7 @@ package analysis
 import (
 	"sort"
 
+	"github.com/BraveHeart-tex/Rundown/internal/accounting"
 	"github.com/BraveHeart-tex/Rundown/internal/logref"
 )
 
@@ -29,7 +30,7 @@ type TurnRow struct {
 	SubagentTokens   Measurement
 
 	activityEnd     *logref.Ref
-	largestResponse *UsageRecord
+	largestResponse *responseTotal
 }
 
 type UnassignedRunUsage struct {
@@ -46,90 +47,90 @@ func BuildTurnReport(s *Session) TurnReport {
 	var report TurnReport
 	rows := make([]TurnRow, 1, len(s.Turns)+1)
 	rows[0] = unattributedRow()
-	ownership := newTurnOwnership(s.Turns)
+	placer := newTurnPlacer(s)
 	resources := make([]turnResources, len(s.Turns)+1)
-	modelReason := countTurnResponses(s, ownership, resources)
-	toolReason, failureReason := countTurnTools(s, ownership, resources)
-	unassigned, unassignedReason := countTurnRuns(s, ownership, resources)
+	modelReason := countTurnModelCalls(s, placer, resources)
+	toolReason, failureReason := countTurnTools(s, placer.ownership, resources)
+	unassigned, unassignedReason := countTurnRuns(s, placer, resources)
 	runReason := firstReason(s.ToolActivityUnavailableReason, unreadRecords(s))
+	acct := placer.place(s).build()
 	report.Unassigned = UnassignedRunUsage{
-		Runs: derivedCount("subagent_runs", "runs", unassigned.count, runReason),
-		Tokens: derivedCount("subagent_total_tokens", "tokens", unassigned.usage.Total,
-			firstReason(s.UsageUnavailableReason, runReason, unassigned.reason, incompleteTurnTotal(s.Agent, unassigned.usage))),
+		Runs:   derivedCount("subagent_runs", "runs", unassigned, runReason),
+		Tokens: accounted("subagent_total_tokens", "tokens", acct.Totals(accounting.UnassignedWork().RunsOnly()).Total),
 		Reason: firstReason(unassignedReason, runReason),
 	}
 	for _, turn := range s.Turns {
 		rows = append(rows, turnRow(s, turn))
 	}
+	callTotals := make(map[logref.Ref]int64, len(s.Accounting.Calls))
+	for _, c := range s.Accounting.Calls {
+		if total := c.Usage.Total.Value(); total.Basis != accounting.Unavailable {
+			callTotals[c.Ref] = total.N
+		}
+	}
 	for i := range rows {
 		resource := resources[i]
-		tokenReason := firstReason(s.UsageUnavailableReason, modelReason, runReason, resource.usageReason, resource.runs.reason)
-		resource.usage.add(resource.runs.usage)
-		basis := Derived
-		if tokenReason != "" {
-			basis = Unavailable
-		}
-		tokens := tokenMeasurements(s.Agent, resource.usage, basis, tokenReason, s.ReasoningUnavailableReason)
-		if reason := incompleteTurnTotal(s.Agent, resource.usage); tokenReason == "" && reason != "" {
-			tokens.Input = unavailable(tokens.Input.Name, tokens.Input.Unit, reason)
-			tokens.Total = unavailable(tokens.Total.Name, tokens.Total.Unit, reason)
-		}
-		rows[i].Tokens = tokens
-		rows[i].largestResponse = resource.largestResponse
+		totals := acct.Totals(rowScope(i))
+		rows[i].Tokens = tokenSplit(totals.Tokens)
+		rows[i].largestResponse = largestResponse(totals.Sources, callTotals)
 		rows[i].ModelCalls = derivedCount("model_calls", "calls", resource.models, modelReason)
 		rows[i].ToolCalls = derivedCount("tool_calls", "calls", resource.tools, toolReason)
 		rows[i].FailedCalls = derivedCount("failed_calls", "calls", resource.failed, failureReason)
-		rows[i].SubagentRuns = derivedCount("subagent_runs", "runs", resource.runs.count, runReason)
-		rows[i].SubagentTokens = derivedCount("subagent_total_tokens", "tokens", resource.runs.usage.Total,
-			firstReason(s.UsageUnavailableReason, runReason, resource.runs.reason, incompleteTurnTotal(s.Agent, resource.runs.usage)))
+		rows[i].SubagentRuns = derivedCount("subagent_runs", "runs", resource.runs, runReason)
+		rows[i].SubagentTokens = accounted("subagent_total_tokens", "tokens", acct.Totals(rowScope(i).RunsOnly()).Total)
 	}
 	report.Rows = rows[1:]
-	if resources[0].models > 0 || resources[0].tools > 0 || resources[0].runs.count > 0 {
+	if resources[0].models > 0 || resources[0].tools > 0 || resources[0].runs > 0 {
 		report.Rows = rows
 	}
 	return report
 }
 
 type turnResources struct {
-	models          int64
-	tools           int64
-	failed          int64
-	usage           TokenUsage
-	usageReason     string
-	runs            runResources
-	largestResponse *UsageRecord
+	models int64
+	tools  int64
+	failed int64
+	runs   int64
 }
 
-func (r *turnResources) observeResponse(usage *UsageRecord) {
-	if r.largestResponse == nil || usage.Usage.Total > r.largestResponse.Usage.Total {
-		r.largestResponse = usage
-	}
+// responseTotal is one model response's total tokens.
+type responseTotal struct {
+	logref.Ref
+	Total int64
 }
 
-func countTurnResponses(s *Session, ownership turnOwnership, resources []turnResources) string {
-	reason := unreadRecords(s)
-	add := func(ref logref.Ref, turn *Turn, unlinked string, usage *UsageRecord) {
-		i := ownership.row(ref, turn)
-		if unlinked != "" || i < 0 {
-			reason = firstReason(reason, unlinked, "model call has no unique covered turn span")
-			return
+// largestResponse returns the first of the calls at refs with the highest
+// total, or nil when none has one.
+func largestResponse(refs []logref.Ref, totals map[logref.Ref]int64) *responseTotal {
+	var largest *responseTotal
+	for _, ref := range refs {
+		if total, ok := totals[ref]; ok && (largest == nil || total > largest.Total) {
+			largest = &responseTotal{Ref: ref, Total: total}
 		}
-		resource := &resources[i]
-		resource.models++
-		if usage == nil {
-			resource.usageReason = "at least one model response has no recorded token usage"
+	}
+	return largest
+}
+
+// countTurnModelCalls counts each row's main-thread calls and returns why the
+// counts are unavailable: main-log work that is unread or in no known turn. A
+// main-log call whose placement the reader set, an inline sidechain, is not a
+// main-thread call.
+func countTurnModelCalls(s *Session, placer turnPlacer, resources []turnResources) string {
+	var reason string
+	for _, g := range s.Accounting.Gaps {
+		if g.Scope == accounting.MainLog() {
+			reason = firstReason(reason, g.Reason)
+		}
+	}
+	for _, c := range s.Accounting.Calls {
+		if c.Scope != accounting.MainLog() || c.Placement != (accounting.Placement{}) {
+			continue
+		}
+		if i, unplaced := placer.mainCallRow(c); i >= 0 {
+			resources[i].models++
 		} else {
-			resource.usage.add(usage.Usage)
-			if incompleteTurnTotal(s.Agent, usage.Usage) == "" {
-				resource.observeResponse(usage)
-			}
+			reason = firstReason(reason, unplaced)
 		}
-	}
-	for _, response := range s.MainThreadResponses {
-		add(response.Ref, response.Turn, response.TurnUnlinkedReason, response.Usage)
-	}
-	if s.Cumulative != nil && len(s.MainThreadResponses) == 0 && reason == "" {
-		return "the main log records only cumulative token usage"
 	}
 	return reason
 }

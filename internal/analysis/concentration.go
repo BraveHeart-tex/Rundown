@@ -85,7 +85,7 @@ func turnConcentration(s *Session, timing, tokens *Finding) Finding {
 func addConcentrationLeaderEvidence(f *Finding, leader *TurnRow) {
 	addConcentrationEvidence(f, *leader.Start, fmt.Sprintf("turn %s: start", leader.ID))
 	if response := leader.largestResponse; response != nil {
-		addConcentrationEvidence(f, response.Ref, fmt.Sprintf("turn %s: largest attributable response reported %d tokens", leader.ID, response.Usage.Total))
+		addConcentrationEvidence(f, response.Ref, fmt.Sprintf("turn %s: largest attributable response reported %d tokens", leader.ID, response.Total))
 	}
 }
 

@@ -798,10 +798,28 @@ can include gaps. Token measurements are `input_tokens`, `uncached_input_tokens`
 usage attributed to the row. Work counts are `model_calls`, `tool_calls`,
 `failed_calls`, `subagent_runs`, and `subagent_total_tokens`. Model calls, tool
 calls and failures count main-log calls only, so a row's `model_calls` excludes
-the subagent-run calls that the session's `token-usage` `model_calls` counts. A Claude Code subagent-run model response
-without usage makes the token measurements and `subagent_total_tokens` of the
-row its run is attributed to, or of `unassigned`, unavailable with a reason
-naming the run.
+the subagent-run calls that the session's `token-usage` `model_calls` counts.
+
+Row and `unassigned` tokens follow the [token-usage](#token-usage) rules, for
+Codex and Claude Code alike. A run's calls, gaps and running total count in the
+turn that spawned it, or in `unassigned` when that turn is not proven, so
+`subagent_total_tokens` is `recorded` when it is one thread's running total.
+The main log's running total covers all turns together and fills no row.
+Missing data makes a measurement unavailable only where the work could lie:
+
+- A model call without usage, or without one usage field, affects its own row.
+  A subagent-run call or a run that cannot be read affects the row of the
+  spawning turn, or `unassigned` when that turn is not proven. The reason names
+  the run.
+- A main-log record Rundown cannot read could itself start a turn, so it makes
+  the tokens and `model_calls` of every row unavailable. So does a Codex log
+  with no `token_usage_record`. `subagent_total_tokens` stays available.
+- An inline sidechain call in a Claude Code main log belongs to no known turn,
+  so it makes every row's tokens unavailable. `model_calls` leaves it out and
+  stays available, as does `subagent_total_tokens`.
+- A subagent log or thread that cannot be listed, identified or placed against
+  the request turn could belong to any turn, so it makes the tokens of every
+  row and of `unassigned` unavailable.
 
 Text shows the same measurements, their bases and any coverage reasons.
 Ambiguous refs and unavailable current cutoffs use the same exit `1`

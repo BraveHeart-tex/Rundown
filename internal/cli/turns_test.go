@@ -143,7 +143,7 @@ func TestTurnsJSONShowsUnavailableAndUnassignedUsage(t *testing.T) {
 	assertTurnOrder(t, out, 2, []string{"turn-1", "turn-2"})
 	for _, row := range out.Rows {
 		for _, name := range []string{"total_tokens", "input_tokens", "model_calls"} {
-			if m := row.value(name); string(m.Value) != "null" || m.Basis != "unavailable" || !strings.Contains(m.Reason, "cumulative token usage") {
+			if m := row.value(name); string(m.Value) != "null" || m.Basis != "unavailable" || !strings.Contains(m.Reason, "records no token_usage_record") {
 				t.Errorf("%s %s = %+v", row.ID, name, m)
 			}
 		}
@@ -192,7 +192,7 @@ func TestTurnsTextShowsRowsAndCoverageReasons(t *testing.T) {
 	}
 	r = run(t, nil, "turns", "testdata/codex/cumulative-only.jsonl")
 	if r.code != 0 || r.stderr != "" ||
-		!strings.Contains(r.stdout, "total_tokens: unavailable (the main log records only cumulative token usage)") {
+		!strings.Contains(r.stdout, "total_tokens: unavailable (testdata/codex/cumulative-only.jsonl records no token_usage_record") {
 		t.Errorf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 	}
 }
@@ -248,7 +248,7 @@ func TestTurnsTokensNeedSubagentRunUsage(t *testing.T) {
 		log := subagentSession(t, map[string][]string{"main": mainUsage, "a1": appendTo("a1", a1Last)})
 		row := turnsJSON(t, nil, log).Rows[0]
 		for _, name := range []string{"total_tokens", "subagent_total_tokens"} {
-			if m := row.value(name); string(m.Value) != "null" || m.Reason != "subagent run a1 has at least one model response with no recorded token usage" {
+			if m := row.value(name); string(m.Value) != "null" || m.Reason != "subagent run a1: no record of the response reports usage" {
 				t.Errorf("%s = %s, reason %q", name, m.Value, m.Reason)
 			}
 		}
@@ -261,7 +261,7 @@ func TestTurnsTokensNeedSubagentRunUsage(t *testing.T) {
 				t.Errorf("p1 %s = %s, reason %q; want available", name, m.Value, m.Reason)
 			}
 		}
-		if m := out.Unassigned.Tokens; m.Reason != "subagent run a2 has at least one model response with no recorded token usage" {
+		if m := out.Unassigned.Tokens; m.Reason != "subagent run a2: no record of the response reports usage" {
 			t.Errorf("unassigned tokens = %s, reason %q", m.Value, m.Reason)
 		}
 	})

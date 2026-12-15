@@ -1,88 +1,154 @@
 package analysis
 
-import "github.com/BraveHeart-tex/Rundown/internal/logref"
+import (
+	"slices"
+	"strconv"
 
-type runResources struct {
-	count  int64
-	usage  TokenUsage
-	reason string
+	"github.com/BraveHeart-tex/Rundown/internal/accounting"
+	"github.com/BraveHeart-tex/Rundown/internal/logref"
+)
+
+// turnPlacer decides which turn row each call, run and gap belongs to.
+type turnPlacer struct {
+	agent     string
+	ownership turnOwnership
+	// spawns holds the main thread's Claude Code spawning calls by call ID.
+	spawns map[string][]ToolCall
 }
 
-func countTurnRuns(s *Session, ownership turnOwnership, resources []turnResources) (runResources, string) {
-	// The session response list already deduplicates usage. A verified
-	// cumulative own-work total supersedes the run's per-response records.
-	usage := make(map[*SubagentRun]TokenUsage)
-	largest := make(map[*SubagentRun]*UsageRecord)
-	for i := range s.Responses {
-		response := &s.Responses[i]
-		run := response.Run
-		if run == nil {
-			continue
-		}
-		if run.Cumulative == nil {
-			total := usage[run]
-			total.add(response.Usage)
-			usage[run] = total
-		}
-		if previous := largest[run]; incompleteTurnTotal(s.Agent, response.Usage) == "" &&
-			(previous == nil || response.Usage.Total > previous.Usage.Total) {
-			largest[run] = response
-		}
-	}
-	mainCalls := make(map[string][]ToolCall)
+func newTurnPlacer(s *Session) turnPlacer {
+	p := turnPlacer{agent: s.Agent, ownership: newTurnOwnership(s.Turns), spawns: make(map[string][]ToolCall)}
 	if s.Agent == "claude-code" {
 		for _, call := range s.ToolCalls {
 			if call.Run == nil && call.ID != "" && (call.Name == "Agent" || call.Name == "Task") {
-				mainCalls[call.ID] = append(mainCalls[call.ID], call)
+				p.spawns[call.ID] = append(p.spawns[call.ID], call)
 			}
 		}
 	}
-	var unassigned runResources
-	var unassignedReason string
-	for _, run := range s.SubagentRuns {
-		i := runTurnRow(s.Agent, run, ownership, mainCalls)
-		target := &unassigned
-		if i >= 0 {
-			target = &resources[i].runs
-			if response := largest[run]; response != nil {
-				resources[i].observeResponse(response)
-			}
-		} else {
-			unassignedReason = firstReason(unassignedReason, run.RootTurnUnavailableReason, run.UnlinkedReason,
-				"at least one subagent run has no proven spawning turn")
-		}
-		target.count++
-		total, hasUsage := usage[run]
-		switch {
-		case run.Cumulative != nil:
-			target.usage.add(run.Cumulative.Usage)
-		case s.Agent == "claude-code" && run.ResponsesWithoutUsage > 0:
-			target.reason = firstReason(target.reason,
-				"subagent run "+run.ID+" has at least one model response with no recorded token usage")
-		case hasUsage:
-			target.usage.add(total)
-		case len(run.Responses) == 0:
-			// Claude Code retains the original run responses. If all were
-			// deduplicated against the session, the run adds zero tokens.
-			target.reason = firstReason(target.reason, "subagent run "+run.ID+" has no recorded token usage")
-		}
-	}
-	return unassigned, unassignedReason
+	return p
 }
 
-func runTurnRow(agent string, run *SubagentRun, ownership turnOwnership, mainCalls map[string][]ToolCall) int {
-	if agent == "codex" {
+func turnKey(row int) accounting.TurnKey { return accounting.TurnKey(strconv.Itoa(row)) }
+
+// rowPlacement and rowScope name row i in accounting. Row zero is pre-turn work.
+func rowPlacement(i int) accounting.Placement {
+	if i == 0 {
+		return accounting.BeforeTurns()
+	}
+	return accounting.InTurn(turnKey(i))
+}
+
+func rowScope(i int) accounting.Scope {
+	if i == 0 {
+		return accounting.PreTurn()
+	}
+	return accounting.Turn(turnKey(i))
+}
+
+// mainCallRow returns the row of a main-log call, or a negative row and why it
+// has none.
+func (p turnPlacer) mainCallRow(c AccountedCall) (int, string) {
+	if c.TurnUnlinkedReason != "" {
+		return -1, c.TurnUnlinkedReason
+	}
+	i := p.ownership.row(c.Ref, c.Turn)
+	if i < 0 {
+		return i, "model call has no unique covered turn span"
+	}
+	return i, ""
+}
+
+// runRow returns the row of the turn that spawned run, or a negative row and
+// why the run is unassigned.
+func (p turnPlacer) runRow(run *SubagentRun) (int, string) {
+	if i := p.spawnRow(run); i >= 0 {
+		return i, ""
+	}
+	return -1, firstReason(run.RootTurnUnavailableReason, run.UnlinkedReason,
+		"at least one subagent run has no proven spawning turn")
+}
+
+func (p turnPlacer) spawnRow(run *SubagentRun) int {
+	if p.agent == "codex" {
 		if run.RootTurn != nil {
-			return ownership.row(logref.Ref{}, run.RootTurn)
+			return p.ownership.row(logref.Ref{}, run.RootTurn)
 		}
 		// The root call can be proved even when there is no turn to link.
-		if run.RootSpawn != nil && ownership.row(*run.RootSpawn, nil) == 0 {
+		if run.RootSpawn != nil && p.ownership.row(*run.RootSpawn, nil) == 0 {
 			return 0
 		}
 		return -1
 	}
-	if calls := mainCalls[run.CallID]; len(calls) == 1 {
-		return ownership.row(calls[0].Ref, calls[0].Turn)
+	if calls := p.spawns[run.CallID]; len(calls) == 1 {
+		return p.ownership.row(calls[0].Ref, calls[0].Turn)
 	}
 	return -1
+}
+
+func (p turnPlacer) runPlacement(run *SubagentRun) accounting.Placement {
+	i, reason := p.runRow(run)
+	if i < 0 {
+		return accounting.Unassigned(reason)
+	}
+	return rowPlacement(i)
+}
+
+// place returns the session's accounting input with every call, gap and run
+// total the reader left unplaced placed relative to the turns. A run's work
+// lies where the run does. A gap in the main log has no known place, since a
+// record that cannot be read may itself start a turn.
+func (p turnPlacer) place(s *Session) AccountingInput {
+	in := s.Accounting
+	in.Calls = slices.Clone(in.Calls)
+	for i := range in.Calls {
+		c := &in.Calls[i]
+		if c.Placement != (accounting.Placement{}) {
+			continue
+		}
+		if c.Run != nil {
+			c.Placement = p.runPlacement(c.Run)
+		} else if row, reason := p.mainCallRow(*c); row < 0 {
+			c.Placement = accounting.Unknown(reason)
+		} else {
+			c.Placement = rowPlacement(row)
+		}
+	}
+	in.Gaps = slices.Clone(in.Gaps)
+	for i := range in.Gaps {
+		g := &in.Gaps[i]
+		if g.Placement != (accounting.Placement{}) {
+			continue
+		}
+		if g.Run != nil {
+			g.Placement = p.runPlacement(g.Run)
+		} else {
+			g.Placement = accounting.Unknown(g.Reason)
+		}
+	}
+	runs := make(map[accounting.LogScope]accounting.Placement, len(s.SubagentRuns))
+	for _, run := range s.SubagentRuns {
+		runs[accounting.RunLog(accounting.RunKey(run.ID))] = p.runPlacement(run)
+	}
+	in.RunCumulatives = slices.Clone(in.RunCumulatives)
+	for i := range in.RunCumulatives {
+		c := &in.RunCumulatives[i]
+		if c.Placement == (accounting.Placement{}) {
+			c.Placement = runs[c.Scope]
+		}
+	}
+	return in
+}
+
+// countTurnRuns counts each row's runs, and the runs no row holds with the
+// first reason why.
+func countTurnRuns(s *Session, placer turnPlacer, resources []turnResources) (unassigned int64, unassignedReason string) {
+	for _, run := range s.SubagentRuns {
+		if i, reason := placer.runRow(run); i >= 0 {
+			resources[i].runs++
+		} else {
+			unassigned++
+			unassignedReason = firstReason(unassignedReason, reason)
+		}
+	}
+	return unassigned, unassignedReason
 }

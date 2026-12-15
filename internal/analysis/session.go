@@ -5,6 +5,7 @@ package analysis
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/BraveHeart-tex/Rundown/internal/accounting"
 	"github.com/BraveHeart-tex/Rundown/internal/logref"
@@ -36,17 +37,6 @@ type TokenUsage struct {
 	Output            int64
 	ReasoningOutput   int64
 	Total             int64
-}
-
-func (u *TokenUsage) add(other TokenUsage) {
-	u.Input += other.Input
-	u.UncachedInput += other.UncachedInput
-	u.CachedInput += other.CachedInput
-	u.CacheWriteInput += other.CacheWriteInput
-	u.CacheWriteMissing = u.CacheWriteMissing || other.CacheWriteMissing
-	u.Output += other.Output
-	u.ReasoningOutput += other.ReasoningOutput
-	u.Total += other.Total
 }
 
 // UsageRecord is token usage reported at one point in a log.
@@ -222,15 +212,21 @@ type AccountingInput struct {
 	RunCumulatives []accounting.Cumulative
 }
 
-// build returns the accounting of the input as the reader stated it. Calls and
-// gaps the reader left unplaced stay so, which only the scopes made of whole
-// logs can total.
+// build returns the accounting of the input, with each reason that comes from
+// a run naming the run. Calls and gaps left unplaced stay so, which only the
+// scopes made of whole logs can total.
 func (in AccountingInput) build() *accounting.Accounting {
 	var b accounting.Builder
 	for _, c := range in.Calls {
+		if c.Run != nil {
+			c.Usage = runUsage(c.Run, c.Usage)
+		}
 		b.AddModelCall(c.ModelCall)
 	}
 	for _, g := range in.Gaps {
+		if g.Run != nil {
+			g.Reason = runReason(g.Run, g.Reason)
+		}
 		b.AddGap(g.Gap)
 	}
 	if in.Cumulative != nil {
@@ -240,6 +236,26 @@ func (in AccountingInput) build() *accounting.Accounting {
 		b.AddCumulative(c)
 	}
 	return b.Build()
+}
+
+// runReason is reason naming run, unless it already does.
+func runReason(run *SubagentRun, reason string) string {
+	name := "subagent run " + run.ID
+	if strings.Contains(reason, name) {
+		return reason
+	}
+	return name + ": " + reason
+}
+
+// runUsage is u, a call of run, with the reason of each absent field naming run.
+func runUsage(run *SubagentRun, u accounting.Usage) accounting.Usage {
+	for _, a := range []*accounting.Amount{&u.Input, &u.UncachedInput, &u.CachedInput, &u.CacheWriteInput,
+		&u.Output, &u.ReasoningOutput, &u.Total} {
+		if v := a.Value(); v.Basis == accounting.Unavailable {
+			*a = accounting.Absent(runReason(run, v.Reason))
+		}
+	}
+	return u
 }
 
 // runsUnavailableReason explains why the included runs cannot be counted, or

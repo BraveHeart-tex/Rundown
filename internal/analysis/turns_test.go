@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BraveHeart-tex/Rundown/internal/accounting"
 	"github.com/BraveHeart-tex/Rundown/internal/analysis"
+	"github.com/BraveHeart-tex/Rundown/internal/claude"
 	"github.com/BraveHeart-tex/Rundown/internal/codex"
 	"github.com/BraveHeart-tex/Rundown/internal/logref"
 )
@@ -117,25 +119,41 @@ func TestTurnRowsCountFailedCallsByTheOwningCall(t *testing.T) {
 	expectMeasure(t, rows[0].FailedCalls, analysis.Unavailable, nil, "unique recorded tool call")
 }
 
+// accountedCall is a model call of run, or of the main thread when run is nil.
+func accountedCall(ref logref.Ref, turn *analysis.Turn, run *analysis.SubagentRun, usage accounting.Usage) analysis.AccountedCall {
+	scope := accounting.MainLog()
+	if run != nil {
+		scope = accounting.RunLog(accounting.RunKey(run.ID))
+	}
+	return analysis.AccountedCall{Turn: turn, Run: run, ModelCall: accounting.ModelCall{Scope: scope, Ref: ref, Usage: usage}}
+}
+
+// tokens is usage that records every field.
+func tokens(uncached, cached, cacheWrite, output int64) accounting.Usage {
+	n := func(v int64) accounting.Amount { return accounting.Present(v, accounting.Recorded) }
+	input := uncached + cached + cacheWrite
+	return accounting.Usage{Input: n(input), UncachedInput: n(uncached), CachedInput: n(cached), CacheWriteInput: n(cacheWrite),
+		Output: n(output), ReasoningOutput: n(0), Total: n(input + output)}
+}
+
 func TestTurnRowsSeparateLinkedPreTurnAndUnassignedRunUsage(t *testing.T) {
 	first := &analysis.Turn{ID: "first", Started: record(3)}
 	second := &analysis.Turn{ID: "second", Started: record(7)}
-	linked := &analysis.SubagentRun{ID: "linked", RootTurn: first, Turn: second,
-		Cumulative: &analysis.UsageRecord{Usage: analysis.TokenUsage{UncachedInput: 2, CachedInput: 4, CacheWriteInput: 6, Output: 8, Total: 20}}}
+	linked := &analysis.SubagentRun{ID: "linked", RootTurn: first, Turn: second}
 	unknown := &analysis.SubagentRun{ID: "unknown", RootTurnUnavailableReason: "root spawn is ambiguous"}
 	preTurn := &analysis.SubagentRun{ID: "startup", RootSpawn: record(2)}
 	s := &analysis.Session{
 		Agent: "codex", Logs: []string{"main"}, Turns: []*analysis.Turn{first, second},
 		SubagentRuns: []*analysis.SubagentRun{linked, unknown, preTurn},
-		MainThreadResponses: []analysis.ModelResponse{
-			{Ref: *record(4), Turn: first, Usage: &analysis.UsageRecord{Usage: analysis.TokenUsage{
-				UncachedInput: 1, CachedInput: 1, CacheWriteInput: 1, Output: 1, Total: 4,
-			}}},
-		},
-		Responses: []analysis.UsageRecord{
-			{Run: linked, Usage: analysis.TokenUsage{Total: 20}},
-			{Run: unknown, Usage: analysis.TokenUsage{Total: 50}},
-			{Run: preTurn, Usage: analysis.TokenUsage{Total: 8}},
+		Accounting: analysis.AccountingInput{
+			Calls: []analysis.AccountedCall{
+				accountedCall(*record(4), first, nil, tokens(1, 1, 1, 1)),
+				// The linked run's own call is superseded by its running total.
+				accountedCall(logref.Ref{Log: "linked", Line: 1}, nil, linked, tokens(0, 0, 0, 3)),
+				accountedCall(logref.Ref{Log: "unknown", Line: 1}, nil, unknown, tokens(0, 0, 0, 50)),
+				accountedCall(logref.Ref{Log: "startup", Line: 1}, nil, preTurn, tokens(0, 0, 0, 8)),
+			},
+			RunCumulatives: []accounting.Cumulative{{Scope: accounting.RunLog("linked"), Proof: "test", Usage: tokens(2, 4, 6, 8)}},
 		},
 	}
 	report := analysis.BuildTurnReport(s)
@@ -146,7 +164,7 @@ func TestTurnRowsSeparateLinkedPreTurnAndUnassignedRunUsage(t *testing.T) {
 	expectMeasure(t, pre.SubagentRuns, analysis.Derived, int64(1), "")
 	expectMeasure(t, pre.Tokens.Total, analysis.Derived, int64(8), "")
 	expectMeasure(t, a.SubagentRuns, analysis.Derived, int64(1), "")
-	expectMeasure(t, a.SubagentTokens, analysis.Derived, int64(20), "")
+	expectMeasure(t, a.SubagentTokens, analysis.Recorded, int64(20), "")
 	expectMeasure(t, a.Tokens.Total, analysis.Derived, int64(24), "")
 	expectMeasure(t, a.Tokens.UncachedInput, analysis.Derived, int64(3), "")
 	expectMeasure(t, a.Tokens.CachedInput, analysis.Derived, int64(5), "")
@@ -163,43 +181,34 @@ func TestTurnRowsSeparateLinkedPreTurnAndUnassignedRunUsage(t *testing.T) {
 }
 
 func TestTurnRowsKeepMissingMeasurementEvidenceExplicit(t *testing.T) {
-	a := &analysis.Turn{ID: "a", Started: record(1)}
-	b := &analysis.Turn{ID: "b", Started: record(3)}
-	s := &analysis.Session{Agent: "codex", Turns: []*analysis.Turn{a, b}, Cumulative: &analysis.UsageRecord{}}
-	row := analysis.BuildTurnReport(s).Rows[0]
-	expectMeasure(t, row.Tokens.Total, analysis.Unavailable, nil, "cumulative")
-	expectMeasure(t, row.ModelCalls, analysis.Unavailable, nil, "cumulative")
-
-	s.MainThreadResponses = []analysis.ModelResponse{
-		{Turn: a, Usage: &analysis.UsageRecord{Usage: analysis.TokenUsage{CacheWriteMissing: true, Total: 7}}},
-	}
-	row = analysis.BuildTurnReport(s).Rows[0]
-	expectMeasure(t, row.Tokens.UncachedInput, analysis.Unavailable, nil, "cache_write_input_tokens")
-	expectMeasure(t, row.Tokens.CacheWriteInput, analysis.Unavailable, nil, "cache_write_input_tokens")
-	expectMeasure(t, row.Tokens.Total, analysis.Derived, int64(7), "")
-
-	missing := readTurnRollout(t,
-		`"type":"event_msg","payload":{"type":"task_started","turn_id":"first"}`,
-		`"type":"token_usage_record","payload":{"response_id":"no-usage","turn_id":"first"}`,
+	s := readTurnRollout(t,
+		`"type":"event_msg","payload":{"type":"task_started","turn_id":"a"}`,
+		`"type":"token_usage_record","payload":{"response_id":"no-cache-write","turn_id":"a","usage":{"input_tokens":5,"output_tokens":2,"total_tokens":7}}`,
+		`"type":"event_msg","payload":{"type":"task_started","turn_id":"b"}`,
+		`"type":"token_usage_record","payload":{"response_id":"no-usage","turn_id":"b"}`,
 	)
-	row = analysis.BuildTurnReport(missing).Rows[0]
-	expectMeasure(t, row.ModelCalls, analysis.Derived, int64(1), "")
-	expectMeasure(t, row.Tokens.Total, analysis.Unavailable, nil, "no recorded token usage")
-
-	s.Agent, s.Cumulative = "claude-code", nil
-	s.MainThreadResponses = []analysis.ModelResponse{
-		{Turn: a, Usage: &analysis.UsageRecord{Usage: analysis.TokenUsage{Total: 9}}},
-		{Turn: b},
-	}
 	rows := analysis.BuildTurnReport(s).Rows
-	expectMeasure(t, rows[0].Tokens.Total, analysis.Derived, int64(9), "")
+	expectMeasure(t, rows[0].Tokens.UncachedInput, analysis.Unavailable, nil, "cache_write_input_tokens")
+	expectMeasure(t, rows[0].Tokens.CacheWriteInput, analysis.Unavailable, nil, "cache_write_input_tokens")
+	expectMeasure(t, rows[0].Tokens.Total, analysis.Derived, int64(7), "")
 	expectMeasure(t, rows[1].ModelCalls, analysis.Derived, int64(1), "")
-	expectMeasure(t, rows[1].Tokens.Total, analysis.Unavailable, nil, "no recorded token usage")
+	expectMeasure(t, rows[1].Tokens.Total, analysis.Unavailable, nil, "reports usage")
 
-	s.MainThreadResponses[0].Usage.Usage.CacheWriteMissing = true
-	row = analysis.BuildTurnReport(s).Rows[0]
+	path := filepath.Join(t.TempDir(), "claude.jsonl")
+	log := `{"type":"user","sessionId":"s","promptId":"a","timestamp":"2026-11-01T10:00:00Z","message":{"content":"Run."}}
+{"type":"assistant","timestamp":"2026-11-01T10:00:01Z","message":{"id":"msg_1","usage":{"input_tokens":4,"cache_read_input_tokens":0,"output_tokens":5}}}
+`
+	if err := os.WriteFile(path, []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := claude.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := analysis.BuildTurnReport(s).Rows[0]
 	expectMeasure(t, row.Tokens.CacheWriteInput, analysis.Unavailable, nil, "cache_creation_input_tokens")
 	expectMeasure(t, row.Tokens.Total, analysis.Unavailable, nil, "cache_creation_input_tokens")
+	expectMeasure(t, row.Tokens.Output, analysis.Derived, int64(5), "")
 
 	s.OwnWorkUnavailableReason = "inherited history boundary is unknown"
 	report := analysis.BuildTurnReport(s)

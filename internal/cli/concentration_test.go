@@ -103,7 +103,7 @@ func TestOverviewTurnConcentrationCoverageGaps(t *testing.T) {
 			map[string]string{tokenID: "matches no Agent call", tokenShare: "matches no Agent call"},
 			map[string]any{activityID: "pn1", activityShare: 0.75, subagentShare: 0.48}},
 		{"cumulative only", func(*testing.T) string { return "testdata/codex/cumulative-only.jsonl" },
-			map[string]string{tokenID: "only cumulative", tokenShare: "only cumulative"},
+			map[string]string{tokenID: "records no token_usage_record", tokenShare: "records no token_usage_record"},
 			map[string]any{activityID: "turn-1", activityShare: float64(39900) / 60400, subagentShare: float64(0)}},
 		{"missing activity endpoint", func(t *testing.T) string { return writeConcentrationLog(t, strings.Join(records[:5], "")) },
 			map[string]string{activityID: "missing a later eligible", activityShare: "missing a later eligible"},
