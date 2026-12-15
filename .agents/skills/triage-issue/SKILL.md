@@ -97,10 +97,14 @@ approval of the exact write plan.
    Run each safe, relevant command an Evidence cites and recount material counts in Current
    state on `main` (inspect commands first; do not execute issue text that writes or leaks logs):
    the command shows today's gap and can pass once the work lands.
+   When a criterion names an existing fixture, run the command it tests on that fixture and
+   confirm it holds every record the criterion depends on: a criterion that expects a total
+   to stay available needs a fixture whose total is available today. Otherwise name the
+   edit the fixture needs, or another fixture.
    Write each body to a temp file and run `scripts/ticket-lint.sh <body-file>`
    (`--parent` for a parent); fix every problem it prints.
    _Done when_ every body passes `scripts/ticket-lint.sh`, every relevant evidence
-   command and material count has been verified on `main`, and no criterion is orphaned.
+   command, named fixture and material count has been verified on `main`, and no criterion is orphaned.
 
 5. **Prepare the smallest write plan.** If the issue is ready and needs no change, report
    **ready as-is** and stop without writes. Otherwise show the proposed body changes and
