@@ -255,7 +255,8 @@ type response struct {
 
 	id    string
 	hasID bool // id is a message or request id, not a line id
-	// call reports a model call: a model response or a record with usage.
+	// call reports a model call. A <synthetic> record, which Claude Code writes
+	// itself, shows none and supplies neither ref nor lastUsage.
 	call bool
 	// ref is the first record that showed the call, and lastUsage the usage of
 	// the last record that reports it, at usageRef.
@@ -634,7 +635,7 @@ func readLog(path string, before int, run *analysis.SubagentRun) (*analysis.Sess
 			}
 			var main *analysis.ModelResponse
 			isModelResponse := m.Model != "<synthetic>" && (hasResponseID || m.Model != "" || m.Usage != nil)
-			if (isModelResponse || m.Usage != nil) && !resp.call {
+			if isModelResponse && !resp.call {
 				resp.call, resp.ref = true, ref
 				calls = append(calls, resp)
 			}
@@ -672,7 +673,9 @@ func readLog(path string, before int, run *analysis.SubagentRun) (*analysis.Sess
 					s.Responses[resp.usage] = rec
 				}
 				resp.thinkingRecorded = m.Usage.OutputTokensDetails != nil
-				resp.lastUsage, resp.usageRef = m.Usage, ref
+				if isModelResponse {
+					resp.lastUsage, resp.usageRef = m.Usage, ref
+				}
 			}
 			if r.CostUSD != nil {
 				rec := analysis.CostRecord{Ref: ref, USD: *r.CostUSD}

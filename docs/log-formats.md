@@ -165,7 +165,9 @@ values, one pass for the usage fields above and for it:
   unique across the session, so a response a subagent log repeats counts once, in
   the main log first. A response with neither is identified by its line and
   unique only within its log. A subagent log's calls, sidechain records
-  included, belong to that run.
+  included, belong to that run. Records with `message.model: "<synthetic>"`,
+  which Claude Code writes itself, such as API error notices, are left out in
+  every log, even when they report usage or share a real response's id.
 - **Fields.** `input_tokens`, `cache_read_input_tokens`,
   `cache_creation_input_tokens`, `output_tokens` and `thinking_tokens` are
   recorded when present. Shared input and total are derived from them. A missing

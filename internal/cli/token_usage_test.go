@@ -143,6 +143,22 @@ func TestOverviewNeverReportsAPartialTokenTotal(t *testing.T) {
 	})
 }
 
+// Catches a record Claude Code wrote itself, such as an API error notice,
+// counted as a model call or hiding the real call's reasoning.
+func TestOverviewLeavesSyntheticRecordsOutOfTokenUsage(t *testing.T) {
+	log := writeLog(t, "synthetic.jsonl", []string{
+		`{"type":"user","sessionId":"7c1a0000-0000-4000-8000-000000000013","uuid":"p1","timestamp":"2026-11-02T09:00:00Z","message":{"content":"Run the tests."}}`,
+		`{"type":"assistant","timestamp":"2026-11-02T09:00:01Z","message":{"id":"msg_real","model":"claude-sanitized","usage":{"input_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":7,"output_tokens":11,"output_tokens_details":{"thinking_tokens":3}}}}`,
+		`{"type":"assistant","timestamp":"2026-11-02T09:00:02Z","message":{"id":"msg_notice","model":"<synthetic>","usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}`,
+	})
+	assertTokens(t, findFinding(t, overviewJSON(t, nil, log), "token-usage"), []tokenWant{
+		{name: "model_calls", value: 1, basis: "derived"},
+		{name: "responses", value: 1, basis: "derived"},
+		{name: "reasoning_output_tokens", value: 3, basis: "derived"},
+		{name: "total_tokens", value: 23, basis: "derived"},
+	})
+}
+
 // Catches a running total that counts inherited history, in the total or in
 // the evidence that claims to support it.
 func TestCodexMarkerOnlyThreadTotalsItsOwnCalls(t *testing.T) {

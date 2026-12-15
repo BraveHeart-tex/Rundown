@@ -120,11 +120,9 @@ func accountedCalls(s *analysis.Session, run *analysis.SubagentRun, responses []
 		case r.sidechain:
 			c.Placement = accounting.Unknown(inlineSidechain)
 			c.TurnUnlinkedReason = inlineSidechain
-		case r.main >= 0:
+		default: // a call outside a sidechain is a main-thread response
 			m := s.MainThreadResponses[r.main]
 			c.Turn, c.TurnUnlinkedReason = m.Turn, m.TurnUnlinkedReason
-		default:
-			c.TurnUnlinkedReason = "the response is not a main-thread model response"
 		}
 		calls = append(calls, c)
 	}

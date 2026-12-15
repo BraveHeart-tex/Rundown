@@ -188,6 +188,39 @@ func TestReadKeepsInlineSidechainCallsInTheMainLogWithUnknownPlacement(t *testin
 	}
 }
 
+// Catches a record Claude Code wrote itself counted as a run's model call, or
+// replacing the usage of the real response that shares its id.
+func TestReadLeavesSyntheticRecordsOutOfARunsCalls(t *testing.T) {
+	path := writeLog(t, `{"type":"user","sessionId":"s1","timestamp":"2026-11-02T09:00:00Z","promptId":"t1","message":{"content":"Start"}}
+`)
+	dir := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const zero = `"model":"<synthetic>","usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}`
+	run := `{"type":"assistant","isSidechain":true,"sessionId":"s1","timestamp":"2026-11-02T09:00:01Z","message":{"id":"msg_notice",` + zero + `}}
+{"type":"assistant","isSidechain":true,"sessionId":"s1","timestamp":"2026-11-02T09:00:02Z","message":{"id":"msg_shared",` + zero + `}}
+{"type":"assistant","isSidechain":true,"sessionId":"s1","timestamp":"2026-11-02T09:00:03Z","message":{"id":"msg_shared","model":"claude-sanitized","usage":{"input_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":7,"output_tokens":11,"output_tokens_details":{"thinking_tokens":3}}}}
+{"type":"assistant","isSidechain":true,"sessionId":"s1","timestamp":"2026-11-02T09:00:04Z","message":{"id":"msg_shared",` + zero + `}}
+`
+	if err := os.WriteFile(filepath.Join(dir, "agent-a1.jsonl"), []byte(run), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := claude.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Accounting.Calls) != 1 {
+		t.Errorf("got %d calls, want only msg_shared", len(s.Accounting.Calls))
+	}
+	c := callByID(t, s, "msg_shared")
+	if c.Run == nil || c.Run.ID != "a1" || c.Ref.Line != 3 {
+		t.Errorf("msg_shared = scope %v line %d, want run a1's call at its real record, line 3", c.Scope, c.Ref.Line)
+	}
+	want(t, "total", c.Usage.Total, 23, accounting.Derived)
+	want(t, "reasoning", c.Usage.ReasoningOutput, 3, accounting.Recorded)
+}
+
 func TestReadDeclaresGapsAtTheirNarrowestScope(t *testing.T) {
 	// A subagent log that cannot be read is a gap on its run.
 	unreadable, err := claude.Read(filepath.Join(fixtures, "unreadable-subagent/7c1a0000-0000-4000-8000-000000000011.jsonl"))
