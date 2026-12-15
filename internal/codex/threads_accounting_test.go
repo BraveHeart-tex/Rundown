@@ -128,6 +128,12 @@ func TestThreadsBecomeRunsAndAnUnverifiableThreadIsAGapOnItsRunOnly(t *testing.T
 		t.Errorf("gap = %+v, want an unplaced gap on run %s naming its unreadable record", g, skippedID)
 	}
 
+	// The fixture's spawning thread is missing, so no root spawn is provable.
+	if g.Run == nil || g.Run.ID != skippedID || g.Run.Log != skipped || g.Run.RootTurn != nil ||
+		!strings.Contains(g.Run.RootTurnUnavailableReason, "immediate parent rollout could not be verified") {
+		t.Errorf("gap run = %+v, want run %s with the reason its root turn is unresolved", g.Run, skippedID)
+	}
+
 	a := accountingOf(root)
 	wantTotal(t, "main thread", a.Totals(accounting.MainThread()).Total, 900)
 	wantTotal(t, "included run", a.Totals(accounting.Run(earlyThread)).Total, 200)
@@ -135,6 +141,34 @@ func TestThreadsBecomeRunsAndAnUnverifiableThreadIsAGapOnItsRunOnly(t *testing.T
 	wantUnavailable(t, "unverifiable run", a.Totals(accounting.Run(skippedID)).Total, "1 records could not be read")
 	wantUnavailable(t, "all runs", a.Totals(accounting.AllRuns()).Total, "1 records could not be read")
 	wantUnavailable(t, "session", a.Totals(accounting.Session()).Total, "1 records could not be read")
+}
+
+// Catches the spawning turn of an excluded thread being lost, which would make
+// every turn's totals unavailable instead of its own.
+func TestExcludedThreadGapLinksItsSpawningTurn(t *testing.T) {
+	root := read(t, codexFixture("spawn-root.jsonl"))
+	early := codexFixture("spawn-early.jsonl")
+	const skippedID = "01a20000-0000-7000-8000-0000000000aa"
+	skipped := threadFile(t, "spawn-nested-early.jsonl", nestedThread, skippedID, "not json")
+	codex.ReadThreads(root, []string{early, skipped})
+
+	if len(root.SubagentRuns) != 1 || root.SubagentRuns[0].ID != earlyThread {
+		t.Fatalf("runs = %+v, want the readable thread only", root.SubagentRuns)
+	}
+	gaps := coverageGaps(root)
+	if len(gaps) != 1 {
+		t.Fatalf("gaps = %+v, want only the excluded thread's", gaps)
+	}
+	run := gaps[0].Run
+	if run == nil || run.ID != skippedID || run.Log != skipped || run.CallID != "call_nested_early" {
+		t.Fatalf("gap run = %+v, want run %s with its spawning call", run, skippedID)
+	}
+	if run.RootTurn != root.Turns[0] || run.RootTurnUnavailableReason != "" {
+		t.Errorf("gap root turn = %+v, reason = %q, want the session's turn-root", run.RootTurn, run.RootTurnUnavailableReason)
+	}
+	if gaps[0].Placement != (accounting.Placement{}) {
+		t.Errorf("gap placement = %+v, want it left unset", gaps[0].Placement)
+	}
 }
 
 func TestUnreadableThreadMetadataAndARepeatedThreadIdAreGapsOfUnknownPlacement(t *testing.T) {

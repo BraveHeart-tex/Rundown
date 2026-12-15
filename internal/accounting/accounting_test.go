@@ -376,3 +376,91 @@ func TestRemainderExplainsTheSessionTotal(t *testing.T) {
 		"total_tokens of turns, pre-turn and unassigned work exceed the session total by 2")
 	wantUnavailable(t, "constituent unavailable", build(10, true).Remainder().Total, "unreadable record")
 }
+
+// Catches a run's running total that its turn ignores, which understates the
+// turn and leaves the difference in the session remainder, or one that counts
+// in a second placed scope.
+func TestPlacedRunCumulativeSetsItsTurnTotal(t *testing.T) {
+	t1 := TurnKey("t1")
+	build := func(extra ...func(*Builder)) *Accounting {
+		var b Builder
+		b.AddModelCall(call(MainLog(), InTurn(t1), 1, full(2)))
+		b.AddModelCall(call(RunLog("r1"), InTurn(t1), 2, full(10)))
+		usage := full(40)
+		usage.ReasoningOutput = Absent("not in the running total")
+		b.AddCumulative(Cumulative{Scope: RunLog("r1"), Placement: InTurn(t1), Position: At(5), Proof: "run total", Usage: usage})
+		for _, add := range extra {
+			add(&b)
+		}
+		return b.Build()
+	}
+	a := build()
+	wantValue(t, "turn total", a.Totals(Turn(t1)).Total, 42)
+	wantValue(t, "turn field the running total omits", a.Totals(Turn(t1)).ReasoningOutput, 12)
+	wantValue(t, "turn model calls", a.Totals(Turn(t1)).ModelCalls, 2)
+	wantValue(t, "turn per-call total", a.PerCallTotals(Turn(t1)).Total, 12)
+	wantRecorded(t, "turn's runs total", a.Totals(Turn(t1).RunsOnly()).Total, 40)
+	wantValue(t, "other turn total", a.Totals(Turn("t2")).Total, 0)
+	wantValue(t, "remainder", a.Remainder().Total, 0)
+
+	// A turn only a running total names still explains the session total.
+	only := build(func(b *Builder) {
+		b.AddCumulative(Cumulative{Scope: RunLog("r2"), Placement: InTurn("t2"), Proof: "run total", Usage: full(7)})
+	})
+	wantRecorded(t, "cumulative-only turn total", only.Totals(Turn("t2")).Total, 7)
+	wantValue(t, "cumulative-only remainder", only.Remainder().Total, 0)
+
+	// A gap the running total precedes rejects it, so the turn falls back to
+	// its calls, which are incomplete where the gap lies.
+	gapIn := func(p Placement) func(*Builder) {
+		return func(b *Builder) {
+			b.AddGap(Gap{Scope: RunLog("r1"), Placement: p, Position: At(7), Reason: "unreadable record"})
+		}
+	}
+	wantUnavailable(t, "rejected: turn total", build(gapIn(InTurn(t1))).Totals(Turn(t1)).Total, "unreadable record")
+	wantValue(t, "rejected, calls complete: turn total", build(gapIn(BeforeTurns())).Totals(Turn(t1)).Total, 12)
+}
+
+// Catches a main-thread running total that a turn takes for its own.
+func TestUnplacedCumulativeLeavesTurnsPerCall(t *testing.T) {
+	var b Builder
+	b.AddModelCall(call(MainLog(), InTurn("t1"), 1, full(2)))
+	b.AddModelCall(call(MainLog(), InTurn("t2"), 2, full(3)))
+	b.AddCumulative(Cumulative{Scope: MainLog(), Position: At(5), Proof: "thread total", Usage: full(40)})
+	a := b.Build()
+	wantValue(t, "turn 1 total", a.Totals(Turn("t1")).Total, 2)
+	wantValue(t, "turn 2 total", a.Totals(Turn("t2")).Total, 3)
+	wantValue(t, "remainder", a.Remainder().Total, 35)
+}
+
+// Catches a runs-only total that counts or is blocked by main-thread work, or
+// that hides run work it cannot place.
+func TestRunsOnlyTotalsPlacedRunsWithoutMainThreadWork(t *testing.T) {
+	var b Builder
+	b.AddModelCall(call(MainLog(), InTurn("t1"), 1, full(1)))
+	b.AddModelCall(call(MainLog(), BeforeTurns(), 2, full(1)))
+	b.AddModelCall(call(MainLog(), Unknown("inline sidechain response"), 3, full(1)))
+	b.AddModelCall(call(RunLog("r1"), InTurn("t1"), 4, full(10)))
+	b.AddModelCall(call(RunLog("r2"), InTurn("t1"), 5, full(20)))
+	b.AddModelCall(call(RunLog("r3"), BeforeTurns(), 6, full(100)))
+	b.AddModelCall(call(RunLog("r4"), Unassigned("no spawning turn"), 7, full(500)))
+	scopes := map[string]struct {
+		scope Scope
+		total int64
+	}{
+		"turn":       {Turn("t1"), 30},
+		"pre-turn":   {PreTurn(), 100},
+		"unassigned": {UnassignedWork(), 500},
+	}
+	a := b.Build()
+	for name, tc := range scopes {
+		wantValue(t, name+" runs total", a.Totals(tc.scope.RunsOnly()).Total, tc.total)
+		wantUnavailable(t, name+" total", a.Totals(tc.scope).Total, "inline sidechain response")
+	}
+
+	b.AddModelCall(call(RunLog("r5"), Unknown("run r5 cannot be placed"), 9, full(1)))
+	a = b.Build()
+	for name, tc := range scopes {
+		wantUnavailable(t, name+" runs total with an unplaced run", a.Totals(tc.scope.RunsOnly()).Total, "run r5 cannot be placed")
+	}
+}

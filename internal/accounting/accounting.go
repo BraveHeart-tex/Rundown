@@ -175,11 +175,16 @@ type Gap struct {
 
 // Cumulative is a usage value a log records as a running total of its own
 // model calls. When accepted it replaces the per-call sum of each field it
-// supplies, for its log's scope and the scopes composed of logs.
+// supplies, for its log's scope and the scopes composed of logs, and for the
+// turn, pre-turn or unassigned scope its Placement names.
 type Cumulative struct {
-	Scope    LogScope
-	Position Position
-	Ref      logref.Ref
+	Scope LogScope
+	// Placement says where all of the log's work lies, as it does for a run.
+	// Leave it unset for a log whose work spans placements, such as the main
+	// thread: turn, pre-turn and unassigned scopes then stay per-call.
+	Placement Placement
+	Position  Position
+	Ref       logref.Ref
 	// Proof is the reader's statement of why the value covers every model
 	// call its log records. A cumulative without one is rejected.
 	Proof string
@@ -252,7 +257,7 @@ func (b *Builder) Build() *Accounting {
 	a := &Accounting{
 		items:      append([]item(nil), b.items...),
 		calls:      map[callKey]int{},
-		cumulative: map[LogScope][fieldCount]Amount{},
+		cumulative: map[LogScope]runningTotal{},
 	}
 	// Session order: the main log, then run logs by their first call or gap.
 	rank := map[LogScope]int{MainLog(): 0}
@@ -280,7 +285,7 @@ func (b *Builder) Build() *Accounting {
 	}
 	for log, c := range b.cumulatives {
 		if a.accepts(c) {
-			a.cumulative[log] = c.Usage.fields()
+			a.cumulative[log] = runningTotal{placement: c.Placement, usage: c.Usage.fields()}
 		}
 	}
 	return a
@@ -307,14 +312,20 @@ func (a *Accounting) accepts(c Cumulative) bool {
 	return true
 }
 
+// runningTotal is an accepted cumulative: its log's placement and usage.
+type runningTotal struct {
+	placement Placement
+	usage     [fieldCount]Amount
+}
+
 // Accounting is the built, immutable record of a session's model calls, gaps
 // and accepted cumulative values.
 type Accounting struct {
 	items []item
 	// calls maps each log's identities to their first call.
 	calls map[callKey]int
-	// cumulative holds each log's accepted cumulative usage.
-	cumulative map[LogScope][fieldCount]Amount
+	// cumulative holds each log's accepted cumulative value.
+	cumulative map[LogScope]runningTotal
 }
 
 type scopeKind int
@@ -334,6 +345,8 @@ type Scope struct {
 	kind scopeKind
 	run  RunKey
 	turn TurnKey
+	// runsOnly leaves the main thread's work out of the scope.
+	runsOnly bool
 }
 
 // Session is every model call in the session.
@@ -357,6 +370,13 @@ func PreTurn() Scope { return Scope{kind: scopePreTurn} }
 // UnassignedWork is every model call placed unassigned.
 func UnassignedWork() Scope { return Scope{kind: scopeUnassigned} }
 
+// RunsOnly is the part of s that runs did. Main-thread work lies outside it,
+// even when that work's placement is unknown.
+func (s Scope) RunsOnly() Scope {
+	s.runsOnly = true
+	return s
+}
+
 type membership int
 
 const (
@@ -369,24 +389,21 @@ const (
 // can stand in for its calls.
 func (s Scope) byLog() bool { return s.kind <= scopeRun }
 
-func (s Scope) holdsLog(l LogScope) bool {
+// holds reports whether work of log l placed at p lies in s.
+func (s Scope) holds(l LogScope, p Placement) membership {
+	if s.runsOnly && !l.isRun {
+		return outside
+	}
 	switch s.kind {
 	case scopeSession:
-		return true
+		return inside
 	case scopeMainThread:
-		return !l.isRun
+		return when(!l.isRun)
 	case scopeAllRuns:
-		return l.isRun
-	default:
-		return l.isRun && l.run == s.run
+		return when(l.isRun)
+	case scopeRun:
+		return when(l.isRun && l.run == s.run)
 	}
-}
-
-func (s Scope) holds(it item) membership {
-	if s.byLog() {
-		return when(s.holdsLog(it.scope))
-	}
-	p := it.placement
 	if p.kind == placementUnknown {
 		return mayBeInside
 	}
@@ -512,15 +529,22 @@ func (t *tally) totals() Totals {
 }
 
 // Totals sums each usage field and counts model calls over scope s, counting
-// each identity once. In the session, main thread, all-runs and run scopes an
-// accepted cumulative value replaces its log's per-call sum of each field it
-// supplies; a field one such value alone supplies keeps that field's basis.
-// The result shares no storage with the Accounting.
+// each identity once. An accepted cumulative value replaces its log's per-call
+// sum of each field it supplies; a field one such value alone supplies keeps
+// that field's basis. In a turn, pre-turn or unassigned scope only a cumulative
+// of known placement does so, and its log's work then counts in no other such
+// scope. The result shares no storage with the Accounting.
 func (a *Accounting) Totals(s Scope) Totals {
-	if !s.byLog() {
-		return a.totals(s, nil)
+	if s.byLog() {
+		return a.totals(s, a.cumulative)
 	}
-	return a.totals(s, a.cumulative)
+	placed := map[LogScope]runningTotal{}
+	for l, c := range a.cumulative {
+		if c.placement.kind != placementUnknown {
+			placed[l] = c
+		}
+	}
+	return a.totals(s, placed)
 }
 
 // PerCallTotals is Totals with every cumulative value ignored: the sum of the
@@ -529,17 +553,17 @@ func (a *Accounting) PerCallTotals(s Scope) Totals { return a.totals(s, nil) }
 
 // totals sums scope s with each log in cumulative taking its value for the
 // fields it supplies.
-func (a *Accounting) totals(s Scope, cumulative map[LogScope][fieldCount]Amount) Totals {
+func (a *Accounting) totals(s Scope, cumulative map[LogScope]runningTotal) Totals {
 	var t tally
 	for _, it := range a.items {
 		if it.duplicate {
 			continue
 		}
 		var covered [fieldCount]bool
-		for f, amt := range cumulative[it.scope] {
+		for f, amt := range cumulative[it.scope].usage {
 			covered[f] = amt.present
 		}
-		switch s.holds(it) {
+		switch s.holds(it.scope, it.placement) {
 		case outside:
 			continue
 		case mayBeInside:
@@ -556,11 +580,11 @@ func (a *Accounting) totals(s Scope, cumulative map[LogScope][fieldCount]Amount)
 		}
 		t.add(it, covered)
 	}
-	for l, usage := range cumulative {
-		if !s.holdsLog(l) {
+	for l, c := range cumulative {
+		if s.holds(l, c.placement) != inside {
 			continue
 		}
-		for f, amt := range usage {
+		for f, amt := range c.usage {
 			if amt.present {
 				t.sums[f] += amt.n
 				t.parts[f]++
@@ -628,7 +652,7 @@ func (a *Accounting) TurnSequence(t TurnKey) []Step {
 		if it.scope.isRun {
 			continue
 		}
-		switch Turn(t).holds(it) {
+		switch Turn(t).holds(it.scope, it.placement) {
 		case inside:
 			steps = append(steps, step(it))
 		case mayBeInside:
@@ -661,11 +685,17 @@ func (a *Accounting) RunSequence(k RunKey) []Step {
 func (a *Accounting) Remainder() Tokens {
 	parts := []Tokens{a.Totals(PreTurn()).Tokens, a.Totals(UnassignedWork()).Tokens}
 	seen := map[TurnKey]bool{}
-	for _, it := range a.items {
-		if p := it.placement; p.kind == placementTurn && !seen[p.turn] {
+	addTurn := func(p Placement) {
+		if p.kind == placementTurn && !seen[p.turn] {
 			seen[p.turn] = true
 			parts = append(parts, a.Totals(Turn(p.turn)).Tokens)
 		}
+	}
+	for _, it := range a.items {
+		addTurn(it.placement)
+	}
+	for _, c := range a.cumulative {
+		addTurn(c.placement)
 	}
 	session := a.Totals(Session()).fields()
 	var v [fieldCount]Value

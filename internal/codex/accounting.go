@@ -43,12 +43,13 @@ func rolloutGap(path, reason string) analysis.AccountedGap {
 	}}
 }
 
-// threadGap is a coverage gap on the whole log of one thread, which no run
-// holds because the thread could not be included.
-func threadGap(id, path, reason string) analysis.AccountedGap {
-	return analysis.AccountedGap{Gap: accounting.Gap{
-		Scope: accounting.RunLog(accounting.RunKey(id)),
-		Ref:   logref.Ref{Log: path}, Reason: reason,
+// threadGap is a coverage gap on the whole log of a thread that could not be
+// included. Its run carries the thread's spawn links and is not one of the
+// session's runs.
+func threadGap(run *analysis.SubagentRun, reason string) analysis.AccountedGap {
+	return analysis.AccountedGap{Run: run, Gap: accounting.Gap{
+		Scope: accounting.RunLog(accounting.RunKey(run.ID)),
+		Ref:   logref.Ref{Log: run.Log}, Reason: reason,
 	}}
 }
 
