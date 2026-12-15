@@ -27,15 +27,17 @@ body=$(jq -r .body <<<"$issue")
 [ -n "$(criteria <<<"$body")" ] || refuse "#$number has no acceptance-criteria boxes."
 
 git fetch -q origin '+refs/heads/main:refs/remotes/origin/main'
+# Only a commit scoped to this issue shows it shipped; evidence also cites baselines.
 cited=
 for sha in $(grep -oE '\b[0-9a-f]{7,40}\b' "$evidence" | sort -u); do
 	if git cat-file -e "$sha^{commit}" 2>/dev/null &&
-		git merge-base --is-ancestor "$sha" refs/remotes/origin/main; then
-		cited=$sha
-		break
+		git merge-base --is-ancestor "$sha" refs/remotes/origin/main &&
+		git log -1 --format=%s "$sha" |
+		grep -qE "^(feat|fix|docs|test|refactor|build|chore)\\(#$number\\): "; then
+		cited=${cited:+$cited, }$sha
 	fi
 done
-[ -n "$cited" ] || refuse "$evidence cites no commit on origin/main."
+[ -n "$cited" ] || refuse "$evidence cites no commit on origin/main scoped (#$number)."
 
 # The same evidence survives a previous criteria edit or an ambiguous comment response.
 has_evidence() {

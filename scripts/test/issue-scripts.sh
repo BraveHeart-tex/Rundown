@@ -60,6 +60,15 @@ fresh_repo() {
 	git add Makefile && git commit -qm 'chore: init' && git push -q origin HEAD:main
 }
 
+# A fresh repo whose main also holds the commit that shipped issue 7, $shipped, on top of
+# the unrelated $baseline.
+shipped_repo() {
+	fresh_repo
+	baseline=$(git rev-parse --short HEAD)
+	git commit -q --allow-empty -m 'feat(#7): do it' && git push -q origin HEAD:main
+	shipped=$(git rev-parse --short HEAD)
+}
+
 # Writes the fake issue: issue <state> <body> [blocker-state] [project-items-json].
 issue() {
 	jq -n --arg s "$1" --arg b "$2" --arg blocker "${3:-}" '{
@@ -83,7 +92,7 @@ fresh_repo
 issue OPEN "$start_body" CLOSED
 jq '.blocking = {nodes: [{number: 8, state: "OPEN", title: "Consumer", url: "https://example.com/8"},
     {number: 9, state: "CLOSED", title: "Done", url: "https://example.com/9"}]}
-    | .blockedBy.nodes += [{number: 3, state: "CLOSED"}, {number: 4, state: "CLOSED"}]' \
+    | .blockedBy.nodes += [{number: 3, state: "CLOSED"}, {number: 4, state: "CLOSED"}, {number: 5, state: "CLOSED"}]' \
     "$FAKE_GH_DIR/issue.json" >"$tmp/issue.json"
 mv "$tmp/issue.json" "$FAKE_GH_DIR/issue.json"
 cat >"$FAKE_GH_DIR/issue-2.json" <<'JSON'
@@ -100,6 +109,11 @@ cat >"$FAKE_GH_DIR/issue-4.json" <<'JSON'
  {"url":"https://example.com/4#issuecomment-4","body":"<!-- rundown:evidence -->\nTested on main."},
  {"url":"https://example.com/4#issuecomment-5","body":"A later ordinary comment"}]}
 JSON
+cat >"$FAKE_GH_DIR/issue-5.json" <<'JSON'
+{"number":5,"state":"CLOSED","url":"https://example.com/5","comments":[
+ {"url":"https://example.com/5#issuecomment-6","body":"Shipped in abcdef0 (checks green).\n\n## Criteria\n\n- One: tested."},
+ {"url":"https://example.com/5#issuecomment-7","body":"Shipped in a later release."}]}
+JSON
 run "$scripts/read-issue.sh" 7
 expect_code 0 'context reads an issue'
 jq -e '.openDependents == [{number:8, title:"Consumer", state:"OPEN", url:"https://example.com/8"}]' \
@@ -111,6 +125,10 @@ jq -e '.blockedBy[1] | .number == 3 and .evidenceUrl == null
     "$tmp/out" >/dev/null || fail 'context retains legacy blocker history without evidence'
 jq -e '.blockedBy[2].evidenceUrl == "https://example.com/4#issuecomment-4"' \
     "$tmp/out" >/dev/null || fail 'context recognizes marked evidence'
+jq -e '.blockedBy[3].evidenceUrl == "https://example.com/5#issuecomment-6"' \
+    "$tmp/out" >/dev/null || fail 'context recognizes unmarked shipped evidence'
+jq -e '[.blockedBy[] | has("comments")] == [false, true, false, false]' \
+    "$tmp/out" >/dev/null || fail 'context prints blocker comments only when no evidence is identified'
 [ -s "$FAKE_GH_DIR/calls.log" ] || fail 'context made no observable reads'
 no_writes 'context is read-only'
 ! grep -vE '^issue view ' "$FAKE_GH_DIR/calls.log" >/dev/null || fail 'context uses only reads'
@@ -259,13 +277,10 @@ jq '.comments = [{author: {login: "maintainer"}, createdAt: "2026-12-13T00:00:00
 mv "$tmp/issue.json" "$FAKE_GH_DIR/issue.json"
 run "$scripts/start-issue.sh" 7
 expect_code 0 'start prints an open issue'
-jq -e --arg body "$start_body" --arg base "$(git rev-parse HEAD)" '.base == $base and .issue.number == 7
-	and .issue.body == $body and .issue.labels == ["ready-for-agent"]
-	and .issue.comments == [{author: "maintainer", createdAt: "2026-12-13T00:00:00Z", url: "https://example.com/7#issuecomment-1", body: "Go ahead"}]
-	and .parent == {number: 1, state: "OPEN"} and .subIssues == []
-	and .blockedBy[0].number == 2 and .blockedBy[0].state == "CLOSED"
-	and .openDependents == []' "$tmp/out" >/dev/null ||
-	fail "start prints issue JSON: $(cat "$tmp/out")"
+jq -e --arg base "$(git rev-parse HEAD)" '.base == $base and .issue == {number: 7, title: "Do it", url: "https://example.com/7"}
+	and .review.comparison == "unknown" and .review.reason == "unstamped"
+	and (keys == ["base", "issue", "review"])' "$tmp/out" >/dev/null ||
+	fail "start prints the baseline and drift without repeating the context: $(cat "$tmp/out")"
 jq -e '.projectItems == [{title: "Rundown", status: {name: "In Progress"}}]' \
 	"$FAKE_GH_DIR/issue.json" >/dev/null ||
 	fail "start adds the issue to the project as In Progress: $(jq -c .projectItems "$FAKE_GH_DIR/issue.json")"
@@ -413,9 +428,8 @@ expect_code 2 'ship stops on a failed rebased check'
 [ "$(git -C "$tmp/origin.git" rev-parse main)" = "$(git -C "$tmp/racer" rev-parse HEAD)" ] || fail 'failed rebased check updated remote'
 
 # finish-issue.sh
-fresh_repo
-shipped=$(git rev-parse --short HEAD)
-printf 'Commit %s\n\n- One: test\n' "$shipped" >"$tmp/evidence.md"
+shipped_repo
+printf 'Commit %s, red proof on %s\n\n- One: test\n' "$shipped" "$baseline" >"$tmp/evidence.md"
 
 issue CLOSED "$body"
 run "$scripts/finish-issue.sh" 7 --evidence "$tmp/evidence.md"
@@ -435,8 +449,16 @@ expect_code 1 'finish refuses evidence citing an unpushed commit'
 expect_err 'cites no commit on origin/main' 'finish refuses evidence citing an unpushed commit'
 no_writes 'finish refuses evidence citing an unpushed commit'
 
+printf 'Red proof on %s\n' "$baseline" >"$tmp/baseline.md"
+run "$scripts/finish-issue.sh" 7 --evidence "$tmp/baseline.md"
+expect_code 1 'finish refuses evidence citing only another commit on main'
+expect_err 'scoped (#7)' 'finish refuses evidence citing only another commit on main'
+no_writes 'finish refuses evidence citing only another commit on main'
+
 run "$scripts/finish-issue.sh" 7 --evidence "$tmp/evidence.md"
 expect_code 0 'finish closes an issue'
+[ "$(cat "$tmp/out")" = "Closed #7 with evidence citing $shipped." ] ||
+	fail "finish names the shipped commit, not the baseline: $(cat "$tmp/out")"
 want=$'## What to build\n\n- [ ] not a criterion\n\n## Acceptance criteria\n\n- [x] One - Evidence: a test\n- [x] Two - Evidence: a test\n\n## Notes\n\n- [ ] keep'
 jq -e --arg want "$want" --rawfile e "$tmp/evidence.md" \
 	'.state == "CLOSED" and .body == $want and .comments[-1].body == $e' \
@@ -449,7 +471,7 @@ expect_code 2 'finish requires --evidence'
 
 # Retry exactly the original evidence at each interrupted closing boundary.
 for interruption in before-comment after-comment after-close; do
-	fresh_repo
+	shipped_repo
 	issue OPEN "$body"
 	printf '<!-- rundown:evidence -->\nCommit %s\n' "$(git rev-parse HEAD)" >"$tmp/retry.md"
 	FAKE_GH_INTERRUPT=$interruption run "$scripts/finish-issue.sh" 7 --evidence "$tmp/retry.md"
@@ -472,7 +494,7 @@ done
 
 # A prior closure must prove all three facts; never repair it through writes.
 for missing in reason evidence criteria; do
-	fresh_repo
+	shipped_repo
 	issue CLOSED "$want"
 	printf 'Commit %s\n' "$(git rev-parse HEAD)" >"$tmp/closed.md"
 	jq --rawfile e "$tmp/closed.md" --arg missing "$missing" '

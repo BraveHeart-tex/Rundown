@@ -66,13 +66,17 @@ while IFS= read -r blocker; do
 	if [ "$(jq -r .state <<<"$blocker")" = CLOSED ]; then
 		history=$(gh issue view "$(jq -r .number <<<"$blocker")" --json url,comments)
 		blocker=$(jq --argjson history "$history" '
-			# Explicit marker for new evidence; recognize the existing closing format.
+			# Explicit marker for new evidence; recognize the existing closing formats.
 			def evidence: (.body | contains("<!-- rundown:evidence -->")) or
+				(.body | test("^Shipped in [0-9a-f]{7,40}\\b")) or
 				((.body | test("^Implemented in ")) and
 				 (.body | test("Acceptance evidence")) and
 				 (.body | test("/commit/[0-9a-f]{7,40}")));
-			. + {historyUrl: $history.url, comments: $history.comments,
+			. + {historyUrl: $history.url,
 				evidenceUrl: ([$history.comments[] | select(evidence) | .url | select(type == "string" and length > 0)] | last)}
+			# The whole history is worth printing only when nothing in it is identified.
+			| if .evidenceUrl == null then . + {comments: [$history.comments[] |
+				{author: .author.login, createdAt, url, body}]} else . end
 		' <<<"$blocker")
 	fi
 	blockers=$(jq --argjson blocker "$blocker" '. + [$blocker]' <<<"$blockers")

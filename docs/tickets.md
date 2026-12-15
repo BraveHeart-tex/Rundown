@@ -34,8 +34,9 @@ metadata alone is permitted for legacy issues; readiness and leaf lint still app
 
 After preflight it sets the issue's Status on the Rundown project to In Progress,
 adding the issue to the project if it is missing, and fails if the read-back disagrees.
-Then it prints JSON: the issue with its body, labels and comments, `parent`,
-`subIssues`, `blockedBy` and the review baseline commit `base`.
+Then it prints JSON: the issue's number, title and URL, the `review` drift since triage, with
+later comments as links, and the review baseline commit `base`. Read the issue itself with
+`scripts/read-issue.sh <n>`.
 
 ## Shape
 
@@ -284,7 +285,7 @@ issue-scoped commits are clues, not completion proof: partially shipped work sta
 until every criterion and handoff has evidence. Preserve unrelated checkout changes.
 
 The script refuses a body without acceptance-criteria boxes or evidence citing no commit
-on `origin/main`, writing nothing. For an open issue it ticks the criteria, posts the
+on `origin/main` scoped to the issue, writing nothing. For an open issue it ticks the criteria, posts the
 evidence only if an identical comment is absent, and closes as completed, reading writes
 back. If a response is ambiguous or interrupted, retry with the same evidence file,
 including after boxes were ticked. Matching ignores a single final newline; a different

@@ -3,8 +3,8 @@
 # ready-for-agent leaf with no conflicting triage label and a passing leaf lint, writing
 # nothing on refusal. Otherwise sets the issue's Status on the Rundown
 # project to In Progress, adding it to the project if missing, and reads that back. Then
-# prints JSON: the issue with its body, labels and comments, its parent, sub-issues and
-# blockers, and the review baseline `base`.
+# prints JSON: the issue's number, title and URL, the review drift since triage, and the
+# review baseline `base`. The full context comes from read-issue.sh.
 set -euo pipefail
 export GH_REPO=${GH_REPO:-BraveHeart-tex/Rundown}
 project=5 owner=${GH_REPO%%/*} status='In Progress'
@@ -67,4 +67,8 @@ gh issue view "$number" --json projectItems |
 	exit 1
 }
 
-jq --arg base "$(git rev-parse HEAD)" '. + {base: $base}' <<<"$context"
+jq --arg base "$(git rev-parse HEAD)" '{
+	issue: (.issue | {number, title, url}),
+	review: (.review | .laterComments |= (if . then map({author, createdAt, url}) else . end)),
+	base: $base
+}' <<<"$context"

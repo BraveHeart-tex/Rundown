@@ -124,8 +124,8 @@ of `{sha, subject}` for exact `type(#n): subject` scopes on freshly fetched remo
 newest first. Incidental mentions and local-only commits are excluded. These are recovery
 clues; they do not prove completion. An unavailable remote yields an empty array with
 `unavailable` status, not a claim that nothing shipped.
-`scripts/start-issue.sh` uses this same context and adds the review baseline after checking readiness and setting project
-status. See [issue tracker](docs/agents/issue-tracker.md) for fields and handoff commands.
+`scripts/start-issue.sh` checks readiness against this same context, sets the project status
+and prints only the issue's number, title and URL, the `review` drift and the review baseline. See [issue tracker](docs/agents/issue-tracker.md) for fields and handoff commands.
 
 ### Listing sessions
 

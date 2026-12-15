@@ -18,11 +18,12 @@ zsh does not word-split a variable such as `$R="-R ..."`.
   used by start. It prints `issue` (body, state, labels and comments with author, date,
   URL and body), `parent`, `subIssues`, `blockedBy` and `openDependents`. Relations carry
   numbered issue references; open dependents also carry titles and URLs. Closed blockers
-  include `evidenceUrl`, `historyUrl` and their comments. Evidence uses the explicit
-  `<!-- rundown:evidence -->` marker or the legacy closing format beginning
-  `Implemented in ` with a commit URL and `Acceptance evidence`. The last matching
+  include `evidenceUrl` and `historyUrl`. Evidence uses the explicit
+  `<!-- rundown:evidence -->` marker or a legacy closing format: one beginning
+  `Shipped in <sha>`, or one beginning `Implemented in ` with a commit URL and
+  `Acceptance evidence`. The last matching
   comment with a URL wins, never simply the last comment. Unrecognized legacy evidence
-  yields null `evidenceUrl`; its issue history and comments remain available for review.
+  yields null `evidenceUrl` and adds the blocker's `comments` for review.
   The additional `review` object carries `reviewedSHA`, `reviewStartedAt`,
   `currentMainSHA`, `comparison` (`clean`, `changed`, `unknown`), `reason`,
   `changedCitedPaths` and `laterComments` (same comment fields as `issue.comments`).
