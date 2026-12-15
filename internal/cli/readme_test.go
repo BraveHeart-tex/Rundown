@@ -9,7 +9,8 @@ import (
 	"testing"
 )
 
-// readmeFindings returns the README Findings table as id -> row, in order.
+// readmeFindings returns the README Findings table as id -> row, in order. It
+// fails when a listed finding has no section that defines its measurements.
 func readmeFindings(t *testing.T) (ids []string, rows map[string]string) {
 	t.Helper()
 	data, err := os.ReadFile("../../README.md")
@@ -20,12 +21,15 @@ func readmeFindings(t *testing.T) (ids []string, rows map[string]string) {
 	if !ok {
 		t.Fatal("README has no ### Findings section")
 	}
-	section, _, _ = strings.Cut(section, "\n#")
+	section, _, _ = strings.Cut(section, "\n### ")
 	row := regexp.MustCompile("(?m)^\\| `([a-z-]+)` \\|(.*)\\|$")
 	rows = map[string]string{}
 	for _, m := range row.FindAllStringSubmatch(section, -1) {
 		ids = append(ids, m[1])
 		rows[m[1]] = m[2]
+		if !strings.Contains(section, "\n#### "+m[1]+"\n") {
+			t.Errorf("README Findings has no #### %s section", m[1])
+		}
 	}
 	return ids, rows
 }

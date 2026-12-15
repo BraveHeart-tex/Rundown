@@ -56,7 +56,7 @@ The rise in a model response's input tokens (uncached input, cache reads and cac
 A tool result's context growth times the later responses in the same turn or subagent run, each of which re-reads it. It is a hypothesis, because the log does not record what a response kept in context.
 
 **Failure signature**:
-What makes failures alike: the tool, the input (a shell command's leading words or a file tool's path, built as the README [`next-step`](README.md#findings) row defines) and the first error line. Failures group by signature within one failure scope: a main-session turn, a Codex thread or a Claude Code subagent run.
+What makes failures alike: the tool, the input (a shell command's leading words or a file tool's path, built as the README [`next-step`](README.md#next-step) section defines) and the first error line. Failures group by signature within one failure scope: a main-session turn, a Codex thread or a Claude Code subagent run.
 
 **Next step**:
 At most one suggested improvement: pre-approve a tool denied at least twice in one failure scope; or else the largest of the group of at least two failures sharing a failure signature, the slowest Claude Code call that does not wait on the user, and the most carried tool result, ranked by share of session tokens or observed activity, where a slow call or carried result needs 5%. It is a hypothesis.
