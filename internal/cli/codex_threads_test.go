@@ -37,7 +37,7 @@ func TestCodexOverviewTotalsThreadUsageAndListsItsLog(t *testing.T) {
 			assertMeasurement(t, f, "total_tokens", 5700, "derived")
 			assertMeasurement(t, f, "subagent_runs", 2, "derived")
 			assertMeasurement(t, f, "subagent_total_tokens", 1200, "derived")
-			assertMeasurement(t, f, "main_thread_total_tokens", 4500, "derived")
+			assertMeasurement(t, f, "main_thread_total_tokens", 4500, "recorded")
 			tools := findFinding(t, o, "tool-activity")
 			assertMeasurement(t, tools, "tool_calls", 5, "derived")
 			assertMeasurement(t, tools, "subagent_tool_calls", 2, "derived")
@@ -83,7 +83,7 @@ func TestCodexOverviewCountsForkAndNestedReviewOnce(t *testing.T) {
 	assertMeasurement(t, f, "total_tokens", 5700, "derived")
 	assertMeasurement(t, f, "subagent_runs", 2, "derived")
 	assertMeasurement(t, f, "subagent_total_tokens", 1200, "derived")
-	assertMeasurement(t, f, "main_thread_total_tokens", 4500, "derived")
+	assertMeasurement(t, f, "main_thread_total_tokens", 4500, "recorded")
 	tools := findFinding(t, o, "tool-activity")
 	assertMeasurement(t, tools, "tool_calls", 4, "derived")
 	assertMeasurement(t, tools, "subagent_tool_calls", 1, "derived")
@@ -141,12 +141,13 @@ func TestCodexOverviewMakesFindingsUnavailableForIncompleteThreadCoverage(t *tes
 				assertCodexThreadToolCoverageGap(t, overviewJSON(t, env, codexChildID), tc.reason)
 			}
 			f := findFinding(t, o, "token-usage")
-			for _, name := range []string{"total_tokens", "subagent_runs", "subagent_total_tokens", "main_thread_total_tokens"} {
+			for _, name := range []string{"total_tokens", "subagent_runs", "subagent_total_tokens"} {
 				assertUnavailable(t, f, name)
 				if m := findMeasurement(t, f, name); !strings.Contains(m.Reason, tc.reason) {
 					t.Errorf("%s reason = %q, want %q", name, m.Reason, tc.reason)
 				}
 			}
+			assertMeasurement(t, f, "main_thread_total_tokens", 4500, "recorded")
 		})
 	}
 }
@@ -169,12 +170,13 @@ func checkCodexCurrentUnplacedSpawns(t *testing.T) {
 			}
 			o := overviewJSON(t, env, "current")
 			f := findFinding(t, o, "token-usage")
-			for _, name := range []string{"total_tokens", "subagent_runs", "subagent_total_tokens", "main_thread_total_tokens"} {
+			for _, name := range []string{"total_tokens", "subagent_runs", "subagent_total_tokens"} {
 				assertUnavailable(t, f, name)
 				if m := findMeasurement(t, f, name); !strings.Contains(m.Reason, "before the request turn") || !strings.Contains(m.Reason, tc.reason) {
 					t.Errorf("%s reason = %q, want request turn and %q", name, m.Reason, tc.reason)
 				}
 			}
+			assertMeasurement(t, f, "main_thread_total_tokens", 100, "recorded")
 			assertCodexThreadToolCoverageGap(t, o, tc.reason)
 		})
 	}

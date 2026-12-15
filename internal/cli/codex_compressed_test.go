@@ -59,7 +59,7 @@ func TestCodexOverviewAttachesCompressedThread(t *testing.T) {
 	}
 	f := findFinding(t, o, "token-usage")
 	assertMeasurement(t, f, "subagent_runs", 1, "derived")
-	assertMeasurement(t, f, "subagent_total_tokens", 1000, "derived")
+	assertMeasurement(t, f, "subagent_total_tokens", 1000, "recorded")
 }
 
 func TestCodexOverviewReadsCompressedLogPath(t *testing.T) {

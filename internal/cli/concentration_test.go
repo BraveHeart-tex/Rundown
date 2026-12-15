@@ -108,12 +108,12 @@ func TestOverviewTurnConcentrationCoverageGaps(t *testing.T) {
 		{"missing activity endpoint", func(t *testing.T) string { return writeConcentrationLog(t, strings.Join(records[:5], "")) },
 			map[string]string{activityID: "missing a later eligible", activityShare: "missing a later eligible"},
 			map[string]any{tokenID: "p1", tokenShare: float64(44) / 1044, subagentShare: float64(0)}},
-		{"missing token denominator", func(t *testing.T) string {
+		{"no model call", func(t *testing.T) string {
 			log := strings.Join([]string{records[1], records[6]}, "")
 			log = strings.Replace(log, `"promptId":"p1"`, `"sessionId":"`+claudeLiveID+`","promptId":"p1"`, 1)
 			return writeConcentrationLog(t, log)
 		},
-			map[string]string{tokenShare: "no token usage recorded", subagentShare: "no token usage recorded"},
+			map[string]string{tokenShare: "total_tokens is zero", subagentShare: "total_tokens is zero"},
 			map[string]any{tokenID: "p1", activityID: "p1", activityShare: float64(1)}},
 		{"zero denominators", func(t *testing.T) string { return writeConcentrationLog(t, zero) },
 			map[string]string{tokenShare: "total_tokens is zero", activityShare: "total_observed_activity_ms is zero", subagentShare: "total_tokens is zero"},

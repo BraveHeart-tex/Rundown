@@ -1,9 +1,7 @@
 package analysis
 
 import (
-	"cmp"
 	"fmt"
-	"slices"
 
 	"github.com/BraveHeart-tex/Rundown/internal/logref"
 )
@@ -80,12 +78,7 @@ func turnConcentration(s *Session, timing, tokens *Finding) Finding {
 		addConcentrationEvidence(&f, *activityLeader.activityEnd,
 			fmt.Sprintf("turn %s: end of observed activity (%s)", activityLeader.ID, formatMS(mostActivity)))
 	}
-	slices.SortStableFunc(f.evidence, func(a, b EvidenceItem) int {
-		if a.Log == b.Log {
-			return cmp.Compare(a.Line, b.Line)
-		}
-		return cmp.Compare(slices.Index(s.Logs, a.Log), slices.Index(s.Logs, b.Log))
-	})
+	sortByLog(s, f.evidence)
 	return f
 }
 

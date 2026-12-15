@@ -28,6 +28,15 @@ A session the coding agent started on another session's behalf, such as a Codex 
 **Subagent run**:
 One subagent's work that the coding agent logs apart from the main thread of the same session, such as a Claude Code subagent log. Its token usage and recorded tool activity count toward the session's totals.
 
+**Model call**:
+One request to a model as a session log records it, whether or not the log records its token usage. A call that appears in two of the session's logs counts once.
+
+**Accounting scope**:
+The model calls one token total covers: the session, the main thread, the subagent runs, one run, one turn, the work before any turn, or the work assigned to no turn.
+
+**Coverage gap**:
+Work a log could hold that Rundown cannot account for, such as an unreadable record. It makes every total whose accounting scope could contain it unavailable.
+
 **Subsequent attempt**:
 The next call of the same tool after a failure in the same main-session turn, Codex thread or Claude Code subagent run. Whether it retries the failure is a hypothesis.
 

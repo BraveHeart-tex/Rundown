@@ -1,13 +1,16 @@
 package analysis
 
 import (
+	"cmp"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/BraveHeart-tex/Rundown/internal/accounting"
 	"github.com/BraveHeart-tex/Rundown/internal/logref"
 )
 
@@ -434,122 +437,151 @@ func withSnapshotTiming(s *Session, f Finding) Finding {
 
 func formatMS(v int64) string { return (time.Duration(v) * time.Millisecond).String() }
 
+// accounted states an accounting value as a measurement.
+func accounted(name, unit string, v accounting.Value) Measurement {
+	if v.Basis == accounting.Unavailable {
+		return unavailable(name, unit, v.Reason)
+	}
+	return Measurement{Name: name, Value: v.N, Unit: unit, Basis: Basis(v.Basis)}
+}
+
 func tokenUsage(s *Session) Finding {
-	// Limited evidence keeps the largest responses and the cumulative total.
+	// Limited evidence keeps the largest responses and the running totals used.
 	f := Finding{ID: "token-usage", Title: "Token usage", ranked: true}
+	acct := s.Accounting.build()
+	session, main, runs := acct.Totals(accounting.Session()), acct.Totals(accounting.MainThread()), acct.Totals(accounting.AllRuns())
+	perCall := acct.PerCallTotals(accounting.Session())
+	runCount := accounting.Value{N: int64(len(s.SubagentRuns)), Basis: accounting.Derived}
+	if reason := s.Accounting.runsUnavailableReason(); reason != "" {
+		runCount = accounting.Value{Basis: accounting.Unavailable, Reason: reason}
+	}
+	f.Measurements = []Measurement{
+		accounted("input_tokens", "tokens", session.Input),
+		accounted("uncached_input_tokens", "tokens", session.UncachedInput),
+		accounted("cached_input_tokens", "tokens", session.CachedInput),
+		accounted("cache_write_input_tokens", "tokens", session.CacheWriteInput),
+		accounted("output_tokens", "tokens", session.Output),
+		accounted("reasoning_output_tokens", "tokens", session.ReasoningOutput),
+		accounted("total_tokens", "tokens", session.Total),
+		accounted("responses", "responses", session.Responses),
+		accounted("model_calls", "calls", session.ModelCalls),
+		accounted("per_response_total_tokens", "tokens", perCall.Total),
+		accounted("subagent_runs", "runs", runCount),
+		accounted("subagent_total_tokens", "tokens", runs.Total),
+		accounted("main_thread_total_tokens", "tokens", main.Total),
+	}
 	if r := s.OwnWorkUnavailableReason; r != "" {
 		f.Summary = "Token usage is unavailable: " + r + "."
-		for _, n := range []string{"input_tokens", "uncached_input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"} {
-			f.Measurements = append(f.Measurements, unavailable(n, "tokens", r))
+		for i, m := range f.Measurements {
+			f.Measurements[i] = unavailable(m.Name, m.Unit, r)
 		}
-		f.Measurements = append(f.Measurements,
-			unavailable("responses", "responses", r),
-			unavailable("per_response_total_tokens", "tokens", r),
-		)
-		f.Measurements = append(f.Measurements, subagentSplit(s, Unavailable, r, 0, 0)...)
 		return f
 	}
 
-	var main, subagents TokenUsage
-	var responseTotal int64
-	for _, r := range s.Responses {
-		responseTotal += r.Usage.Total
-		detail := fmt.Sprintf("response %s reported %d tokens", r.ResponseID, r.Usage.Total)
-		if r.Run == nil {
-			main.add(r.Usage)
-		} else {
-			if r.Run.Cumulative == nil {
-				subagents.add(r.Usage)
-			}
-			detail = runLabel(r.Run) + ": " + detail
-		}
-		item := evidence(r.Ref, detail)
-		item.weight = r.Usage.Total
-		f.evidence = append(f.evidence, item)
-	}
+	var usedRunningTotal bool
+	f.evidence, usedRunningTotal = tokenEvidence(s, acct, session.Sources)
 
-	var totals TokenUsage
-	var basis Basis
-	unavailableReason := "no token usage recorded"
+	total := session.Total
 	switch {
-	case s.UsageUnavailableReason != "":
-		basis, unavailableReason = Unavailable, s.UsageUnavailableReason
-	case s.Cumulative != nil:
-		main, basis = s.Cumulative.Usage, Recorded
-		item := evidence(s.Cumulative.Ref, fmt.Sprintf("latest cumulative total: %d tokens", main.Total))
-		item.weight = math.MaxInt64
-		f.evidence = append(f.evidence, item)
-	case len(s.Responses) > 0:
-		basis = Derived
-	default:
-		basis = Unavailable
-	}
-
-	hasCumulative := s.Cumulative != nil
-	for _, run := range s.SubagentRuns {
-		if c := run.Cumulative; c != nil {
-			hasCumulative = true
-			subagents.add(c.Usage)
-			item := evidence(c.Ref, fmt.Sprintf("%s: latest cumulative total: %d tokens", runLabel(run), c.Usage.Total))
-			item.weight = math.MaxInt64
-			f.evidence = append(f.evidence, item)
+	case total.Basis == accounting.Unavailable:
+		f.Summary = "The session token total is unavailable: " + total.Reason + "."
+		if main.Total.Basis != accounting.Unavailable {
+			f.Summary += fmt.Sprintf(" The main thread used %d tokens.", main.Total.N)
 		}
-	}
-	totals = main
-	if basis != Unavailable && len(s.SubagentRuns) > 0 {
-		totals.add(subagents)
-		basis = Derived
-	}
-
-	tokens := tokenMeasurements(s.Agent, totals, basis, unavailableReason, s.ReasoningUnavailableReason)
-	f.Measurements = []Measurement{
-		tokens.Input, tokens.UncachedInput, tokens.CachedInput, tokens.CacheWriteInput,
-		tokens.Output, tokens.ReasoningOutput, tokens.Total,
-	}
-	switch {
-	case s.UsageUnavailableReason != "":
-		f.Measurements = append(f.Measurements,
-			unavailable("responses", "responses", unavailableReason),
-			unavailable("per_response_total_tokens", "tokens", unavailableReason),
-		)
-	case len(s.Responses) > 0:
-		f.Measurements = append(f.Measurements,
-			Measurement{Name: "responses", Value: len(s.Responses), Unit: "responses", Basis: Derived},
-			Measurement{Name: "per_response_total_tokens", Value: responseTotal, Unit: "tokens", Basis: Derived},
-		)
-	default:
-		const reason = "no per-response usage records"
-		f.Measurements = append(f.Measurements,
-			unavailable("responses", "responses", reason),
-			unavailable("per_response_total_tokens", "tokens", reason),
-		)
-	}
-	f.Measurements = append(f.Measurements, subagentSplit(s, basis, unavailableReason, main.Total, subagents.Total)...)
-
-	switch basis {
-	case Unavailable:
-		f.Summary = "Token usage is unavailable."
-		if s.UsageUnavailableReason != "" {
-			f.Summary = "Token usage is unavailable: " + s.UsageUnavailableReason + "."
-		}
-	case Recorded:
+		return f
+	case total.Basis == accounting.Recorded:
 		f.Summary = fmt.Sprintf("%d tokens reported (%d input, %d cached input, %d output).",
-			totals.Total, totals.Input, totals.CachedInput, totals.Output)
-		if len(s.Responses) > 0 && responseTotal != totals.Total {
-			f.Summary += fmt.Sprintf(" Per-response records sum to %d tokens, which differs from the cumulative total.", responseTotal)
+			total.N, session.Input.N, session.CachedInput.N, session.Output.N)
+		if perCall.Total.Basis != accounting.Unavailable && perCall.Total.N != total.N {
+			f.Summary += fmt.Sprintf(" Per-response records sum to %d tokens, which differs from the cumulative total.", perCall.Total.N)
 		}
-	case Derived:
-		if hasCumulative {
-			f.Summary = fmt.Sprintf("%d tokens across the session.", totals.Total)
-		} else {
-			f.Summary = fmt.Sprintf("%d tokens summed from %d per-response records; no cumulative total was recorded.",
-				totals.Total, len(s.Responses))
-		}
-		if len(s.SubagentRuns) > 0 {
-			f.Summary += fmt.Sprintf(" %d of them came from %d subagent runs.", subagents.Total, len(s.SubagentRuns))
-		}
+	case usedRunningTotal:
+		f.Summary = fmt.Sprintf("%d tokens across the session.", total.N)
+	case session.ModelCalls.N == 0:
+		f.Summary = "The session logs show no model call."
+	default:
+		f.Summary = fmt.Sprintf("%d tokens summed from %d per-response records; no cumulative total was used.",
+			total.N, session.Responses.N)
+	}
+	if len(s.SubagentRuns) > 0 {
+		f.Summary += fmt.Sprintf(" %d of them came from %d subagent runs.", runs.Total.N, len(s.SubagentRuns))
 	}
 	return f
+}
+
+// tokenEvidence lists each distinct call with usage, then each running total
+// accounting used, which limiting always keeps, and reports whether it used
+// any. distinct holds the refs of the calls the session totals count.
+func tokenEvidence(s *Session, acct *accounting.Accounting, distinct []logref.Ref) (items []EvidenceItem, usedRunningTotal bool) {
+	counted := make(map[logref.Ref]bool, len(distinct))
+	for _, ref := range distinct {
+		counted[ref] = true
+	}
+	for _, c := range s.Accounting.Calls {
+		if !counted[c.Ref] || !reportsUsage(c.Usage) {
+			continue
+		}
+		name := "response without an id"
+		if c.ID != "" {
+			name = "response " + c.ID
+		}
+		total := c.Usage.Total.Value()
+		detail := fmt.Sprintf("%s reported %d tokens", name, total.N)
+		if total.Basis == accounting.Unavailable {
+			detail = fmt.Sprintf("%s has no token total: %s", name, total.Reason)
+		}
+		if c.Run != nil {
+			detail = runLabel(c.Run) + ": " + detail
+		}
+		item := evidence(c.Ref, detail)
+		item.weight = total.N
+		items = append(items, item)
+	}
+
+	sortByLog(s, items)
+
+	// Only a running total accounting accepted makes a log's total recorded.
+	pin := func(c accounting.Cumulative, log accounting.Scope, label string) {
+		total := acct.Totals(log).Total
+		if total.Basis != accounting.Recorded {
+			return
+		}
+		item := evidence(c.Ref, fmt.Sprintf("%slatest cumulative total: %d tokens", label, total.N))
+		item.weight = math.MaxInt64
+		items, usedRunningTotal = append(items, item), true
+	}
+	if c := s.Accounting.Cumulative; c != nil {
+		pin(*c, accounting.MainThread(), "")
+	}
+	for _, run := range s.SubagentRuns {
+		key := accounting.RunKey(run.ID)
+		for _, c := range s.Accounting.RunCumulatives {
+			if c.Scope == accounting.RunLog(key) {
+				pin(c, accounting.Run(key), runLabel(run)+": ")
+			}
+		}
+	}
+	return items, usedRunningTotal
+}
+
+// reportsUsage reports whether a call's log states any of its usage fields.
+func reportsUsage(u accounting.Usage) bool {
+	for _, a := range []accounting.Amount{u.Input, u.UncachedInput, u.CachedInput, u.CacheWriteInput, u.Output, u.ReasoningOutput, u.Total} {
+		if a.Value().Basis != accounting.Unavailable {
+			return true
+		}
+	}
+	return false
+}
+
+// sortByLog orders items by the session's logs, then by line.
+func sortByLog(s *Session, items []EvidenceItem) {
+	slices.SortStableFunc(items, func(a, b EvidenceItem) int {
+		if a.Log == b.Log {
+			return cmp.Compare(a.Line, b.Line)
+		}
+		return cmp.Compare(slices.Index(s.Logs, a.Log), slices.Index(s.Logs, b.Log))
+	})
 }
 
 // runLabel identifies a run, its recorded source, and its spawn attribution.
@@ -578,25 +610,6 @@ func runLabel(r *SubagentRun) string {
 	default:
 		return spawn + ", spawning turn unknown"
 	}
-}
-
-// subagentSplit splits total tokens between the selected log and its runs.
-func subagentSplit(s *Session, basis Basis, reason string, mainTotal, subagentTotal int64) []Measurement {
-	if basis != Unavailable {
-		return []Measurement{
-			{Name: "subagent_runs", Value: len(s.SubagentRuns), Unit: "runs", Basis: Derived},
-			{Name: "subagent_total_tokens", Value: subagentTotal, Unit: "tokens", Basis: Derived},
-			{Name: "main_thread_total_tokens", Value: mainTotal, Unit: "tokens", Basis: Derived},
-		}
-	}
-	names := []struct{ name, unit string }{
-		{"subagent_runs", "runs"}, {"subagent_total_tokens", "tokens"}, {"main_thread_total_tokens", "tokens"},
-	}
-	ms := make([]Measurement, len(names))
-	for i, n := range names {
-		ms[i] = unavailable(n.name, n.unit, reason)
-	}
-	return ms
 }
 
 func toolActivity(s *Session) Finding {

@@ -263,6 +263,13 @@ func TestProvenCumulativeSetsItsLogTotals(t *testing.T) {
 	wantValue(t, "main thread model calls", proven.Totals(MainThread()).ModelCalls, 1)
 	wantValue(t, "session total", proven.Totals(Session()).Total, 45)
 	wantValue(t, "turn total", proven.Totals(Turn("t1")).Total, 15)
+	wantValue(t, "session per-call total", proven.PerCallTotals(Session()).Total, 15)
+
+	split := full(40)
+	split.UncachedInput = Present(30, Derived)
+	mixed := build(Cumulative{Scope: MainLog(), Position: At(1), Proof: "thread total", Usage: split}).Totals(MainThread())
+	wantRecorded(t, "main thread input", mixed.Input, 40)
+	wantValue(t, "main thread uncached input", mixed.UncachedInput, 30)
 
 	unproven := build(Cumulative{Scope: MainLog(), Position: At(1), Usage: full(40)})
 	wantValue(t, "unproven main thread total", unproven.Totals(MainThread()).Total, 10)
@@ -286,6 +293,7 @@ func TestGapOrderDecidesWhetherACumulativeCoversIt(t *testing.T) {
 	wantRecorded(t, "gap before: main thread total", before.Totals(MainThread()).Total, 40)
 	wantRecorded(t, "gap before: session total", before.Totals(Session()).Total, 40)
 	wantUnavailable(t, "gap before: model calls", before.Totals(MainThread()).ModelCalls, "unreadable record")
+	wantUnavailable(t, "gap before: per-call total", before.PerCallTotals(Session()).Total, "unreadable record")
 	wantUnavailable(t, "gap before: turn total", before.Totals(Turn("t1")).Total, "unreadable record")
 
 	for name, pos := range map[string]Position{"gap after": At(7), "gap without position": {}} {

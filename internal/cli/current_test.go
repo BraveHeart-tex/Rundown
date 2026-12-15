@@ -274,10 +274,11 @@ func TestClaudeOverviewCurrentShowsTokensUnavailableForAnUnlinkedSubagentRun(t *
 	installClaudeSubagent(t, log, "a1", claudeSubagentsDir+"agent-a1.jsonl", "toolu_9")
 
 	f := findFinding(t, overviewJSON(t, env, "current"), "token-usage")
-	for _, name := range []string{"total_tokens", "responses", "subagent_runs", "main_thread_total_tokens"} {
+	for _, name := range []string{"total_tokens", "responses", "subagent_runs"} {
 		assertUnavailable(t, f, name)
 	}
 	if r := findMeasurement(t, f, "total_tokens").Reason; !strings.Contains(r, "subagent run a1") {
 		t.Errorf("total_tokens reason = %q, want it to name run a1", r)
 	}
+	assertMeasurement(t, f, "main_thread_total_tokens", 6479, "derived")
 }

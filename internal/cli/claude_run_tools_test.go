@@ -2,8 +2,8 @@ package cli_test
 
 import (
 	"os"
-
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -38,7 +38,9 @@ func TestClaudeOverviewCountsSubagentToolsAndRepeatedFailures(t *testing.T) {
 	}
 
 	t.Run("matching failures in one run", func(t *testing.T) {
-		log := subagentSession(t, map[string][]string{"main": quickAgent, "a1": {
+		// The main thread's usage is complete, so the failure group has a token
+		// share to outrank the slow call with.
+		log := subagentSession(t, map[string][]string{"main": slices.Concat(quickAgent, completeParent), "a1": {
 			`"id":"toolu_s1","name":"Bash","input":{}`, `"id":"toolu_s1","name":"Bash","input":{"command":"go test ./..."}`,
 			`"id":"toolu_retry","name":"Bash","input":{}`, `"id":"toolu_retry","name":"Bash","input":{"command":"go test -run X"}`,
 			`"tool_use_id":"toolu_retry","is_error":true,"content":"sanitized retry error"`, `"tool_use_id":"toolu_retry","is_error":true,"content":"sanitized Bash error"`,

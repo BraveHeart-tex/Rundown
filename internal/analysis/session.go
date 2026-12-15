@@ -222,6 +222,39 @@ type AccountingInput struct {
 	RunCumulatives []accounting.Cumulative
 }
 
+// build returns the accounting of the input as the reader stated it. Calls and
+// gaps the reader left unplaced stay so, which only the scopes made of whole
+// logs can total.
+func (in AccountingInput) build() *accounting.Accounting {
+	var b accounting.Builder
+	for _, c := range in.Calls {
+		b.AddModelCall(c.ModelCall)
+	}
+	for _, g := range in.Gaps {
+		b.AddGap(g.Gap)
+	}
+	if in.Cumulative != nil {
+		b.AddCumulative(*in.Cumulative)
+	}
+	for _, c := range in.RunCumulatives {
+		b.AddCumulative(c)
+	}
+	return b.Build()
+}
+
+// runsUnavailableReason explains why the included runs cannot be counted, or
+// is empty when they can. A gap on a run log without a position hides the
+// whole log, so whether it holds an included run is unknown; a positioned gap
+// lies within a run that is included.
+func (in AccountingInput) runsUnavailableReason() string {
+	for _, g := range in.Gaps {
+		if g.Scope != accounting.MainLog() && g.Position == (accounting.Position{}) {
+			return g.Reason
+		}
+	}
+	return ""
+}
+
 // Session is everything a provider reader extracted from a session's logs.
 type Session struct {
 	ID           string

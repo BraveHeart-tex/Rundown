@@ -68,12 +68,12 @@ session.
 
 For Codex, `current` includes a thread's full token usage when its root-session
 spawn call precedes the cutoff. Nested runs follow their spawn links to the root.
-If any thread cannot be placed, report the reason given for the unavailable token
-totals and subagent split.
+If any thread cannot be placed, report the reason given for the unavailable session
+and subagent totals. `main_thread_total_tokens` stays available.
 
 For Claude Code, `current` includes a subagent run's usage and tool activity when
 its spawning call precedes the cutoff. If any run cannot be placed, report the
-reason given for the unavailable token and tool findings.
+reason given for the unavailable session and subagent totals and tool findings.
 
 ## Result meanings
 
@@ -87,6 +87,13 @@ reason given for the unavailable token and tool findings.
   from recorded values, `hypothesis` rests on an assumption the log does not record,
   `unavailable` is absent from the log. Report an unavailable
   measurement as unavailable, with its `reason`.
+- `token-usage` never sums only some of the model calls. `model_calls` counts
+  every call and `responses` those with recorded usage. When they differ, the
+  per-call totals are unavailable: give the `reason`, not a partial figure.
+  `main_thread_total_tokens` can stay available when only subagent work has a
+  gap; say it covers the main thread alone. A total is `recorded` when it is
+  one log's running total and `derived` when summed. A turn row's `model_calls`
+  in `rundown turns` counts main-thread calls only.
 - `turn-timing` totals the available durations of completed turns. Claude Code can
   derive a duration from the turn start and the final main-thread `end_turn` response
   when the log establishes completion without a duration marker. The longest

@@ -511,30 +511,34 @@ func (t *tally) totals() Totals {
 	}
 }
 
-// covered reports, per field, whether log l's accepted cumulative replaces its
-// calls in scope s.
-func (a *Accounting) covered(s Scope, l LogScope) [fieldCount]bool {
-	var c [fieldCount]bool
-	if !s.byLog() {
-		return c
-	}
-	for f, amt := range a.cumulative[l] {
-		c[f] = amt.present
-	}
-	return c
-}
-
 // Totals sums each usage field and counts model calls over scope s, counting
 // each identity once. In the session, main thread, all-runs and run scopes an
 // accepted cumulative value replaces its log's per-call sum of each field it
-// supplies. The result shares no storage with the Accounting.
+// supplies; a field one such value alone supplies keeps that field's basis.
+// The result shares no storage with the Accounting.
 func (a *Accounting) Totals(s Scope) Totals {
+	if !s.byLog() {
+		return a.totals(s, nil)
+	}
+	return a.totals(s, a.cumulative)
+}
+
+// PerCallTotals is Totals with every cumulative value ignored: the sum of the
+// scope's own model calls, under the same completeness rule.
+func (a *Accounting) PerCallTotals(s Scope) Totals { return a.totals(s, nil) }
+
+// totals sums scope s with each log in cumulative taking its value for the
+// fields it supplies.
+func (a *Accounting) totals(s Scope, cumulative map[LogScope][fieldCount]Amount) Totals {
 	var t tally
 	for _, it := range a.items {
 		if it.duplicate {
 			continue
 		}
-		covered := a.covered(s, it.scope)
+		var covered [fieldCount]bool
+		for f, amt := range cumulative[it.scope] {
+			covered[f] = amt.present
+		}
 		switch s.holds(it) {
 		case outside:
 			continue
@@ -552,17 +556,15 @@ func (a *Accounting) Totals(s Scope) Totals {
 		}
 		t.add(it, covered)
 	}
-	if s.byLog() {
-		for l, usage := range a.cumulative {
-			if !s.holdsLog(l) {
-				continue
-			}
-			for f, amt := range usage {
-				if amt.present {
-					t.sums[f] += amt.n
-					t.parts[f]++
-					t.recorded[f] = true
-				}
+	for l, usage := range cumulative {
+		if !s.holdsLog(l) {
+			continue
+		}
+		for f, amt := range usage {
+			if amt.present {
+				t.sums[f] += amt.n
+				t.parts[f]++
+				t.recorded[f] = amt.basis == Recorded
 			}
 		}
 	}

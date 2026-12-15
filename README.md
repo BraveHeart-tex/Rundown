@@ -184,7 +184,7 @@ Shared shapes such as a finding or a measurement are described once under
 | --- | --- |
 | `elapsed-span` | `elapsed_ms`: first to last recorded event, including gaps between turns. The summary names injected turns that start before the first developer turn or after the last one starts, since they extend the span. When a `current` cutoff leaves no earlier developer or injected turn, the summary is "No earlier turns to analyze." and `elapsed_ms` still covers any records before the first prompt. |
 | `turn-timing` | `timed_turns`, `total_turn_duration_ms`, `longest_turn_duration_ms`, `longest_turn_id`, from completed turns with available durations. The count and total are `derived`. The longest duration carries the winning turn’s `recorded` or `derived` basis. Observed activity adds `observed_activity_turns`, `total_observed_activity_ms`, `longest_observed_activity_ms`, `longest_observed_activity_turn_id`, and `injected_observed_activity_ms`. Claude Code session totals add `model_time_ms` and `tool_time_ms` (source-reported API and tool time, both `recorded`) and `model_retry_time_ms` (API retry duration, `derived`). These counters can overlap and need not sum to elapsed span. Subagent inclusion is unverified. |
-| `token-usage` | `input_tokens`, `uncached_input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`, `responses`, `per_response_total_tokens`; the split between subagent runs and the main thread: `subagent_runs`, `subagent_total_tokens`, `main_thread_total_tokens` (`derived`). |
+| `token-usage` | `input_tokens`, `uncached_input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens`, `total_tokens`; `model_calls` counts every distinct model call and `responses` those whose log records their usage, so `responses` is lower when a call records none; `per_response_total_tokens` sums the calls and ignores running totals; the split between subagent runs and the main thread: `subagent_runs`, `subagent_total_tokens`, `main_thread_total_tokens`. The counts are `derived`. A total is `recorded` when it is one log's running total, else `derived`, and is never a sum over only some of the calls. A session whose logs show no model call reports zero. |
 | `cost-estimate` | `source_reported_cost_usd`: an approximate dollar amount from the source log. For Claude Code, use the latest covered `cost-state` total (`recorded`), or sum legacy `costUSD` per distinct response (`derived`) when no snapshot is covered. Codex logs have no cost estimate. |
 | `tool-activity` | `tool_calls`, `calls:<tool>` per tool, `failed_tool_items` (tool items recorded as failed), and `subagent_tool_calls` (derived count of calls in included Codex threads or Claude Code subagent runs, zero when none are included). |
 | `tool-hotspots` | `timed_calls` and `untimed_calls` count calls with and without a timed linked result; a call with no linked result is untimed and unranked. A call's duration is the wall time its result records, else the result record timestamp minus the call record timestamp, which includes any permission-prompt wait. Claude Code results record none. A Codex output records it as an opening `Script completed` or `Script failed` / `Wall time N seconds` / `Output:` item, or a legacy `Wall time: N seconds` header line; Codex `item_completed` records are neither timed nor sized. `slowest_call_ms` is `recorded` when the slowest call's duration is recorded, else `derived`; `slowest_call_id` and `slowest_call_tool` (`recorded`) name that call. The summary adds the permission-prompt caveat when a ranked duration comes from timestamps. `result_chars_total` counts the characters of text content across distinct tool results (for Codex, the whole decoded output, header included: a string, or every `input_text` item), `largest_result_chars` (`derived`) and `largest_result_call_id` (`recorded`) name the linked result with the most. `image_results` counts tool results with image blocks and `image_result_bytes` those blocks' encoded bytes, apart from text. Main-thread and subagent-run calls both rank, including Codex subagent and review threads, and the summary names a subagent call's run. The summary names at most three calls per ranking, with their input, in order; ties keep log order. A step runs from a response to the next distinct response in the same turn or subagent run; a response whose input totals zero, such as a `<synthetic>` record, is not a step endpoint. A tool result belongs to the step after the response that issued its call. A step's context growth (`derived`) is the later response's input (uncached input, cache reads and cache writes) minus the earlier one's; text results split it by their characters, and a step holding an image result is attributed jointly to its first result. `largest_context_growth_tokens` and `largest_context_growth_call_id` name the result with the most; `largest_carried_tokens` (`hypothesis`) and `largest_carried_call_id` name the result whose growth times the later responses in its turn or run is largest, and `carried_tokens_total` (`hypothesis`) sums that product over all results. `context_resets` counts steps whose input dropped, such as compaction; they attribute nothing. A result whose call has no issuing response, or whose issuing response is the last in its turn or run, attributes nothing. A main-thread or subagent-run response without usage, or one that omits cache writes, makes these six unavailable with a reason; for a subagent-run response without usage the reason names the run. The summary names the result with the largest growth, every result in a joint step, and the most carried result when it differs. A Codex call's issuing response is the first `token_usage_record` after it in its log, if that record precedes the call's output; a Codex subagent or review thread is one run. A Codex log with calls but no `token_usage_record`, including an included thread, makes these six unavailable with a reason. |
@@ -199,15 +199,33 @@ has unresolved turn ownership. Missing or zero session totals prevent their
 shares. Unassigned turn ownership does not prevent the session-wide subagent
 share when the token totals are known.
 
-Token totals come from the highest cumulative count in the log, which is
-`recorded`. Codex can repeat cumulative events, so Rundown never sums them.
-Without a cumulative count, totals are `derived` by summing distinct
-per-response records. `per_response_total_tokens` lets you check the two
-against each other. For Codex, `cache_write_input_tokens` has the same
-basis as `input_tokens`. `uncached_input_tokens` is derived by subtracting
-cached input and cache writes from input. Both fields are unavailable with a
-reason if a usage total or response contributing to the report omits
-`cache_write_input_tokens`. An explicit zero counts. Whether Codex includes
+`token-usage` totals three scopes: the session, the main thread and all
+subagent runs. A log's own running total supplies its part when it is proven
+to count all of that log's work. Codex can repeat running totals, so Rundown
+takes the highest and never sums them. Any other log contributes the sum of
+its distinct model calls. One running total alone keeps its `recorded` basis;
+any sum is `derived`. `per_response_total_tokens` ignores running totals, so
+it lets you check the two against each other.
+
+Missing data makes a measurement unavailable, with a reason, only when the
+measurement depends on it:
+
+- A model call without usage makes every per-call token sum that includes it
+  unavailable. The call still counts in `model_calls`, not in `responses`.
+- A call that omits one usage field makes only the fields that depend on it
+  unavailable.
+- A record Rundown cannot read could hold a call, so it makes the per-call
+  sums and both counts unavailable. A running total recorded after it stays
+  `recorded`.
+- A gap confined to subagent work leaves `main_thread_total_tokens`
+  available. `subagent_runs` is unavailable only when a subagent log or thread
+  cannot be read, listed, verified or placed.
+
+For Codex, `uncached_input_tokens` is always derived, by subtracting cached
+input and cache writes from input. When a running total omits
+`cache_write_input_tokens`, it and `uncached_input_tokens` come from the calls
+instead, and both are unavailable if a call omits it too. An explicit zero
+counts. Whether Codex includes
 cache writes in `input_tokens` remains unverified because all surveyed
 cache-write values were zero.
 
@@ -250,22 +268,24 @@ and Claude Code track endpoints.
   the messages of each subagent run: a subagent log Claude Code writes to
   `<id>/subagents/agent-<agentId>.jsonl` beside the session log, listed in
   `session.logs`. A message id seen in more than one log counts once. When a
-  subagent log cannot be read, token totals are unavailable rather than
-  understated, with a reason naming it. Each run links to the Agent call
+  subagent log cannot be read, the session and subagent totals are unavailable
+  rather than understated, with a reason naming it, and
+  `main_thread_total_tokens` stays available. Each run links to the Agent call
   named by the `toolUseId` in its `agent-<agentId>.meta.json`, and its
   evidence cites that call and its turn; a run without a readable meta file,
   or whose `toolUseId` matches no Agent call, still counts, and its evidence
   says its spawning call is unknown. `current` counts only runs whose Agent
-  call precedes the cutoff; an unlinked run makes `current` token totals
-  unavailable, with a reason naming the run. Cost is not read from subagent
+  call precedes the cutoff; an unlinked run makes the session and subagent
+  totals of `current` unavailable, with a reason naming the run. Cost is not read from subagent
   logs.
 - `input_tokens` includes uncached input, cache reads, and cache writes.
   `uncached_input_tokens` sums each distinct message's `usage.input_tokens`,
   `cached_input_tokens` sums `usage.cache_read_input_tokens`, and
-  `cache_write_input_tokens` sums `usage.cache_creation_input_tokens`. Uncached
-  input and cache writes share the basis and unavailability of `input_tokens`.
-  If any counted message omits `cache_creation_input_tokens`, cache writes
-  are unavailable with a reason. A reported zero is valid.
+  `cache_write_input_tokens` sums `usage.cache_creation_input_tokens`. If any
+  counted message omits `cache_creation_input_tokens`, cache writes,
+  `input_tokens` and every total that includes the message are unavailable
+  with a reason, while uncached and cached input stay available. A reported
+  zero is valid.
 - `reasoning_output_tokens` is `output_tokens_details.thinking_tokens`, and
   `total_tokens` is input plus output. When some messages lack a thinking
   token count, `reasoning_output_tokens` is unavailable.
@@ -333,17 +353,20 @@ and Claude Code track endpoints.
   neither `records_read` nor `records_skipped`. The thread keeps its own
   identity. A fork point is unknown when the marker matches no record or a
   thread records `forked_from_id` without the marker.
-  Then `turn-timing`, `token-usage`, `tool-activity`, `failed-attempts` and
+  A thread that records the marker without `forked_from_id` can carry
+  inherited usage in its running total, so its totals sum its own calls.
+  With an unknown fork point, `turn-timing`, `token-usage` (`model_calls`
+  included), `tool-activity`, `failed-attempts` and
   `next-step` are unavailable with a reason explaining the fork point, and
   the coverage turn counts are `null` with a `turns_reason`. Identity and
   `elapsed-span` cover every record.
 - A Codex root session includes its subagent and review threads from the
   configured Codex sessions directory. Threads at any depth join the root
   named by their first `session_meta.session_id`. Each log contributes its
-  own cumulative usage when available, or its own per-response usage.
-  `responses` and `per_response_total_tokens` describe the distinct
-  per-response records available across those logs.
-  The combined token totals are derived. `session.logs` lists the thread
+  own running total when it is proven, or the sum of its own calls. A log with
+  a running total but no `token_usage_record` does not show its calls, so
+  `responses`, `model_calls` and `per_response_total_tokens` are unavailable.
+  A total combining several logs is derived. `session.logs` lists the thread
   logs after the main log. Token evidence names each run's `thread_source`,
   spawning call and turn in its immediate parent. When a call or turn is
   unknown, the evidence says which link is missing and whole-session
@@ -361,14 +384,15 @@ and Claude Code track endpoints.
   `subagent_tool_calls` counts the calls from the attached logs. Coverage
   and turns describe the selected log. An overview of a thread by id or path
   covers only that thread and reports zero attached calls.
-- The token totals and main-thread split are unavailable when an attached
-  thread cannot be read or its fork point is unknown. Unreadable rollout
-  metadata also makes totals unavailable when thread membership cannot be
+- The session and subagent totals and `subagent_runs` are unavailable when an
+  attached thread cannot be read or its fork point is unknown;
+  `main_thread_total_tokens` stays available. Unreadable rollout
+  metadata also makes them unavailable when thread membership cannot be
   established. For `current`, a run contributes its full usage when its
   root-session spawn call precedes the cutoff. Logs for runs placed after
   the cutoff are excluded from `session.logs`. A nested run follows the
   verified spawn links back to that root call. A spawn output can establish
-  the link after the cutoff. The token totals and split are unavailable with
+  the link after the cutoff. The same three measurements are unavailable with
   a reason if any run cannot be placed, including a thread with neither a
   spawn link nor an attributable turn. A thread attributed to the request
   turn is placed after the cutoff. The same cutoff applies to thread tool
@@ -502,9 +526,11 @@ is limited to 160 runes, including the final `…` when truncated.
 Evidence returns at most 20 items by default. `--limit <n>` returns at most `n`;
 `--limit 0` returns every item. A negative or non-numeric limit exits `2`.
 `total` counts every supporting item and `truncated` is true when `evidence[]`
-holds fewer than `total`. Items stay in log order. A truncated `token-usage`
-keeps its largest responses and always keeps the cumulative-total record, which
-counts toward the limit; other findings keep their first items. Text output
+holds fewer than `total`. Items stay in log order. `token-usage`
+lists one item per distinct call with usage, then each running total Rundown
+used; a call without a total says why instead of giving a count. When
+truncated, it keeps the running totals first, which count toward the limit,
+then the calls with the largest totals. Other findings keep their first items. Text output
 ends with a `Showing N of M records.` line.
 
 ### Turn resource use
@@ -550,8 +576,9 @@ can include gaps. Token measurements are `input_tokens`, `uncached_input_tokens`
 `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`,
 `reasoning_output_tokens`, and `total_tokens`. The totals include subagent
 usage attributed to the row. Work counts are `model_calls`, `tool_calls`,
-`failed_calls`, `subagent_runs`, and `subagent_total_tokens`. Tool calls and
-failures count main-log calls. A Claude Code subagent-run model response
+`failed_calls`, `subagent_runs`, and `subagent_total_tokens`. Model calls, tool
+calls and failures count main-log calls only, so a row's `model_calls` excludes
+the subagent-run calls that the session's `token-usage` `model_calls` counts. A Claude Code subagent-run model response
 without usage makes the token measurements and `subagent_total_tokens` of the
 row its run is attributed to, or of `unassigned`, unavailable with a reason
 naming the run.
