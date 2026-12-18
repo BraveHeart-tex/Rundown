@@ -93,7 +93,7 @@ func TestClaudeToolHotspotsContextGrowthNeedsUsage(t *testing.T) {
 	f := findFinding(t, overviewJSON(t, nil, log), "tool-hotspots")
 	for _, name := range []string{"largest_context_growth_tokens", "largest_context_growth_call_id", "largest_carried_tokens", "largest_carried_call_id", "carried_tokens_total", "context_resets"} {
 		assertUnavailable(t, f, name)
-		if m := findMeasurement(t, f, name); m.Reason != "at least one model response has no recorded token usage" {
+		if m := findMeasurement(t, f, name); m.Reason != "no record of the response reports usage" {
 			t.Errorf("%s reason = %q", name, m.Reason)
 		}
 	}
@@ -134,7 +134,7 @@ func TestClaudeToolHotspotsContextGrowthNeedsSubagentRunUsage(t *testing.T) {
 	f := findFinding(t, overviewJSON(t, nil, log), "tool-hotspots")
 	for _, name := range []string{"largest_context_growth_tokens", "largest_context_growth_call_id", "largest_carried_tokens", "largest_carried_call_id", "carried_tokens_total", "context_resets"} {
 		assertUnavailable(t, f, name)
-		if m := findMeasurement(t, f, name); m.Reason != "subagent run a1 has at least one model response with no recorded token usage" {
+		if m := findMeasurement(t, f, name); m.Reason != "subagent run a1: no record of the response reports usage" {
 			t.Errorf("%s reason = %q", name, m.Reason)
 		}
 	}

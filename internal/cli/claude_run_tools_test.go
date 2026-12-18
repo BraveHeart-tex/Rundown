@@ -175,7 +175,7 @@ func TestClaudeRetryOverheadUsesTheIssuingSubagentResponse(t *testing.T) {
 	installClaudeSubagent(t, log, "a1", missingUsage, "toolu_1")
 	f = findFinding(t, overviewJSON(t, nil, log), "failed-attempts")
 	assertUnavailable(t, f, "retry_overhead_tokens")
-	if reason := findMeasurement(t, f, "retry_overhead_tokens").Reason; !strings.Contains(reason, "1 of 1 responses") {
+	if reason := findMeasurement(t, f, "retry_overhead_tokens").Reason; reason != "subagent run a1: no record of the response reports usage" {
 		t.Errorf("retry_overhead_tokens reason = %q", reason)
 	}
 }

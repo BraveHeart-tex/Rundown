@@ -17,6 +17,9 @@ func growthSession(inputs ...int64) *analysis.Session {
 		usage := &analysis.UsageRecord{Ref: *record(10 * (i + 1)), ResponseID: id, Usage: analysis.TokenUsage{Input: input, Total: input}, Turn: turn}
 		s.MainThreadResponses = append(s.MainThreadResponses, analysis.ModelResponse{Ref: usage.Ref, ResponseID: id, Usage: usage, Turn: turn})
 		s.Responses = append(s.Responses, *usage)
+		call := accountedCall(usage.Ref, turn, nil, tokens(input, 0, 0, 0))
+		call.ID = id
+		s.Accounting.Calls = append(s.Accounting.Calls, call)
 	}
 	return s
 }
@@ -109,6 +112,7 @@ func TestContextGrowthFollowsTheIssuingResponse(t *testing.T) {
 	s := growthSession(1000, 41000, 42000)
 	// r1's records run from line 10 to 15; its result sits at line 13.
 	s.MainThreadResponses[0].Usage.Ref = *record(15)
+	s.Accounting.Calls[0].Ref = *record(15)
 	addResult(s, "between", "r1", 10, 13, 400, 0)
 	addResult(s, "unlinked", "", 20, 21, 900, 0)
 	addResult(s, "last", "r3", 30, 31, 900, 0)

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/BraveHeart-tex/Rundown/internal/accounting"
 )
 
 // maxHotspots caps the calls each tool-hotspots ranking names.
@@ -29,7 +31,7 @@ type hotspot struct {
 // record, and the largest tool results, by the characters of their text
 // content. Image blocks are counted apart. It also attributes the context
 // growth between responses to the results in between.
-func toolHotspots(s *Session) Finding {
+func toolHotspots(s *Session, acct *accounting.Accounting) Finding {
 	f := Finding{ID: "tool-hotspots", Title: "Tool hotspots"}
 	if reason := hotspotsUnavailableReason(s); reason != "" {
 		f.Summary = "Tool hotspots are unavailable: " + reason + "."
@@ -121,7 +123,7 @@ func toolHotspots(s *Session) Finding {
 		Measurement{Name: "image_results", Value: images, Unit: "results", Basis: Derived},
 		Measurement{Name: "image_result_bytes", Value: imageBytes, Unit: "bytes", Basis: Derived})
 
-	growth := measureContextGrowth(s, results)
+	growth := measureContextGrowth(s, acct, results)
 	top, carried := topGrowth(growth, spots)
 	f.Measurements = append(f.Measurements, contextGrowthMeasurements(growth, top, carried)...)
 

@@ -646,13 +646,19 @@ func step(it item) Step {
 // TurnSequence lists turn t's main-log model calls and gaps in log order,
 // duplicates included. Main-log work whose placement is unknown is listed as a
 // gap, since it may lie in the turn.
-func (a *Accounting) TurnSequence(t TurnKey) []Step {
+func (a *Accounting) TurnSequence(t TurnKey) []Step { return a.mainSequence(Turn(t)) }
+
+// PreTurnSequence lists the main-log model calls and gaps placed before any
+// turn, as TurnSequence does for a turn.
+func (a *Accounting) PreTurnSequence() []Step { return a.mainSequence(PreTurn()) }
+
+func (a *Accounting) mainSequence(s Scope) []Step {
 	var steps []Step
 	for _, it := range a.items {
 		if it.scope.isRun {
 			continue
 		}
-		switch Turn(t).holds(it.scope, it.placement) {
+		switch s.holds(it.scope, it.placement) {
 		case inside:
 			steps = append(steps, step(it))
 		case mayBeInside:

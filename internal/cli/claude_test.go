@@ -474,7 +474,7 @@ func TestClaudeOverviewShowsRetryOverheadUnavailableWithoutUsage(t *testing.T) {
 	}
 	f := findFinding(t, overviewJSON(t, nil, path), "failed-attempts")
 	assertUnavailable(t, f, "retry_overhead_tokens")
-	if m := findMeasurement(t, f, "retry_overhead_tokens"); m.Reason != "1 of 1 responses that issued subsequent attempts record no usage" {
+	if m := findMeasurement(t, f, "retry_overhead_tokens"); m.Reason != "no record of the response reports usage" {
 		t.Errorf("reason = %q", m.Reason)
 	}
 }

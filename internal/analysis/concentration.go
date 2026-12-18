@@ -14,7 +14,7 @@ const (
 
 func turnConcentration(s *Session, timing *Finding) Finding {
 	report := BuildTurnReport(s)
-	totalTokens := accounted("total_tokens", "tokens", report.accounting.Totals(accounting.Session()).Total)
+	totalTokens := sessionTotalTokens(report.accounting)
 	subagentTokens := accounted("subagent_total_tokens", "tokens", report.accounting.Totals(accounting.AllRuns()).Total)
 	totalActivity, _ := measurement(timing, "total_observed_activity_ms")
 
@@ -116,6 +116,12 @@ func concentrationLeaderID(name string, leader *TurnRow, reason string) Measurem
 		return unavailable(name, "", "the leading turn has no recorded id")
 	}
 	return Measurement{Name: name, Value: leader.ID, Basis: Recorded}
+}
+
+// sessionTotalTokens is the session's total_tokens, the denominator of token
+// shares.
+func sessionTotalTokens(acct *accounting.Accounting) Measurement {
+	return accounted("total_tokens", "tokens", acct.Totals(accounting.Session()).Total)
 }
 
 func concentrationShare(name string, numerator int64, denominator Measurement, reason string) Measurement {

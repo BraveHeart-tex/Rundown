@@ -333,17 +333,24 @@ result whose growth times the later responses in its turn or run is largest, and
 attribute nothing. A result whose call has no issuing response, or whose issuing
 response is the last in its turn or run, attributes nothing.
 
-A main-thread or subagent-run response without usage, or one that omits cache
-writes, makes these six unavailable with a reason; for a subagent-run response
-without usage the reason names the run.
+Steps are read from token accounting: the main log's pre-turn work, each turn
+and each subagent run's log is one sequence. A gap in any sequence makes these
+six unavailable with its reason rather than reading the sequence as complete:
+an unreadable record, which names its log, or a main-log model call whose turn
+is unknown, such as an inline sidechain call or a response crossing a turn
+start, since either may lie in any turn. A response without usage, or one that
+omits cache writes, does the same; a subagent run's reason names the run. A
+run's response stays a step endpoint in its run even when session totals count
+its message in another log.
 
 The summary names the result with the largest growth, every result in a joint
 step, and the most carried result when it differs.
 
 A Codex call's issuing response is the first `token_usage_record` after it in
 its log, if that record precedes the call's output; a Codex subagent or review
-thread is one run. A Codex log with calls but no `token_usage_record`, including
-an included thread, makes these six unavailable with a reason.
+thread is one run. A Codex log with no `token_usage_record`, including an
+included thread, makes these six unavailable with a reason: its model calls are
+unknown.
 
 #### failed-attempts
 
@@ -354,8 +361,11 @@ subagent run), `subsequent_attempts`, `total_failure_to_subsequent_attempt_ms`,
 `expected_nonzero_exits` (`hypothesis`, linked shell failures matching the rule
 below), `permission_denials` (`recorded`), `permission_retries` (subsequent
 attempts after a denial, `derived`), `retry_overhead_tokens` (total tokens of
-the responses that issued subsequent attempts, `hypothesis`; `derived` 0 when no
-failure has a subsequent attempt).
+the responses that issued subsequent attempts, each counted once in its own log,
+`hypothesis`; `derived` 0 when no failure has a subsequent attempt). An issuing
+response without usage, or one its log does not resolve to a model call, such
+as a `<synthetic>` record, makes it unavailable with a reason rather than
+understated.
 
 A failed call is a call whose source records an error or a non-zero exit,
 including routine non-zero exits such as a search with no match;
@@ -416,8 +426,8 @@ timed call that does not wait on the user, by its duration over `turn-timing`
 `total_observed_activity_ms` (`AskUserQuestion` is skipped, because its duration
 is the user's think time; permission-prompt waits inside other calls cannot be
 separated and stay in), and the result with the most carried tokens, as
-`tool-hotspots` `largest_carried_tokens` defines them, over `token-usage`
-`total_tokens`. A group's share is its `potential_savings_tokens` over
+`tool-hotspots` `largest_carried_tokens` defines them, over the session
+`total_tokens` that `token-usage` reports. A group's share is its `potential_savings_tokens` over
 `total_tokens`; shares compare directly across time and tokens.
 
 A denial group always wins. A failure group qualifies at any share; a rival
@@ -565,7 +575,8 @@ subagent totals.
 - `retry_overhead_tokens` sums `total_tokens` once per distinct message that
   issued a subsequent attempt, even when it issued several. It assumes those
   messages were spent on retries, so it is a `hypothesis`. When any of those
-  messages records no usage, it is unavailable rather than understated.
+  messages records no usage or is no model call of its log, it is unavailable
+  rather than understated.
 
 ### Codex records
 

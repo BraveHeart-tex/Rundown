@@ -5,16 +5,27 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/BraveHeart-tex/Rundown/internal/accounting"
+	"github.com/BraveHeart-tex/Rundown/internal/logref"
 )
 
 // callKey names a tool call by its log and the source's call id.
 type callKey struct{ log, id string }
 
+// runLog is the accounting log of run, or the main log for nil.
+func runLog(run *SubagentRun) accounting.LogScope {
+	if run == nil {
+		return accounting.MainLog()
+	}
+	return accounting.RunLog(accounting.RunKey(run.ID))
+}
+
 // contextStep runs from one model response to the next distinct response in
-// the same turn or subagent run. Responses whose input totals zero, such as
-// <synthetic> records, are not endpoints.
+// the same turn or subagent run. Responses whose input totals zero are not
+// endpoints.
 type contextStep struct {
-	from, to *UsageRecord
+	from, to endpoint
 	// growth is to's input minus from's input.
 	growth int64
 	// later counts the endpoints after to in the same turn or run.
@@ -24,6 +35,13 @@ type contextStep struct {
 	// joint marks a step holding an image result, attributed as a whole to
 	// its first result.
 	joint bool
+}
+
+// endpoint is a model response that bounds a context step.
+type endpoint struct {
+	ref   logref.Ref
+	id    string
+	input int64
 }
 
 // resultGrowth is one tool result's share of its step's context growth.
@@ -44,75 +62,61 @@ type contextGrowth struct {
 	byResult map[*ToolOutcome]resultGrowth
 }
 
-func measureContextGrowth(s *Session, results map[callKey]*ToolOutcome) contextGrowth {
+// measureContextGrowth reads its responses from acct, the session's accounting
+// with its work placed in turns: pre-turn work and each turn on the main
+// thread, and each subagent run, is one sequence of endpoints in log order. A
+// gap in a sequence, such as an unreadable record or main-log work of unknown
+// placement, makes growth unavailable, since the sequence is incomplete.
+func measureContextGrowth(s *Session, acct *accounting.Accounting, results map[callKey]*ToolOutcome) contextGrowth {
 	g := contextGrowth{byResult: map[*ToolOutcome]resultGrowth{}}
 	if s.CallResponsesUnavailableReason != "" {
 		g.reason = s.CallResponsesUnavailableReason
 		return g
 	}
 
-	// Each turn on the main thread, and each subagent run, is one sequence of
-	// endpoints in log order. A record's Run names its sequence's run, or is
-	// nil on the main thread.
-	var sequences [][]*UsageRecord
-	byTurn := map[*Turn]int{}
-	for i := range s.MainThreadResponses {
-		r := &s.MainThreadResponses[i]
-		if r.Usage == nil {
-			g.reason = "at least one model response has no recorded token usage"
-			return g
-		}
-		if r.TurnUnlinkedReason != "" {
-			// An unplaced response ends no step and starts none.
-			sequences = append(sequences, []*UsageRecord{r.Usage})
-			continue
-		}
-		seq, ok := byTurn[r.Turn]
-		if !ok {
-			seq = len(sequences)
-			byTurn[r.Turn] = seq
-			sequences = append(sequences, nil)
-		}
-		sequences[seq] = append(sequences[seq], r.Usage)
+	type sequence struct {
+		log   accounting.LogScope
+		steps []accounting.Step
+	}
+	sequences := []sequence{{accounting.MainLog(), acct.PreTurnSequence()}}
+	for i := range s.Turns {
+		sequences = append(sequences, sequence{accounting.MainLog(), acct.TurnSequence(turnKey(i + 1))})
 	}
 	for _, run := range s.SubagentRuns {
-		if run.ResponsesWithoutUsage > 0 {
-			g.reason = "subagent run " + run.ID + " has at least one model response with no recorded token usage"
-			return g
-		}
-		var seq []*UsageRecord
-		for i := range run.Responses {
-			seq = append(seq, &run.Responses[i])
-		}
-		sequences = append(sequences, seq)
+		sequences = append(sequences, sequence{runLog(run), acct.RunSequence(accounting.RunKey(run.ID))})
 	}
 
 	// steps maps an issuing response to the step that follows it.
-	type responseKey struct {
-		run *SubagentRun
-		id  string
-	}
-	steps := map[responseKey]*contextStep{}
+	steps := map[accounting.CallID]*contextStep{}
 	for _, seq := range sequences {
-		var endpoints []*UsageRecord
-		for _, r := range seq {
-			if r.Usage.CacheWriteMissing {
-				g.reason = "at least one model response omits cache write tokens"
+		var endpoints []endpoint
+		for _, st := range seq.steps {
+			if st.Gap {
+				g.reason = st.Reason
 				return g
 			}
-			if r.Usage.Input > 0 {
-				endpoints = append(endpoints, r)
+			input := st.Usage.Input.Value()
+			if input.Basis == accounting.Unavailable {
+				g.reason = input.Reason
+				return g
+			}
+			if w := st.Usage.CacheWriteInput.Value(); w.Basis == accounting.Unavailable {
+				g.reason = w.Reason
+				return g
+			}
+			if input.N > 0 {
+				endpoints = append(endpoints, endpoint{st.Ref, st.ID, input.N})
 			}
 		}
 		for i := 0; i+1 < len(endpoints); i++ {
 			from, to := endpoints[i], endpoints[i+1]
-			step := &contextStep{from: from, to: to, growth: to.Usage.Input - from.Usage.Input, later: len(endpoints) - i - 2}
+			step := &contextStep{from: from, to: to, growth: to.input - from.input, later: len(endpoints) - i - 2}
 			if step.growth < 0 {
 				// Compaction or a cache reset: nothing is attributed.
 				g.resets++
 				continue
 			}
-			steps[responseKey{from.Run, from.ResponseID}] = step
+			steps[accounting.CallID{Log: seq.log, ID: from.id}] = step
 		}
 	}
 
@@ -123,7 +127,7 @@ func measureContextGrowth(s *Session, results map[callKey]*ToolOutcome) contextG
 			continue
 		}
 		result := results[callKey{c.Log, c.ID}]
-		step := steps[responseKey{c.Run, c.ResponseID}]
+		step := steps[accounting.CallID{Log: runLog(c.Run), ID: c.ResponseID}]
 		if result == nil || step == nil || slices.Contains(step.results, result) {
 			continue
 		}
@@ -289,8 +293,8 @@ func growthNotes(g contextGrowth, spots []*hotspot, top, carried *hotspot) (map[
 			}
 			notes[r] = note
 		}
-		items = append(items, evidence(step.to.Ref, fmt.Sprintf("response %s input %d tokens, %d more than response %s; context growth after %s",
-			step.to.ResponseID, step.to.Usage.Input, step.growth, step.from.ResponseID, strings.Join(ids, ", "))))
+		items = append(items, evidence(step.to.ref, fmt.Sprintf("response %s input %d tokens, %d more than response %s; context growth after %s",
+			step.to.id, step.to.input, step.growth, step.from.id, strings.Join(ids, ", "))))
 	}
 	return notes, items
 }

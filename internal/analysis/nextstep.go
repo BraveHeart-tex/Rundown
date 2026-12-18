@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/BraveHeart-tex/Rundown/internal/accounting"
 )
 
 // minRivalShare is the share a slow call or carried result needs to be
@@ -20,7 +22,7 @@ const minRivalShare = 0.05
 // scope gets a suggestion to check why it fails, unless a rival (a slow call
 // or carried result) holds a larger share. Ties between groups go to the
 // earliest first failure.
-func nextStep(s *Session, timing, tokens *Finding) Finding {
+func nextStep(s *Session, acct *accounting.Accounting, timing *Finding) Finding {
 	const savings, unit = "potential_savings_tokens", "tokens"
 	f := Finding{ID: "next-step", Title: "Next step"}
 	failures, reason := linkFailures(s)
@@ -47,9 +49,9 @@ func nextStep(s *Session, timing, tokens *Finding) Finding {
 	if group == nil {
 		group = largestSignatureGroup(failures, failureSignature)
 	}
-	totalTokens, _ := measurement(tokens, "total_tokens")
+	totalTokens := sessionTotalTokens(acct)
 	totalActivity, _ := measurement(timing, "total_observed_activity_ms")
-	rival, absent := bestRival(s, totalTokens, totalActivity)
+	rival, absent := bestRival(s, acct, totalTokens, totalActivity)
 	if group == nil {
 		if rival != nil {
 			return rival.suggest(f)
@@ -70,7 +72,7 @@ func nextStep(s *Session, timing, tokens *Finding) Finding {
 			attempts[fl.attempt] = true
 		}
 	}
-	m := retryOverhead(s, savings, attempts)
+	m := retryOverhead(s, acct, savings, attempts)
 	savedTokens, _ := m.Value.(int64)
 	share := concentrationShare("suggestion_share", savedTokens, totalTokens, m.Reason)
 	// A denial group always wins. A rival outranks a failure group only with
@@ -137,7 +139,7 @@ type rival struct {
 // of at least minRivalShare, preferring the carried result on a tie, or nil.
 // absent explains, per rival kind, why none qualified. Only Claude Code
 // sessions have rivals.
-func bestRival(s *Session, totalTokens, totalActivity Measurement) (best *rival, absent []string) {
+func bestRival(s *Session, acct *accounting.Accounting, totalTokens, totalActivity Measurement) (best *rival, absent []string) {
 	if s.Agent != "claude-code" {
 		return nil, nil
 	}
@@ -151,7 +153,7 @@ func bestRival(s *Session, totalTokens, totalActivity Measurement) (best *rival,
 	carriedReason := reason
 	var carried *rival
 	if reason == "" {
-		g := measureContextGrowth(s, results)
+		g := measureContextGrowth(s, acct, results)
 		_, top := topGrowth(g, spots)
 		carriedReason = g.reason
 		if carriedReason == "" && top == nil {

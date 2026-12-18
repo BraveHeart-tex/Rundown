@@ -340,6 +340,9 @@ func TestSequencesListEachLogsOwnCallsAndGaps(t *testing.T) {
 	if len(turn) != 2 || turn[0].ID != "msg_1" || turn[1].ID != "msg_2" || turn[1].Usage.Total.Value() != (Value{N: 2, Basis: Recorded}) {
 		t.Errorf("turn 1 sequence = %+v, want main-log msg_1 then msg_2", turn)
 	}
+	if pre := a.PreTurnSequence(); len(pre) != 0 {
+		t.Errorf("pre-turn sequence = %+v, want none", pre)
+	}
 	run := a.RunSequence("r1")
 	want := []Step{{Ref: ref(2), ID: "msg_1", Usage: full(1)}, {Gap: true, Ref: ref(4), Reason: "unreadable line 4 in r1"},
 		{Ref: ref(5), ID: "msg_3", Usage: full(3)}}
@@ -349,6 +352,26 @@ func TestSequencesListEachLogsOwnCallsAndGaps(t *testing.T) {
 	for i := range want {
 		if run[i] != want[i] {
 			t.Errorf("run 1 step %d = %+v, want %+v", i, run[i], want[i])
+		}
+	}
+}
+
+// Catches a pre-turn sequence that drops pre-turn calls, takes a turn's, or
+// hides main-log work of unknown placement.
+func TestPreTurnSequenceListsPreTurnCallsAndUnknownWork(t *testing.T) {
+	var b Builder
+	b.AddModelCall(idCall(MainLog(), BeforeTurns(), 1, "msg_1", true, full(1)))
+	b.AddModelCall(idCall(MainLog(), InTurn("t1"), 2, "msg_2", true, full(2)))
+	b.AddModelCall(idCall(MainLog(), Unknown("inline sidechain"), 3, "msg_3", true, full(3)))
+	b.AddModelCall(idCall(RunLog("r1"), BeforeTurns(), 4, "msg_4", true, full(4)))
+	pre := b.Build().PreTurnSequence()
+	want := []Step{{Ref: ref(1), ID: "msg_1", Usage: full(1)}, {Gap: true, Ref: ref(3), Reason: "inline sidechain"}}
+	if len(pre) != len(want) {
+		t.Fatalf("pre-turn sequence = %+v, want %+v", pre, want)
+	}
+	for i := range want {
+		if pre[i] != want[i] {
+			t.Errorf("pre-turn step %d = %+v, want %+v", i, pre[i], want[i])
 		}
 	}
 }

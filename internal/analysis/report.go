@@ -172,16 +172,18 @@ func Build(s *Session, ref string) *Report {
 		Coverage: coverage(s),
 	}
 	timing := withSnapshotTiming(s, withObservedActivity(s, turnTiming(s)))
-	tokens := tokenUsage(s)
+	// Retry overhead, context growth and next-step share the session's
+	// accounting with its work placed in turns.
+	placed := newTurnPlacer(s).place(s).build()
 	r.Findings = []Finding{
 		elapsedSpan(s),
 		timing,
-		tokens,
+		tokenUsage(s),
 		costEstimate(s),
 		toolActivity(s),
-		toolHotspots(s),
-		failedAttempts(s),
-		nextStep(s, &timing, &tokens),
+		toolHotspots(s, placed),
+		failedAttempts(s, placed),
+		nextStep(s, placed, &timing),
 		turnConcentration(s, &timing),
 	}
 	for i := range r.Findings {

@@ -1,11 +1,15 @@
 package analysis
 
 import (
+	"cmp"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/BraveHeart-tex/Rundown/internal/accounting"
 )
 
 // failure is a failed tool outcome linked to its call, with the call's
@@ -49,7 +53,7 @@ func (s *Session) failureScopeLabel() string {
 // failedAttempts reports failed tool calls, tools that failed at least twice
 // in one turn or run, and each failure's subsequent attempt: the next call of the
 // same tool in the same turn or run after the failure was recorded.
-func failedAttempts(s *Session) Finding {
+func failedAttempts(s *Session, acct *accounting.Accounting) Finding {
 	const expectedExits = "expected_nonzero_exits"
 	f := Finding{ID: "failed-attempts", Title: "Failed attempts"}
 	allUnavailable := func(reason string) Finding {
@@ -149,7 +153,7 @@ func failedAttempts(s *Session) Finding {
 			Measurement{Name: "permission_denials", Value: denials, Unit: "calls", Basis: Recorded},
 			Measurement{Name: "permission_retries", Value: len(permissionRetries), Unit: "calls", Basis: Derived})
 	}
-	overhead := retryOverhead(s, "retry_overhead_tokens", attempts)
+	overhead := retryOverhead(s, acct, "retry_overhead_tokens", attempts)
 	f.Measurements = append(f.Measurements, overhead)
 
 	if failed == 0 {
@@ -344,9 +348,10 @@ func failureText(text, home string) string {
 }
 
 // retryOverhead sums the total tokens of the distinct responses that issued
-// subsequent attempts. It is a hypothesis: the log does not record that a
-// response was spent because of the failure.
-func retryOverhead(s *Session, name string, attempts map[*ToolCall]bool) Measurement {
+// subsequent attempts, as acct resolves them in each attempt's log. It is a
+// hypothesis: the log does not record that a response was spent because of
+// the failure.
+func retryOverhead(s *Session, acct *accounting.Accounting, name string, attempts map[*ToolCall]bool) Measurement {
 	const unit = "tokens"
 	if s.CallResponsesUnavailableReason != "" {
 		return unavailable(name, unit, s.CallResponsesUnavailableReason)
@@ -354,48 +359,34 @@ func retryOverhead(s *Session, name string, attempts map[*ToolCall]bool) Measure
 	if len(attempts) == 0 {
 		return Measurement{Name: name, Value: int64(0), Unit: unit, Basis: Derived}
 	}
-	type issuer struct {
-		run *SubagentRun
-		id  string
-	}
-	usage := map[issuer]int64{}
-	for _, r := range s.Responses {
-		if r.Run == nil {
-			usage[issuer{id: r.ResponseID}] = r.Usage.Total
-		}
-	}
-	for _, run := range s.SubagentRuns {
-		for _, r := range run.Responses {
-			usage[issuer{run, r.ResponseID}] = r.Usage.Total
-		}
-	}
-	issuers := map[issuer]bool{}
-	unissued := 0
+	// Record order keeps the first unavailable reason stable.
+	calls := make([]*ToolCall, 0, len(attempts))
 	for c := range attempts {
+		calls = append(calls, c)
+	}
+	slices.SortFunc(calls, func(a, b *ToolCall) int {
+		return cmp.Or(cmp.Compare(a.Log, b.Log), cmp.Compare(a.Line, b.Line))
+	})
+	ids := make([]accounting.CallID, 0, len(calls))
+	unissued := 0
+	for _, c := range calls {
 		if c.ResponseID == "" {
 			unissued++
 			continue
 		}
-		issuers[issuer{c.Run, c.ResponseID}] = true
+		ids = append(ids, accounting.CallID{Log: runLog(c.Run), ID: c.ResponseID})
 	}
 	if unissued > 0 {
 		// A sum over the other responses would understate the overhead.
 		return unavailable(name, unit, fmt.Sprintf("%d of %d subsequent attempts have no issuing response", unissued, len(attempts)))
 	}
-	var sum int64
-	missing := 0
-	for response := range issuers {
-		if _, ok := usage[response]; !ok {
-			missing++
-			continue
-		}
-		sum += usage[response]
+	// A response that cannot be resolved or records no total makes the sum
+	// unavailable rather than understated.
+	total := acct.ResponseSet(ids).Total
+	if total.Basis == accounting.Unavailable {
+		return unavailable(name, unit, total.Reason)
 	}
-	if missing > 0 {
-		// A sum over the other responses would understate the overhead.
-		return unavailable(name, unit, fmt.Sprintf("%d of %d responses that issued subsequent attempts record no usage", missing, len(issuers)))
-	}
-	return Measurement{Name: name, Value: sum, Unit: unit, Basis: Hypothesis}
+	return Measurement{Name: name, Value: total.N, Unit: unit, Basis: Hypothesis}
 }
 
 // byCount returns the keys of counts, highest count first, then by name.
